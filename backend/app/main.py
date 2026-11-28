@@ -320,6 +320,10 @@ def clear_error_journal_endpoint() -> dict[str, str]:
     return {"status": "ok", "message": "Bitácora de errores limpiada."}
 
 
+import threading
+import uuid
+
+_USER_PREFS_LOCK = threading.Lock()
 USER_PREFS_PATH = TEMP_DIR / "user_prefs.json"
 
 
@@ -349,18 +353,19 @@ def save_user_prefs_endpoint(payload: dict[str, Any]) -> dict[str, str]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Payload inválido.")
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
-    existing: dict[str, Any] = {}
-    if USER_PREFS_PATH.is_file():
-        try:
-            loaded = json.loads(USER_PREFS_PATH.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                existing = loaded
-        except Exception:
-            existing = {}
-    existing.update(payload)
-    tmp_path = USER_PREFS_PATH.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp_path, USER_PREFS_PATH)
+    with _USER_PREFS_LOCK:
+        existing: dict[str, Any] = {}
+        if USER_PREFS_PATH.is_file():
+            try:
+                loaded = json.loads(USER_PREFS_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except Exception:
+                existing = {}
+        existing.update(payload)
+        tmp_path = USER_PREFS_PATH.with_name(f"user_prefs.{uuid.uuid4().hex}.tmp")
+        tmp_path.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_path, USER_PREFS_PATH)
     return {"status": "ok"}
 
 

@@ -38,8 +38,10 @@ MAX_SAMPLES_PER_SESSION = 5000
 
 
 def _atomic_write_json(path: Path, payload: Any) -> None:
+    import uuid as _uuid
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(f"{path.suffix}.tmp")
+    tmp = path.with_name(f"{path.name}.{_uuid.uuid4().hex}.tmp")
     with tmp.open("w", encoding="utf-8") as fh:
         json.dump(payload, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
@@ -228,8 +230,41 @@ class PrintTelemetryRecorder:
         if session and path:
             _atomic_write_json(path, session)
 
-    def _append_completed_compendium(self, comp: PostPrintCompendium) -> None:
+    def _append_completed_compendium(
+        self,
+        comp: PostPrintCompendium,
+        *,
+        session: dict[str, Any] | None = None,
+        summary: Any | None = None,
+    ) -> None:
         comp_dict = comp.model_dump()
+        if session is not None:
+            samples = session.get("samples") or []
+            comp_dict["final_status"] = session.get("status")
+            comp_dict["sample_count"] = len(samples)
+            if summary is not None and getattr(summary, "duration_seconds", None) is not None:
+                comp_dict["duration_sec"] = summary.duration_seconds
+            elif len(samples) >= 2:
+                comp_dict["duration_sec"] = round(
+                    max(0.0, float(samples[-1]["timestamp"]) - float(samples[0]["timestamp"])), 1
+                )
+            anomalies: list[str] = []
+            max_noz_over = 0.0
+            max_bed_over = 0.0
+            for s in samples:
+                nt = s.get("nozzle_target")
+                nv = s.get("nozzle_temp")
+                if isinstance(nt, (int, float)) and isinstance(nv, (int, float)) and nt > 0 and nt != 170.0:
+                    max_noz_over = max(max_noz_over, float(nv) - float(nt))
+                bt = s.get("bed_target")
+                bv = s.get("bed_temp")
+                if isinstance(bt, (int, float)) and isinstance(bv, (int, float)) and bt > 0:
+                    max_bed_over = max(max_bed_over, float(bv) - float(bt))
+            if max_noz_over >= 4.0:
+                anomalies.append(f"Overshoot boquilla +{max_noz_over:.1f}°C (sugerido PID_CALIBRATE)")
+            if max_bed_over >= 3.0:
+                anomalies.append(f"Overshoot cama +{max_bed_over:.1f}°C (sugerido PID cama)")
+            comp_dict["anomalies"] = anomalies
         self._completed_compendiums = [
             c
             for c in self._completed_compendiums
@@ -283,7 +318,45 @@ class PrintTelemetryRecorder:
                 return True
         return False
 
+    def _try_resume_recent_session(self, status: PrinterLiveStatus, now_ts: float) -> dict[str, Any] | None:
+        """Fusiona si existe una sesión reciente (<20 min) de la misma impresora y archivo sin terminar."""
+        pid = status.printer_id
+        fname = status.current_file or ""
+        if not fname or fname.startswith("impresion_activa"):
+            return None
+        cur_pct = float(status.progress_percent or 0.0)
+        slug = _slugify_filename(fname)
+        candidates = sorted(
+            TELEMETRY_SESSIONS_DIR.glob(f"{pid}_{slug}_*.json"),
+            reverse=True,
+        )
+        for cand_path in candidates[:3]:
+            try:
+                data = json.loads(cand_path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict) or data.get("filename") != fname:
+                    continue
+                samples = data.get("samples") or []
+                if not samples:
+                    continue
+                last_ts = float(samples[-1].get("timestamp", 0.0))
+                last_pct = float(data.get("last_progress_pct", 0.0))
+                if (now_ts - last_ts) <= 1200.0 and last_pct < 98.0 and cur_pct >= max(0.0, last_pct - 2.0):
+                    data["status"] = "recording"
+                    data["ended_at"] = None
+                    self._active_by_printer[pid] = data
+                    self._session_paths[pid] = cand_path
+                    if self._should_record_sample(data, status, now_ts):
+                        samples.append(self._build_sample(status, now_ts))
+                    _atomic_write_json(cand_path, data)
+                    return data
+            except Exception:
+                continue
+        return None
+
     def _start_new_session(self, status: PrinterLiveStatus, now_ts: float) -> dict[str, Any]:
+        resumed = self._try_resume_recent_session(status, now_ts)
+        if resumed is not None:
+            return resumed
         pid = status.printer_id
         fname = status.current_file or "impresion_activa.gcode"
         slug = _slugify_filename(fname)
@@ -341,7 +414,7 @@ class PrintTelemetryRecorder:
                 )
                 session["compendium"] = comp.model_dump()
                 _atomic_write_json(path, session)
-                self._append_completed_compendium(comp)
+                self._append_completed_compendium(comp, session=session, summary=summary)
                 logger.info(
                     "Compendio post-impresión generado para %s (%s, %s).",
                     printer_id,
@@ -497,7 +570,7 @@ class PrintTelemetryRecorder:
                     )
                     sess_data["compendium"] = comp.model_dump()
                     _atomic_write_json(session_file, sess_data)
-                    self._append_completed_compendium(comp)
+                    self._append_completed_compendium(comp, session=session, summary=summary)
                     return comp
                 return PostPrintCompendium.model_validate(item)
 

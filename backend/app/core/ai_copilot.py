@@ -852,12 +852,36 @@ def diagnose_live_telemetry(status: PrinterLiveStatus) -> AITelemetryDiagnosisRe
             if status.bed_target and status.bed_target > 0
             else 0.0
         )
+        noz_over = (
+            (status.nozzle_temp or 0.0) - (status.nozzle_target or 0.0)
+            if status.nozzle_target and status.nozzle_target > 0
+            else 0.0
+        )
+        bed_over = (
+            (status.bed_temp or 0.0) - (status.bed_target or 0.0)
+            if status.bed_target and status.bed_target > 0
+            else 0.0
+        )
+        is_ff_wipe = (
+            status.protocol == "flashforge_lan"
+            and status.nozzle_target is not None
+            and abs(float(status.nozzle_target) - 170.0) <= 1.0
+        )
         if status.mcu_temp is not None and status.mcu_temp >= 65.0:
             badge = "ATENCION"
             recs.append(
                 f"MCU a {status.mcu_temp}°C elevado; revisa ventilación de electrónica."
             )
-        if noz_diff > 6.0 or bed_diff > 6.0:
+        if is_ff_wipe:
+            recs.append(
+                "Boquilla en 170°C: fase normal de limpieza/sondeo previo en FlashForge Creator 5 Pro."
+            )
+        elif noz_over >= 4.0 or bed_over >= 3.0:
+            badge = "ATENCION"
+            recs.append(
+                f"Overshoot térmico detectado (boquilla +{noz_over:.1f}°C, cama +{bed_over:.1f}°C): se recomienda ejecutar calibración PID."
+            )
+        elif noz_diff > 6.0 or bed_diff > 6.0:
             badge = "ATENCION"
             recs.append(
                 f"Desviación térmica detectada (boquilla Δ{noz_diff:.1f}°C, cama Δ{bed_diff:.1f}°C); vigila estabilidad PID."
