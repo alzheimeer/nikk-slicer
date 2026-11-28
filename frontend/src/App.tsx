@@ -4444,24 +4444,27 @@ export function App() {
             selectedOrientationId={selectedOrientationId}
             onSelectOrientation={handleSelectOrientation}
             onCloseOrientations={() => setOrientationsData(null)}
-            onAnalyzeSupportsAI={handleAnalyzeSupportsAI}
-            isAnalyzingSupportsAI={isAnalyzingSupportsAI}
-            supportsAIData={supportsAIData}
-            supportsAIError={supportsAIError}
-            supportsPreviewMode={supportsPreviewMode}
-            onChangeSupportsPreviewMode={(nextMode) => {
-              setSupportsPreviewMode(nextMode);
-              setSupportsPreviewStyle(nextMode === 'normal' ? 'snug' : 'organic');
-            }}
-            supportsPreviewStyle={supportsPreviewStyle}
-            onChangeSupportsPreviewStyle={setSupportsPreviewStyle}
-            supportsPreviewVisible={supportsPreviewVisible}
-            onToggleSupportsPreviewVisible={() =>
-              setSupportsPreviewVisible((prev) => !prev)
-            }
-            onApplySupportsAI={handleApplySupportsAI}
-            onCloseSupportsAI={() => setSupportsAIData(null)}
-            onDismissSupportsAIError={() => setSupportsAIError(null)}
+            {...(false
+              ? {
+                  onAnalyzeSupportsAI: handleAnalyzeSupportsAI,
+                  isAnalyzingSupportsAI,
+                  supportsAIData,
+                  supportsAIError,
+                  supportsPreviewMode,
+                  onChangeSupportsPreviewMode: (nextMode: 'tree' | 'normal') => {
+                    setSupportsPreviewMode(nextMode);
+                    setSupportsPreviewStyle(nextMode === 'normal' ? 'snug' : 'organic');
+                  },
+                  supportsPreviewStyle,
+                  onChangeSupportsPreviewStyle: setSupportsPreviewStyle,
+                  supportsPreviewVisible,
+                  onToggleSupportsPreviewVisible: () =>
+                    setSupportsPreviewVisible((prev) => !prev),
+                  onApplySupportsAI: handleApplySupportsAI,
+                  onCloseSupportsAI: () => setSupportsAIData(null),
+                  onDismissSupportsAIError: () => setSupportsAIError(null),
+                }
+              : {})}
             onAutoArrange={handleAutoArrange}
             isAutoArranging={isAutoArranging}
             hasSlicedProfile={Boolean(sliceResult?.sliced_profile_snapshot ?? slicedProfileSnapshot)}
