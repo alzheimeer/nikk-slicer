@@ -2257,8 +2257,13 @@ def analyze_supports_ai_for_plate(
         base_area = float(g.get("base_area_mm2", 0.0))
         slender = float(g.get("slenderness", 1.0))
 
+        max_z = float(g.get("max_z_mm", 0.0))
+        organic_pct = float(g.get("organic_overhang_percent", max(0.0, 100.0 - flat_pct)))
+        is_fast_printer = any(tok in (printer_id or "").lower() for tok in ("t1", "v400", "creator5"))
+
         if ov_pct < 1.8:
             rec_type = "none"
+            rec_style = "default"
             conf = 0.92
             reason = (
                 "Minimal overhangs (<1.8%): printable without supports."
@@ -2267,6 +2272,7 @@ def analyze_supports_ai_for_plate(
             )
         elif flat_pct >= 55.0 and mean_z <= 45.0 and hits_bed >= 0.65:
             rec_type = "normal(auto)"
+            rec_style = "snug"
             conf = 0.88
             reason = (
                 f"Wide flat overhang ({flat_pct:.0f}%) at low height ({mean_z:.1f} mm): Normal Snug gives cleaner underside finish."
@@ -2275,19 +2281,39 @@ def analyze_supports_ai_for_plate(
             )
         elif hits_model >= 0.45 and flat_pct >= 40.0:
             rec_type = "tree(hybrid)"
+            rec_style = "tree_hybrid"
             conf = 0.84
             reason = (
                 f"Overhangs above model surfaces ({hits_model*100:.0f}%): Hybrid Tree balances support and easy removal."
                 if is_en
                 else f"Voladizos sobre el propio modelo ({hits_model*100:.0f}%): Árbol Híbrido facilita el desprendimiento."
             )
+        elif max_z > 120.0 and is_fast_printer:
+            rec_type = "tree(auto)"
+            rec_style = "tree_strong"
+            conf = 0.87
+            reason = (
+                f"Tall part ({max_z:.0f} mm) on high-speed printer: Strong Tree prevents wobble at high accelerations."
+                if is_en
+                else f"Pieza alta ({max_z:.0f} mm) en impresora rápida: Árbol Fuerte evita vibraciones a alta aceleración."
+            )
+        elif mean_z < 35.0 and ov_pct < 12.0 and mat != "petg":
+            rec_type = "tree(auto)"
+            rec_style = "tree_slim"
+            conf = 0.86
+            reason = (
+                f"Light low overhangs ({ov_pct:.1f}%): Slim Tree saves filament and leaves minimal marks."
+                if is_en
+                else f"Voladizos ligeros a baja altura ({ov_pct:.1f}%): Árbol Delgado ahorra material y facilita el retiro."
+            )
         else:
             rec_type = "tree(auto)"
+            rec_style = "organic"
             conf = 0.89
             reason = (
-                f"Curved/organic overhangs ({100-flat_pct:.0f}%): Tree supports avoid scarring vertical walls."
+                f"Curved/organic overhangs ({organic_pct:.0f}%): Organic Tree avoids scarring vertical walls."
                 if is_en
-                else f"Superficies curvas/aisladas ({100-flat_pct:.0f}%): Árbol evita marcas en paredes."
+                else f"Superficies curvas/aisladas ({organic_pct:.0f}%): Árbol Orgánico evita marcas en paredes."
             )
 
         requires_brim = base_area < 250.0 or slender > 3.5
@@ -2296,6 +2322,7 @@ def analyze_supports_ai_for_plate(
                 "object_id": str(g.get("object_id") or "obj_1"),
                 "name": str(g.get("name") or "Pieza"),
                 "recommended_type": rec_type,
+                "recommended_style": rec_style,
                 "confidence": conf,
                 "reason": reason,
                 "suggested_settings": {
@@ -2334,19 +2361,23 @@ def analyze_supports_ai_for_plate(
         prompt = (
             f"You are an expert FDM 3D printing engineer. Analyze overhang metrics per part for printer '{printer_id}' "
             f"and material '{mat.upper()}'. Reply ONLY with JSON: "
-            '{"summary": "<1 concise sentence>", "pieces": [{"object_id": "...", "recommended_type": "tree(auto)|normal(auto)|tree(hybrid)|none", "confidence": 0.0-1.0, "reason": "<1 short technical sentence>"}]}. '
+            '{"summary": "<1 concise sentence>", "pieces": [{"object_id": "...", "recommended_type": "tree(auto)|normal(auto)|tree(hybrid)|none", "recommended_style": "default|tree_slim|tree_strong|tree_hybrid|organic|grid|snug", "confidence": 0.0-1.0, "reason": "<1 short technical sentence>"}]}. '
             f"Language: {'English' if is_en else 'Spanish'}.\nParts: {json.dumps(compact_payload, ensure_ascii=False)}"
         )
         ai_json, _provider = _call_ai_json(prompt, timeout_sec=6.5)
         if isinstance(ai_json, dict) and isinstance(ai_json.get("pieces"), list):
             by_id = {str(it.get("object_id")): it for it in ai_json["pieces"] if isinstance(it, dict)}
             valid_types = {"tree(auto)", "normal(auto)", "tree(hybrid)", "none"}
+            valid_styles = {"default", "tree_slim", "tree_strong", "tree_hybrid", "organic", "grid", "snug"}
             for p in heuristic_pieces:
                 ai_p = by_id.get(p["object_id"])
                 if ai_p:
                     rt = str(ai_p.get("recommended_type") or "")
                     if rt in valid_types:
                         p["recommended_type"] = rt
+                    rs = str(ai_p.get("recommended_style") or "")
+                    if rs in valid_styles:
+                        p["recommended_style"] = rs
                     if ai_p.get("reason"):
                         p["reason"] = str(ai_p["reason"])[:220]
                     try:

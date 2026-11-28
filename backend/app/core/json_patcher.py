@@ -1251,12 +1251,13 @@ def build_sliced_profile_snapshot(
         if ov is None:
             continue
         obj_name = str(getattr(sc_obj, "name", f"Pieza {idx_obj}"))
-        if ov.enable_support != "inherit" or ov.support_type != "inherit":
+        if ov.enable_support != "inherit" or ov.support_type != "inherit" or ov.support_style != "inherit":
             per_object_support_overrides.append(
                 {
                     "name": obj_name,
                     "enable_support": ov.enable_support,
                     "support_type": ov.support_type,
+                    "support_style": ov.support_style,
                 }
             )
         if ov.brim_type != "inherit":
@@ -1275,12 +1276,13 @@ def build_sliced_profile_snapshot(
             if ov is None:
                 continue
             inst_name = f"Pieza #{idx_inst}"
-            if ov.enable_support != "inherit" or ov.support_type != "inherit":
+            if ov.enable_support != "inherit" or ov.support_type != "inherit" or ov.support_style != "inherit":
                 per_object_support_overrides.append(
                     {
                         "name": inst_name,
                         "enable_support": ov.enable_support,
                         "support_type": ov.support_type,
+                        "support_style": ov.support_style,
                     }
                 )
             if ov.brim_type != "inherit":

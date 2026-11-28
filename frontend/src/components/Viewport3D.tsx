@@ -162,9 +162,15 @@ interface Viewport3DProps {
   supportsAIError?: string | null;
   supportsPreviewMode?: 'tree' | 'normal';
   onChangeSupportsPreviewMode?: (mode: 'tree' | 'normal') => void;
+  supportsPreviewStyle?: string;
+  onChangeSupportsPreviewStyle?: (style: string) => void;
   supportsPreviewVisible?: boolean;
   onToggleSupportsPreviewVisible?: () => void;
-  onApplySupportsAI?: (data: AnalyzeSupportsAIResponse, modeOverride?: 'tree' | 'normal') => void;
+  onApplySupportsAI?: (
+    data: AnalyzeSupportsAIResponse,
+    modeOverride?: 'tree' | 'normal',
+    styleOverride?: string,
+  ) => void;
   onCloseSupportsAI?: () => void;
   onDismissSupportsAIError?: () => void;
 }
@@ -1770,24 +1776,42 @@ function SingleInstancePreview({
 function SupportPreviewOverlay({
   pieces,
   previewMode,
+  previewStyle = 'organic',
 }: {
   pieces: SupportPieceRecommendation[];
   previewMode: 'tree' | 'normal';
+  previewStyle?: string;
 }) {
+  const effectiveStyle =
+    previewStyle && previewStyle !== 'default'
+      ? previewStyle
+      : previewMode === 'normal'
+        ? 'snug'
+        : 'organic';
+
   const treeMeshes = useMemo(() => {
     if (previewMode !== 'tree') return [];
+    const radiusScale =
+      effectiveStyle === 'tree_slim'
+        ? 0.6
+        : effectiveStyle === 'tree_strong'
+          ? 1.4
+          : 1.0;
+    const baseFlangeScale = effectiveStyle === 'tree_strong' ? 2.1 : 1.55;
     const items: Array<{
       key: string;
       tubeGeo: THREE.TubeGeometry;
       contactPos: [number, number, number];
       basePos: [number, number, number];
       radius: number;
+      baseFlangeScale: number;
     }> = [];
     for (let pIdx = 0; pIdx < pieces.length; pIdx += 1) {
       const piece = pieces[pIdx];
       if (!piece?.contact_clusters?.length) continue;
       for (let cIdx = 0; cIdx < piece.contact_clusters.length; cIdx += 1) {
         const cl = piece.contact_clusters[cIdx];
+        if (effectiveStyle === 'tree_hybrid' && cl.is_flat) continue;
         const [cx, cy, cz] = cl.position;
         const [bx, by, bz] = cl.base_position;
         const pBase = new THREE.Vector3(bx, Math.max(0, bz), -by);
@@ -1798,7 +1822,8 @@ function SupportPreviewOverlay({
         const dirZ = pTop.z - pBase.z;
         const h = pTop.y - pBase.y;
         const radialLen = Math.hypot(dirX, dirZ);
-        const nudge = radialLen < 2 ? 4.5 : 0;
+        const nudge =
+          radialLen < 2 ? (effectiveStyle === 'tree_slim' ? 2.4 : 6.0) : 0;
         const pMid1 = new THREE.Vector3(
           pBase.x + dirX * 0.28 + nudge,
           pBase.y + h * 0.38,
@@ -1810,7 +1835,8 @@ function SupportPreviewOverlay({
           pBase.z + dirZ * 0.72,
         );
         const curve = new THREE.CatmullRomCurve3([pBase, pMid1, pMid2, pTop]);
-        const r = Math.max(0.85, Math.min(3.2, (cl.radius_mm || 2.4) * 0.48));
+        const r =
+          Math.max(0.7, Math.min(3.2, (cl.radius_mm || 2.4) * 0.48)) * radiusScale;
         const tubeGeo = new THREE.TubeGeometry(curve, 14, r, 8, false);
         items.push({
           key: `tree-${pIdx}-${cIdx}`,
@@ -1818,11 +1844,12 @@ function SupportPreviewOverlay({
           contactPos: [pTop.x, pTop.y, pTop.z],
           basePos: [pBase.x, pBase.y, pBase.z],
           radius: r,
+          baseFlangeScale,
         });
       }
     }
     return items;
-  }, [pieces, previewMode]);
+  }, [pieces, previewMode, effectiveStyle]);
 
   useEffect(() => {
     return () => {
@@ -1832,14 +1859,52 @@ function SupportPreviewOverlay({
     };
   }, [treeMeshes]);
 
+  const hybridFlatBlocks =
+    previewMode === 'tree' && effectiveStyle === 'tree_hybrid'
+      ? pieces.flatMap((piece, pIdx) =>
+          (piece.contact_clusters || [])
+            .map((cl, cIdx) => ({ cl, cIdx }))
+            .filter(({ cl }) => cl.is_flat)
+            .map(({ cl, cIdx }) => {
+              const [cx, cy, cz] = cl.position;
+              const [bx, by, bz] = cl.base_position;
+              const h = Math.max(0.8, cz - Math.max(0, bz));
+              const w = Math.max(2.0, Math.min(11.0, (cl.radius_mm || 2.4) * 1.25));
+              return (
+                <mesh
+                  key={`hyb-${pIdx}-${cIdx}`}
+                  position={[(cx + bx) * 0.5, Math.max(0, bz) + h * 0.5, -((cy + by) * 0.5)]}
+                  raycast={() => null}
+                >
+                  <boxGeometry args={[w, h, w]} />
+                  <meshStandardMaterial
+                    color="#38bdf8"
+                    emissive="#0369a1"
+                    emissiveIntensity={0.22}
+                    transparent
+                    opacity={0.4}
+                    depthWrite={false}
+                  />
+                </mesh>
+              );
+            }),
+        )
+      : null;
+
   if (previewMode === 'tree') {
+    const branchColor =
+      effectiveStyle === 'tree_slim'
+        ? '#34d399'
+        : effectiveStyle === 'tree_strong'
+          ? '#0d9488'
+          : '#2dd4bf';
     return (
       <group>
         {treeMeshes.map((item) => (
           <group key={item.key}>
             <mesh geometry={item.tubeGeo} raycast={() => null}>
               <meshStandardMaterial
-                color="#2dd4bf"
+                color={branchColor}
                 emissive="#0f766e"
                 emissiveIntensity={0.25}
                 transparent
@@ -1848,7 +1913,14 @@ function SupportPreviewOverlay({
               />
             </mesh>
             <mesh position={item.basePos} raycast={() => null}>
-              <cylinderGeometry args={[item.radius * 1.45, item.radius * 1.75, 0.7, 12]} />
+              <cylinderGeometry
+                args={[
+                  item.radius * item.baseFlangeScale,
+                  item.radius * (item.baseFlangeScale + 0.35),
+                  0.7,
+                  12,
+                ]}
+              />
               <meshBasicMaterial color="#14b8a6" transparent opacity={0.45} depthWrite={false} />
             </mesh>
             <mesh position={item.contactPos} raycast={() => null}>
@@ -1857,25 +1929,50 @@ function SupportPreviewOverlay({
             </mesh>
           </group>
         ))}
+        {hybridFlatBlocks}
       </group>
     );
   }
 
+  const isGrid = effectiveStyle === 'grid';
   return (
     <group>
       {pieces.flatMap((piece, pIdx) =>
         (piece.contact_clusters || []).map((cl, cIdx) => {
           const [cx, cy, cz] = cl.position;
           const [bx, by, bz] = cl.base_position;
-          const h = Math.max(0.8, cz - Math.max(0, bz));
+          const baseZ = Math.max(0, bz);
+          const h = Math.max(0.8, cz - baseZ);
           const midX = (cx + bx) * 0.5;
-          const midY = Math.max(0, bz) + h * 0.5;
+          const midY = baseZ + h * 0.5;
           const midZ = -((cy + by) * 0.5);
           const colR = Math.max(0.95, Math.min(5.5, (cl.radius_mm || 2.4) * 0.62));
+          if (isGrid) {
+            const boxW = colR * 2.35;
+            return (
+              <group key={`grid-${pIdx}-${cIdx}`}>
+                <mesh position={[midX, midY, midZ]} raycast={() => null}>
+                  <boxGeometry args={[boxW, h, boxW]} />
+                  <meshStandardMaterial
+                    color="#60a5fa"
+                    emissive="#1d4ed8"
+                    emissiveIntensity={0.22}
+                    transparent
+                    opacity={0.38}
+                    depthWrite={false}
+                  />
+                </mesh>
+                <mesh position={[bx, baseZ + 0.25, -by]} raycast={() => null}>
+                  <boxGeometry args={[boxW * 1.35, 0.5, boxW * 1.35]} />
+                  <meshBasicMaterial color="#93c5fd" transparent opacity={0.45} depthWrite={false} />
+                </mesh>
+              </group>
+            );
+          }
           return (
             <group key={`norm-${pIdx}-${cIdx}`}>
               <mesh position={[midX, midY, midZ]} raycast={() => null}>
-                <cylinderGeometry args={[colR * 0.92, colR, h, 10]} />
+                <cylinderGeometry args={[colR * 0.9, colR * 0.96, h, 10]} />
                 <meshStandardMaterial
                   color="#38bdf8"
                   emissive="#0369a1"
@@ -1886,7 +1983,7 @@ function SupportPreviewOverlay({
                 />
               </mesh>
               <mesh position={[cx, cz, -cy]} raycast={() => null}>
-                <cylinderGeometry args={[colR * 1.1, colR * 0.92, 0.45, 10]} />
+                <cylinderGeometry args={[colR * 1.05, colR * 0.9, 0.45, 10]} />
                 <meshBasicMaterial color="#7dd3fc" transparent opacity={0.55} depthWrite={false} />
               </mesh>
             </group>
@@ -2335,6 +2432,8 @@ export function Viewport3D({
   supportsAIError = null,
   supportsPreviewMode = 'tree',
   onChangeSupportsPreviewMode,
+  supportsPreviewStyle = 'organic',
+  onChangeSupportsPreviewStyle,
   supportsPreviewVisible = true,
   onToggleSupportsPreviewVisible,
   onApplySupportsAI,
@@ -4919,13 +5018,40 @@ export function Viewport3D({
                       onChange={(e) => {
                         const v = e.target.value;
                         if (v === 'inherit') {
-                          applyCadOverrides({ enable_support: 'inherit', support_type: 'inherit' });
+                          applyCadOverrides({
+                            enable_support: 'inherit',
+                            support_type: 'inherit',
+                            support_style: 'inherit',
+                          });
                         } else if (v === 'none') {
-                          applyCadOverrides({ enable_support: false, support_type: 'inherit' });
+                          applyCadOverrides({
+                            enable_support: false,
+                            support_type: 'inherit',
+                            support_style: 'inherit',
+                          });
                         } else if (v === 'tree') {
-                          applyCadOverrides({ enable_support: true, support_type: 'tree(auto)' });
+                          const curStyle = currentOv.support_style ?? 'inherit';
+                          const resetStyle =
+                            curStyle === 'grid' || curStyle === 'snug' ? 'inherit' : curStyle;
+                          applyCadOverrides({
+                            enable_support: true,
+                            support_type: 'tree(auto)',
+                            support_style: resetStyle,
+                          });
                         } else if (v === 'normal') {
-                          applyCadOverrides({ enable_support: true, support_type: 'normal(auto)' });
+                          const curStyle = currentOv.support_style ?? 'inherit';
+                          const resetStyle =
+                            curStyle === 'tree_slim' ||
+                            curStyle === 'tree_strong' ||
+                            curStyle === 'tree_hybrid' ||
+                            curStyle === 'organic'
+                              ? 'inherit'
+                              : curStyle;
+                          applyCadOverrides({
+                            enable_support: true,
+                            support_type: 'normal(auto)',
+                            support_style: resetStyle,
+                          });
                         }
                       }}
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
@@ -4936,6 +5062,40 @@ export function Viewport3D({
                       <option value="none">No</option>
                     </select>
                   </label>
+                  {supportModeVal !== 'none' && (
+                    <label className="space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">
+                        {t.step2.supportStyleLabel}
+                      </span>
+                      <select
+                        value={currentOv.support_style ?? 'inherit'}
+                        onChange={(e) => {
+                          applyCadOverrides({
+                            support_style: e.target.value as NonNullable<
+                              ObjectPrintOverrides['support_style']
+                            >,
+                          });
+                        }}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
+                      >
+                        <option value="inherit">Global</option>
+                        <option value="default">{t.step2.styleDefault}</option>
+                        {supportModeVal === 'normal' ? (
+                          <>
+                            <option value="grid">{t.step2.styleGrid}</option>
+                            <option value="snug">{t.step2.styleSnug}</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="tree_slim">{t.step2.styleTreeSlim}</option>
+                            <option value="tree_strong">{t.step2.styleTreeStrong}</option>
+                            <option value="tree_hybrid">{t.step2.styleTreeHybrid}</option>
+                            <option value="organic">{t.step2.styleOrganic}</option>
+                          </>
+                        )}
+                      </select>
+                    </label>
+                  )}
                   <label className="space-y-0.5">
                     <span className="block text-[10px] text-slate-400">
                       Balsa/Brim de esta pieza
@@ -5714,6 +5874,7 @@ export function Viewport3D({
             <SupportPreviewOverlay
               pieces={supportsAIData.pieces}
               previewMode={supportsPreviewMode}
+              previewStyle={supportsPreviewStyle}
             />
           )}
 
@@ -6090,10 +6251,33 @@ export function Viewport3D({
                     </button>
                   </div>
                 )}
+                {onChangeSupportsPreviewStyle && (
+                  <select
+                    value={supportsPreviewStyle}
+                    onChange={(e) => onChangeSupportsPreviewStyle(e.target.value)}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-medium text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  >
+                    {supportsPreviewMode === 'normal' ? (
+                      <>
+                        <option value="snug">{t.step2.styleSnug}</option>
+                        <option value="grid">{t.step2.styleGrid}</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="organic">{t.step2.styleOrganic}</option>
+                        <option value="tree_slim">{t.step2.styleTreeSlim}</option>
+                        <option value="tree_strong">{t.step2.styleTreeStrong}</option>
+                        <option value="tree_hybrid">{t.step2.styleTreeHybrid}</option>
+                      </>
+                    )}
+                  </select>
+                )}
                 {onApplySupportsAI && (
                   <button
                     type="button"
-                    onClick={() => onApplySupportsAI(supportsAIData, supportsPreviewMode)}
+                    onClick={() =>
+                      onApplySupportsAI(supportsAIData, supportsPreviewMode, supportsPreviewStyle)
+                    }
                     className="flex items-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
                   >
                     <Check className="h-3.5 w-3.5" />

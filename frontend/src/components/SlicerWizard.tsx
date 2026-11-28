@@ -2159,24 +2159,24 @@ export function SlicerWizard({
 
                 {onChangeSupportStyle && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-300">Estilo de soporte</span>
+                    <span className="text-[11px] text-slate-300">{t.step2.supportStyleLabel}</span>
                     <select
                       value={supportStyle}
                       onChange={(e) => onChangeSupportStyle(e.target.value)}
                       className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-100 focus:border-cyan-500 focus:outline-none"
                     >
-                      <option value="default">Por defecto</option>
+                      <option value="default">{t.step2.styleDefault}</option>
                       {supportType.startsWith('normal') ? (
                         <>
-                          <option value="grid">Rejilla</option>
-                          <option value="snug">Ajustado (Snug)</option>
+                          <option value="grid">{t.step2.styleGrid}</option>
+                          <option value="snug">{t.step2.styleSnug}</option>
                         </>
                       ) : (
                         <>
-                          <option value="tree_slim">Árbol delgado</option>
-                          <option value="tree_strong">Árbol fuerte</option>
-                          <option value="tree_hybrid">Árbol híbrido</option>
-                          <option value="organic">Árbol orgánico</option>
+                          <option value="tree_slim">{t.step2.styleTreeSlim}</option>
+                          <option value="tree_strong">{t.step2.styleTreeStrong}</option>
+                          <option value="tree_hybrid">{t.step2.styleTreeHybrid}</option>
+                          <option value="organic">{t.step2.styleOrganic}</option>
                         </>
                       )}
                     </select>

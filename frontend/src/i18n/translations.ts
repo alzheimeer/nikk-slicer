@@ -84,6 +84,14 @@ export interface TranslationSchema {
     supportsConfidence: string;
     supportsSourceAI: string;
     supportsSourceHeuristic: string;
+    supportStyleLabel: string;
+    styleDefault: string;
+    styleTreeSlim: string;
+    styleTreeStrong: string;
+    styleTreeHybrid: string;
+    styleOrganic: string;
+    styleGrid: string;
+    styleSnug: string;
     selectAll: string;
     plateInstances: string;
   };
@@ -297,6 +305,14 @@ export const translations: Record<Language, TranslationSchema> = {
       supportsConfidence: 'Confianza',
       supportsSourceAI: 'IA',
       supportsSourceHeuristic: 'Heurística Local',
+      supportStyleLabel: 'Estilo de soporte',
+      styleDefault: 'Por defecto',
+      styleTreeSlim: 'Árbol delgado',
+      styleTreeStrong: 'Árbol fuerte',
+      styleTreeHybrid: 'Árbol híbrido',
+      styleOrganic: 'Árbol orgánico',
+      styleGrid: 'Rejilla',
+      styleSnug: 'Ajustado (Snug)',
       selectAll: 'Seleccionar Todo',
       plateInstances: 'Instancias en Plato',
     },
@@ -584,6 +600,14 @@ export const translations: Record<Language, TranslationSchema> = {
       supportsConfidence: 'Confidence',
       supportsSourceAI: 'AI',
       supportsSourceHeuristic: 'Local Heuristic',
+      supportStyleLabel: 'Support style',
+      styleDefault: 'Default',
+      styleTreeSlim: 'Tree slim',
+      styleTreeStrong: 'Tree strong',
+      styleTreeHybrid: 'Tree hybrid',
+      styleOrganic: 'Tree organic',
+      styleGrid: 'Grid',
+      styleSnug: 'Snug',
       selectAll: 'Select All',
       plateInstances: 'Plate Instances',
     },

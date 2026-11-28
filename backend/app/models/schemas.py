@@ -130,6 +130,16 @@ class ObjectPrintOverrides(BaseModel):
 
     enable_support: Literal["inherit"] | bool = "inherit"
     support_type: Literal["inherit", "tree(auto)", "normal(auto)"] = "inherit"
+    support_style: Literal[
+        "inherit",
+        "default",
+        "tree_slim",
+        "tree_strong",
+        "tree_hybrid",
+        "organic",
+        "grid",
+        "snug",
+    ] = "inherit"
     brim_type: Literal["inherit", "no_brim", "outer_only", "brim_and_skirt", "raft"] = "inherit"
     brim_width: float = Field(default=5.0, ge=0.0, le=30.0)
     raft_layers: int = Field(default=2, ge=0, le=10)
@@ -1083,6 +1093,15 @@ class SupportPieceRecommendation(BaseModel):
     object_id: str
     name: str
     recommended_type: Literal["tree(auto)", "normal(auto)", "tree(hybrid)", "none"] = "tree(auto)"
+    recommended_style: Literal[
+        "default",
+        "tree_slim",
+        "tree_strong",
+        "tree_hybrid",
+        "organic",
+        "grid",
+        "snug",
+    ] = "default"
     confidence: float = 0.85
     reason: str
     suggested_settings: dict[str, Any] = Field(default_factory=dict)

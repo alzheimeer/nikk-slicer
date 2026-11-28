@@ -277,6 +277,7 @@ export function App() {
   const [isAnalyzingSupportsAI, setIsAnalyzingSupportsAI] = useState(false);
   const [supportsAIError, setSupportsAIError] = useState<string | null>(null);
   const [supportsPreviewMode, setSupportsPreviewMode] = useState<'tree' | 'normal'>('tree');
+  const [supportsPreviewStyle, setSupportsPreviewStyle] = useState<string>('organic');
   const [supportsPreviewVisible, setSupportsPreviewVisible] = useState<boolean>(true);
   const supportsAIAbortRef = useRef<AbortController | null>(null);
 
@@ -1310,8 +1311,17 @@ export function App() {
       );
       setSupportsAIData(res);
       setSupportsPreviewVisible(true);
-      setSupportsPreviewMode(
-        res.overall_recommended_type === 'normal(auto)' ? 'normal' : 'tree',
+      const isNorm = res.overall_recommended_type === 'normal(auto)';
+      setSupportsPreviewMode(isNorm ? 'normal' : 'tree');
+      const recStyle = res.pieces?.[0]?.recommended_style;
+      setSupportsPreviewStyle(
+        recStyle && recStyle !== 'default'
+          ? recStyle
+          : isNorm
+            ? 'snug'
+            : res.overall_recommended_type === 'tree(hybrid)'
+              ? 'tree_hybrid'
+              : 'organic',
       );
     } catch (err: unknown) {
       const msg =
@@ -1329,9 +1339,12 @@ export function App() {
   const handleApplySupportsAI = (
     data: AnalyzeSupportsAIResponse,
     modeOverride?: 'tree' | 'normal',
+    styleOverride?: string,
   ) => {
     const pieces = data.pieces || [];
-    const distinctModes = new Set(pieces.map((p) => p.recommended_type));
+    const distinctModes = new Set(
+      pieces.map((p) => `${p.recommended_type}:${p.recommended_style ?? 'default'}`),
+    );
     const allNone =
       pieces.length > 0 && pieces.every((p) => p.recommended_type === 'none');
 
@@ -1347,6 +1360,19 @@ export function App() {
           ? 'normal(auto)'
           : 'tree(auto)';
       setSupportType(effectiveType);
+
+      const fallbackStyle =
+        pieces[0]?.recommended_style && pieces[0].recommended_style !== 'default'
+          ? pieces[0].recommended_style
+          : effectiveType === 'normal(auto)'
+            ? 'snug'
+            : 'organic';
+      const chosenStyle = styleOverride || fallbackStyle;
+      const validForType =
+        effectiveType === 'normal(auto)'
+          ? new Set(['default', 'grid', 'snug'])
+          : new Set(['default', 'tree_slim', 'tree_strong', 'tree_hybrid', 'organic']);
+      setSupportStyle(validForType.has(chosenStyle) ? chosenStyle : 'default');
     }
 
     const primary = pieces[0];
@@ -1361,18 +1387,20 @@ export function App() {
     }
 
     if (sceneObjects.length > 1 && distinctModes.size > 1) {
-      const recMap = new Map(pieces.map((p) => [p.object_id, p.recommended_type]));
+      const recMap = new Map(pieces.map((p) => [p.object_id, p]));
       setSceneObjects((prev) =>
         prev.map((obj) => {
           const rec = recMap.get(obj.object_id);
           if (!rec) return obj;
-          const nextMode: 'tree' | 'normal' | 'none' =
-            rec === 'none' ? 'none' : rec === 'normal(auto)' ? 'normal' : 'tree';
+          const isNone = rec.recommended_type === 'none';
+          const isNorm = rec.recommended_type === 'normal(auto)';
           return {
             ...obj,
             overrides: {
               ...(obj.overrides ?? {}),
-              support_mode: nextMode,
+              enable_support: isNone ? false : true,
+              support_type: isNone ? 'inherit' : isNorm ? 'normal(auto)' : 'tree(auto)',
+              support_style: isNone ? 'inherit' : (rec.recommended_style ?? 'default'),
             },
           };
         }),
@@ -4421,7 +4449,12 @@ export function App() {
             supportsAIData={supportsAIData}
             supportsAIError={supportsAIError}
             supportsPreviewMode={supportsPreviewMode}
-            onChangeSupportsPreviewMode={setSupportsPreviewMode}
+            onChangeSupportsPreviewMode={(nextMode) => {
+              setSupportsPreviewMode(nextMode);
+              setSupportsPreviewStyle(nextMode === 'normal' ? 'snug' : 'organic');
+            }}
+            supportsPreviewStyle={supportsPreviewStyle}
+            onChangeSupportsPreviewStyle={setSupportsPreviewStyle}
             supportsPreviewVisible={supportsPreviewVisible}
             onToggleSupportsPreviewVisible={() =>
               setSupportsPreviewVisible((prev) => !prev)

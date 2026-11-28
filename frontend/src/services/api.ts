@@ -35,6 +35,15 @@ export type SupportPaintMode = 'auto' | 'enforcers_only';
 export interface ObjectPrintOverrides {
   enable_support?: 'inherit' | boolean;
   support_type?: 'inherit' | 'tree(auto)' | 'normal(auto)';
+  support_style?:
+    | 'inherit'
+    | 'default'
+    | 'tree_slim'
+    | 'tree_strong'
+    | 'tree_hybrid'
+    | 'organic'
+    | 'grid'
+    | 'snug';
   brim_type?: 'inherit' | 'no_brim' | 'outer_only' | 'brim_and_skirt' | 'raft';
   brim_width?: number;
   raft_layers?: number;
@@ -1055,6 +1064,14 @@ export interface SupportPieceRecommendation {
   object_id: string;
   name: string;
   recommended_type: 'tree(auto)' | 'normal(auto)' | 'tree(hybrid)' | 'none';
+  recommended_style?:
+    | 'default'
+    | 'tree_slim'
+    | 'tree_strong'
+    | 'tree_hybrid'
+    | 'organic'
+    | 'grid'
+    | 'snug';
   confidence: number;
   reason: string;
   suggested_settings: {

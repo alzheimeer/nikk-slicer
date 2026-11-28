@@ -4306,6 +4306,10 @@ def assemble_scene_objects_for_slicer(
                 meta_lines.append(
                     f'    <metadata type="object" key="support_type" value="{ov.support_type}"/>'
                 )
+            if getattr(ov, "support_style", "inherit") != "inherit":
+                meta_lines.append(
+                    f'    <metadata type="object" key="support_style" value="{ov.support_style}"/>'
+                )
             if ov.brim_type != "inherit":
                 if ov.brim_type == "raft":
                     meta_lines.append('    <metadata type="object" key="brim_type" value="no_brim"/>')
