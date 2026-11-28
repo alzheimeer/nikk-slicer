@@ -2517,9 +2517,15 @@ def _collect_multipoint_candidate_mats(
 ) -> list[np.ndarray]:
     """Genera matrices candidatas desde compute_stable_poses, caras 3D del convex hull y aristas 2D en YZ/XZ."""
     mats: list[np.ndarray] = []
-    # 1) Poses estables físicas de trimesh
+    # 1) Poses estables físicas de trimesh (sobre convex hull ligero <= ~700 caras para responder en <1.5s)
     try:
-        stable_mats, _ = trimesh.poses.compute_stable_poses(raw_mesh, n_samples=16)
+        pose_mesh = hull if len(hull.faces) <= 800 else None
+        if pose_mesh is None and len(hull.vertices) >= 12:
+            v_step = max(1, len(hull.vertices) // 350)
+            pose_mesh = trimesh.convex.convex_hull(hull.vertices[::v_step])
+        if pose_mesh is None:
+            pose_mesh = raw_mesh
+        stable_mats, _ = trimesh.poses.compute_stable_poses(pose_mesh, n_samples=16)
         for m4 in stable_mats[:10]:
             mats.append(np.asarray(m4[:3, :3], dtype=np.float64))
     except Exception:
@@ -2819,7 +2825,7 @@ def evaluate_orientation_candidates(
     )
 
     # Apoyo Multi-Punto en Cama (multi_point_bed_contact) desde compute_stable_poses + Convex Hull 3D/2D (YZ/XZ)
-    mp_mats = _collect_multipoint_candidate_mats(raw_mesh, hull, base_hull)
+    mp_mats = _collect_multipoint_candidate_mats(eval_mesh, hull, base_hull)
     mp_evals: list[dict[str, Any]] = []
     seen_keys: set[tuple[float, float, float]] = set()
     used_keys = {

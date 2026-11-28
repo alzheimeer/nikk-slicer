@@ -1208,7 +1208,7 @@ export function App() {
         orientationsAbortRef.current = controller;
         const timerId = window.setTimeout(() => {
           controller.abort(new DOMException('Timeout', 'TimeoutError'));
-        }, 15000);
+        }, 25000);
         try {
           res = await requestAIOrientations({
             printerId: selectedPrinterId,
