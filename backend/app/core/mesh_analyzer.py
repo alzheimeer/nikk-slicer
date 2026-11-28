@@ -5203,6 +5203,16 @@ def analyze_plate_supports_geometry(
     """Analiza geometría de voladizos de todas las piezas activas del plato con su transformación."""
     if not mesh_id:
         raise ValueError("Debes cargar un modelo 3D antes de analizar soportes.")
+    def _recenter_clusters(res_dict: dict[str, Any]) -> dict[str, Any]:
+        cx_bed, cy_bed = _bed_center_xy(printer)
+        if abs(cx_bed) > 1e-6 or abs(cy_bed) > 1e-6:
+            for cl in res_dict.get("contact_clusters") or []:
+                cl["position"][0] = round(float(cl["position"][0]) - cx_bed, 2)
+                cl["position"][1] = round(float(cl["position"][1]) - cy_bed, 2)
+                cl["base_position"][0] = round(float(cl["base_position"][0]) - cx_bed, 2)
+                cl["base_position"][1] = round(float(cl["base_position"][1]) - cy_bed, 2)
+        return res_dict
+
     results: list[dict[str, Any]] = []
     if scene_objects:
         for obj in scene_objects:
@@ -5226,7 +5236,11 @@ def analyze_plate_supports_geometry(
                 drop_to_bed=obj.drop_to_bed,
                 copy=False,
             )
-            results.append(analyze_piece_supports_geometry(tx_m, object_id=obj.object_id, name=obj.name))
+            results.append(
+                _recenter_clusters(
+                    analyze_piece_supports_geometry(tx_m, object_id=obj.object_id, name=obj.name)
+                )
+            )
         if results:
             return results
 
@@ -5259,7 +5273,11 @@ def analyze_plate_supports_geometry(
             drop_to_bed=drop_to_bed,
             copy=True,
         )
-        return [analyze_piece_supports_geometry(tx_m, object_id="inst_1", name="Pieza #1")]
+        return [
+            _recenter_clusters(
+                analyze_piece_supports_geometry(tx_m, object_id="inst_1", name="Pieza #1")
+            )
+        ]
 
     for idx, inst in enumerate(inst_list):
         tx_m = apply_transform_to_mesh(
@@ -5279,10 +5297,12 @@ def analyze_plate_supports_geometry(
             copy=True,
         )
         results.append(
-            analyze_piece_supports_geometry(
-                tx_m,
-                object_id=inst.instance_id or f"inst_{idx + 1}",
-                name=f"Pieza #{idx + 1}",
+            _recenter_clusters(
+                analyze_piece_supports_geometry(
+                    tx_m,
+                    object_id=inst.instance_id or f"inst_{idx + 1}",
+                    name=f"Pieza #{idx + 1}",
+                )
             )
         )
     return results
