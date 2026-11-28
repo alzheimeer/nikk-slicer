@@ -1821,23 +1821,20 @@ function SupportPreviewOverlay({
         const dirX = pTop.x - pBase.x;
         const dirZ = pTop.z - pBase.z;
         const h = pTop.y - pBase.y;
-        const radialLen = Math.hypot(dirX, dirZ);
-        const nudge =
-          radialLen < 2 ? (effectiveStyle === 'tree_slim' ? 2.4 : 6.0) : 0;
         const pMid1 = new THREE.Vector3(
-          pBase.x + dirX * 0.28 + nudge,
-          pBase.y + h * 0.38,
-          pBase.z + dirZ * 0.28,
+          pBase.x + dirX * 0.08,
+          pBase.y + h * 0.42,
+          pBase.z + dirZ * 0.08,
         );
         const pMid2 = new THREE.Vector3(
-          pBase.x + dirX * 0.72 + nudge * 0.4,
-          pBase.y + h * 0.76,
-          pBase.z + dirZ * 0.72,
+          pBase.x + dirX * 0.45,
+          pBase.y + h * 0.78,
+          pBase.z + dirZ * 0.45,
         );
         const curve = new THREE.CatmullRomCurve3([pBase, pMid1, pMid2, pTop]);
         const r =
-          Math.max(0.7, Math.min(3.2, (cl.radius_mm || 2.4) * 0.48)) * radiusScale;
-        const tubeGeo = new THREE.TubeGeometry(curve, 14, r, 8, false);
+          Math.max(0.75, Math.min(3.2, (cl.radius_mm || 2.4) * 0.5)) * radiusScale;
+        const tubeGeo = new THREE.TubeGeometry(curve, 16, r, 10, false);
         items.push({
           key: `tree-${pIdx}-${cIdx}`,
           tubeGeo,
@@ -1912,16 +1909,34 @@ function SupportPreviewOverlay({
                 depthWrite={false}
               />
             </mesh>
-            <mesh position={item.basePos} raycast={() => null}>
+            <mesh position={[item.basePos[0], item.basePos[1] + 1.8, item.basePos[2]]} raycast={() => null}>
               <cylinderGeometry
                 args={[
-                  item.radius * item.baseFlangeScale,
-                  item.radius * (item.baseFlangeScale + 0.35),
-                  0.7,
-                  12,
+                  item.radius * 1.05,
+                  item.radius * (item.baseFlangeScale + 0.65),
+                  3.6,
+                  16,
                 ]}
               />
-              <meshBasicMaterial color="#14b8a6" transparent opacity={0.45} depthWrite={false} />
+              <meshStandardMaterial
+                color={branchColor}
+                emissive="#0f766e"
+                emissiveIntensity={0.22}
+                transparent
+                opacity={0.5}
+                depthWrite={false}
+              />
+            </mesh>
+            <mesh position={[item.basePos[0], item.basePos[1] + 0.18, item.basePos[2]]} raycast={() => null}>
+              <cylinderGeometry
+                args={[
+                  item.radius * (item.baseFlangeScale + 1.3),
+                  item.radius * (item.baseFlangeScale + 1.4),
+                  0.35,
+                  20,
+                ]}
+              />
+              <meshBasicMaterial color="#14b8a6" transparent opacity={0.35} depthWrite={false} />
             </mesh>
             <mesh position={item.contactPos} raycast={() => null}>
               <sphereGeometry args={[item.radius * 1.05, 10, 8]} />

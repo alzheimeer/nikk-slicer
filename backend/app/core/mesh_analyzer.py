@@ -5056,8 +5056,8 @@ def analyze_piece_supports_geometry(
         base_area_mm2 = max(10.0, float(ext[0] * ext[1]) * 0.25)
     slenderness = round(height_z / max(math.sqrt(base_area_mm2), 1.0), 2)
 
-    # Voladizos > 45° por encima de la base (nz < -0.7071)
-    ov_mask = (normals[:, 2] < -0.7071) & (centers[:, 2] > (z_min + 0.6))
+    # Voladizos > ~35° por encima de la base (nz < -0.58) omitiendo biseles < 0.8 mm en Z=0
+    ov_mask = (normals[:, 2] < -0.58) & (centers[:, 2] > (z_min + 0.8))
     ov_indices = np.where(ov_mask)[0]
     if len(ov_indices) == 0:
         return {
@@ -5096,15 +5096,18 @@ def analyze_piece_supports_geometry(
         key = (int(math.floor(pt[0] / 14.0)), int(math.floor(pt[1] / 14.0)), int(math.floor(pt[2] / 10.0)))
         buckets.setdefault(key, []).append(local_i)
 
-    # Ordenar clústeres por área descendente y limitar a 16 más relevantes
+    # Priorizar clústeres elevados y relevantes, manteniendo hasta 28 zonas
     sorted_buckets = sorted(
         buckets.values(),
-        key=lambda idxs: float(np.sum(ov_areas[idxs])),
+        key=lambda idxs: float(np.sum(ov_areas[idxs])) * (1.0 + 0.04 * float(np.mean(ov_centers[idxs, 2]))),
         reverse=True,
-    )[:16]
+    )[:28]
+
+    piece_cx = float((bounds[0][0] + bounds[1][0]) * 0.5)
+    piece_cy = float((bounds[0][1] + bounds[1][1]) * 0.5)
 
     cluster_origins: list[list[float]] = []
-    cluster_meta: list[tuple[float, bool]] = []
+    cluster_meta: list[tuple[float, bool, float]] = []
     for idxs in sorted_buckets:
         c_areas = ov_areas[idxs]
         c_pts = ov_centers[idxs]
@@ -5114,7 +5117,7 @@ def analyze_piece_supports_geometry(
         is_flat = float(np.mean(c_norms[:, 2])) < -0.90
         radius = max(1.8, min(14.0, math.sqrt(w_sum / math.pi)))
         cluster_origins.append([float(pos[0]), float(pos[1]), float(pos[2])])
-        cluster_meta.append((w_sum, is_flat, radius))  # type: ignore[arg-type]
+        cluster_meta.append((w_sum, is_flat, radius))
 
     # Rayos verticales hacia -Z para saber si golpean cama (Z=0) o modelo
     hits_model_count = 0
@@ -5133,16 +5136,25 @@ def analyze_piece_supports_geometry(
             hit_map = {}
 
         for i, pos in enumerate(cluster_origins):
-            w_sum, is_flat, radius = cluster_meta[i]  # type: ignore[misc]
+            w_sum, is_flat, radius = cluster_meta[i]
             hz = hit_map.get(i)
             hits_model = hz is not None
             if hits_model:
                 hits_model_count += 1
             bz = round(float(hz if hz is not None else 0.0), 2)
+            bx, by = float(pos[0]), float(pos[1])
+            if not hits_model:
+                dx = bx - piece_cx
+                dy = by - piece_cy
+                d_xy = math.hypot(dx, dy)
+                if d_xy > 0.5:
+                    shift = min(6.5, max(2.5, float(pos[2]) * 0.12))
+                    bx += (dx / d_xy) * shift
+                    by += (dy / d_xy) * shift
             contact_clusters.append(
                 {
                     "position": [round(pos[0], 2), round(pos[1], 2), round(pos[2], 2)],
-                    "base_position": [round(pos[0], 2), round(pos[1], 2), bz],
+                    "base_position": [round(bx, 2), round(by, 2), bz],
                     "radius_mm": round(float(radius), 2),
                     "area_mm2": round(float(w_sum), 1),
                     "is_flat": bool(is_flat),
