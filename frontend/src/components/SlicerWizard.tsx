@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { GlobalProcessingOverlay, type ProcessingOverlayMode } from './GlobalProcessingOverlay';
+import type { PrinterQuickProbeResponse, UploadProgressResponse } from '../services/api';
 import { ProfileInspectorDrawer } from './ProfileInspectorDrawer';
 import {
   PRINTER_WATTS,
@@ -612,6 +613,9 @@ interface SlicerWizardProps {
     customFilename?: string,
   ) => void;
   uploadActionMode: 'upload_only' | 'upload_and_print' | null;
+  liveUploadProgress?: UploadProgressResponse | null;
+  onCancelUpload?: () => void;
+  onQuickProbe?: () => Promise<PrinterQuickProbeResponse>;
   sendPrintMsg: string | null;
   extrudersConfig: ExtruderSlotConfig[];
   onChangeExtrudersConfig: (next: ExtruderSlotConfig[]) => void;
@@ -761,6 +765,9 @@ export function SlicerWizard({
   onToggleAutoLeveling,
   onSendToPrinter,
   uploadActionMode,
+  liveUploadProgress = null,
+  onCancelUpload,
+  onQuickProbe,
   sendPrintMsg,
   extrudersConfig,
   onChangeExtrudersConfig,
@@ -4878,9 +4885,13 @@ export function SlicerWizard({
         mode={rawOverlayMode ?? lastOverlayMode}
         printerName={selectedPrinter?.display_name || selectedPrinterId}
         printerIp={selectedPrinter?.ip || ''}
+        protocol={selectedPrinter?.protocol || ''}
         fileSizeMb={(stlFile?.size ?? 0) / (1024 * 1024)}
         triangleCount={analysis?.triangle_count ?? 0}
         layerHeightMm={qualityPreset === 'rapidez_extrema' ? 0.24 : 0.2}
+        liveUploadProgress={liveUploadProgress}
+        onCancelUpload={onCancelUpload}
+        onQuickProbe={onQuickProbe}
       />
 
       {effectiveProfileSnapshot && (

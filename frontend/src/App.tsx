@@ -28,6 +28,8 @@ import {
   fetchSavedProjects,
   fetchSystemEnvironment,
   fetchUserPrefs,
+  fetchUploadProgress,
+  quickProbePrinter,
   getProjectModelFileUrl,
   importModelsToPlate,
   mergeSceneObjects,
@@ -42,10 +44,12 @@ import {
   splitMeshObjects,
   splitSceneObject,
   uploadJobToPrinter,
+  analyzeSupportsAI,
   type AIAnalyzeModelResponse,
   type AIOrientationsResponse,
   type AIOptimizeSliceResponse,
   type AISupportOrientResponse,
+  type AnalyzeSupportsAIResponse,
   type FullProjectSummary,
   type OrientationOption,
   type AdhesionType,
@@ -69,6 +73,7 @@ import {
   type SceneObjectTransform,
   type SliceResponse,
   type SupportType,
+  type UploadProgressResponse,
   type ZColorRange,
 } from './services/api';
 import { AddPrinterModal } from './components/AddPrinterModal';
@@ -267,6 +272,13 @@ export function App() {
   const [selectedOrientationId, setSelectedOrientationId] = useState<string | null>(
     null,
   );
+  const [supportsAIData, setSupportsAIData] =
+    useState<AnalyzeSupportsAIResponse | null>(null);
+  const [isAnalyzingSupportsAI, setIsAnalyzingSupportsAI] = useState(false);
+  const [supportsAIError, setSupportsAIError] = useState<string | null>(null);
+  const [supportsPreviewMode, setSupportsPreviewMode] = useState<'tree' | 'normal'>('tree');
+  const [supportsPreviewVisible, setSupportsPreviewVisible] = useState<boolean>(true);
+  const supportsAIAbortRef = useRef<AbortController | null>(null);
 
   const [material, setMaterial] = useState<MaterialType>(initMat);
   const [nozzleDiameter, setNozzleDiameter] = useState<NozzleDiameter>(initNozzle);
@@ -431,6 +443,9 @@ export function App() {
   const [uploadActionMode, setUploadActionMode] = useState<
     'upload_only' | 'upload_and_print' | null
   >(null);
+  const [liveUploadProgress, setLiveUploadProgress] =
+    useState<UploadProgressResponse | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [sendPrintMsg, setSendPrintMsg] = useState<string | null>(null);
 
   const [extrudersConfig, setExtrudersConfig] = useState<ExtruderSlotConfig[]>(() => {
@@ -1252,6 +1267,119 @@ export function App() {
     setSelectedOrientationId(opt.id);
     setAutoOrientMsg(`${opt.title}: ${opt.explanation}`);
     applyOrientationToScene(opt, orientationsData?.target_object_id);
+  };
+
+  const handleAnalyzeSupportsAI = async () => {
+    if (!meshId && !stlFile) return;
+    if (supportsAIAbortRef.current) {
+      supportsAIAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    supportsAIAbortRef.current = controller;
+    setIsAnalyzingSupportsAI(true);
+    setSupportsAIError(null);
+    setErrorMsg(null);
+    const timerId = window.setTimeout(() => {
+      controller.abort(new DOMException('Timeout', 'TimeoutError'));
+    }, 10000);
+    try {
+      const res = await analyzeSupportsAI(
+        {
+          printer_id: selectedPrinterId,
+          material,
+          mesh_id: meshId,
+          lang: lang === 'en' ? 'en' : 'es',
+          scale_percent: transform.scalePercent,
+          scale_x: transform.scaleX ?? null,
+          scale_y: transform.scaleY ?? null,
+          scale_z: transform.scaleZ ?? null,
+          rot_x: transform.rotX,
+          rot_y: transform.rotY,
+          rot_z: transform.rotZ,
+          offset_x: transform.offsetX,
+          offset_y: transform.offsetY,
+          offset_z: transform.offsetZ,
+          drop_to_bed: transform.dropToBed,
+          scene_objects: sceneObjects.length > 0 ? sceneObjects : undefined,
+          instances:
+            sceneObjects.length === 0 && transform.instances?.length
+              ? transform.instances
+              : undefined,
+        },
+        controller.signal,
+      );
+      setSupportsAIData(res);
+      setSupportsPreviewVisible(true);
+      setSupportsPreviewMode(
+        res.overall_recommended_type === 'normal(auto)' ? 'normal' : 'tree',
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'No se pudo completar el análisis de soportes IA.';
+      setSupportsAIError(msg);
+    } finally {
+      window.clearTimeout(timerId);
+      if (supportsAIAbortRef.current === controller) {
+        supportsAIAbortRef.current = null;
+      }
+      setIsAnalyzingSupportsAI(false);
+    }
+  };
+
+  const handleApplySupportsAI = (
+    data: AnalyzeSupportsAIResponse,
+    modeOverride?: 'tree' | 'normal',
+  ) => {
+    const pieces = data.pieces || [];
+    const distinctModes = new Set(pieces.map((p) => p.recommended_type));
+    const allNone =
+      pieces.length > 0 && pieces.every((p) => p.recommended_type === 'none');
+
+    if (allNone && !modeOverride) {
+      setSupports(false);
+    } else {
+      setSupports(true);
+      const effectiveType: SupportType = modeOverride
+        ? modeOverride === 'normal'
+          ? 'normal(auto)'
+          : 'tree(auto)'
+        : data.overall_recommended_type === 'normal(auto)'
+          ? 'normal(auto)'
+          : 'tree(auto)';
+      setSupportType(effectiveType);
+    }
+
+    const primary = pieces[0];
+    if (typeof primary?.suggested_settings?.support_top_z_distance === 'number') {
+      setSupportZDistance(primary.suggested_settings.support_top_z_distance);
+    }
+    if (typeof primary?.suggested_settings?.support_object_xy_distance === 'number') {
+      setSupportXyDistance(primary.suggested_settings.support_object_xy_distance);
+    }
+    if (pieces.some((p) => p.suggested_settings?.requires_brim) && adhesionType === 'none') {
+      setAdhesionType('brim');
+    }
+
+    if (sceneObjects.length > 1 && distinctModes.size > 1) {
+      const recMap = new Map(pieces.map((p) => [p.object_id, p.recommended_type]));
+      setSceneObjects((prev) =>
+        prev.map((obj) => {
+          const rec = recMap.get(obj.object_id);
+          if (!rec) return obj;
+          const nextMode: 'tree' | 'normal' | 'none' =
+            rec === 'none' ? 'none' : rec === 'normal(auto)' ? 'normal' : 'tree';
+          return {
+            ...obj,
+            overrides: {
+              ...(obj.overrides ?? {}),
+              support_mode: nextMode,
+            },
+          };
+        }),
+      );
+    }
+
+    setAutoOrientMsg(data.summary);
   };
 
   const handleSplitObjects = async () => {
@@ -3342,12 +3470,7 @@ export function App() {
         setSlicedProfileSnapshot(res.sliced_profile_snapshot);
       }
       setGcodeText(rawGcode);
-      if (!aiAnalysisResult) {
-        const aiRes = await handleAnalyzeModelAI(res);
-        await saveCurrentProject({ overrideSlice: res, overrideAi: aiRes });
-      } else {
-        await saveCurrentProject({ overrideSlice: res });
-      }
+      await saveCurrentProject({ overrideSlice: res });
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Error ejecutando el laminado.',
@@ -3367,6 +3490,14 @@ export function App() {
     setErrorMsg('Laminado cancelado por el usuario.');
   };
 
+  const handleCancelUpload = () => {
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    setUploadActionMode(null);
+    setLiveUploadProgress(null);
+    setErrorMsg('Envío a impresora cancelado por el usuario.');
+  };
+
   const handleSendToPrinter = async (
     mode: 'network' | 'usb_serial' | 'sd_volume',
     sdPath?: string,
@@ -3375,28 +3506,66 @@ export function App() {
     customFilename?: string,
   ) => {
     if (!sliceResult) return;
+    if (uploadAbortRef.current) {
+      uploadAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    const uploadId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
     setUploadActionMode(startPrint ? 'upload_and_print' : 'upload_only');
+    setLiveUploadProgress(null);
     setSendPrintMsg(null);
     setErrorMsg(null);
+
+    let stopped = false;
+    const pollTimer = window.setInterval(() => {
+      if (stopped) return;
+      void fetchUploadProgress(selectedPrinterId, uploadId, controller.signal)
+        .then((prog) => {
+          if (!stopped && prog) {
+            setLiveUploadProgress(prog);
+          }
+        })
+        .catch(() => {});
+    }, 500);
+
     try {
-      const res = await uploadJobToPrinter(selectedPrinterId, {
-        job_id: sliceResult.job_id,
-        start_print: startPrint,
-        mode,
-        sd_volume_path: sdPath,
-        enable_timelapse: enableTimelapse,
-        auto_leveling:
-          overrideAutoLeveling !== undefined ? overrideAutoLeveling : autoLeveling,
-        custom_filename: customFilename,
-      });
+      const res = await uploadJobToPrinter(
+        selectedPrinterId,
+        {
+          job_id: sliceResult.job_id,
+          start_print: startPrint,
+          mode,
+          sd_volume_path: sdPath,
+          enable_timelapse: enableTimelapse,
+          auto_leveling:
+            overrideAutoLeveling !== undefined ? overrideAutoLeveling : autoLeveling,
+          custom_filename: customFilename,
+          upload_id: uploadId,
+        },
+        controller.signal,
+      );
       setSendPrintMsg(res.message);
       void saveCurrentProject({ overrideSlice: sliceResult });
     } catch (err: unknown) {
+      if (controller.signal.aborted) {
+        return;
+      }
       setErrorMsg(
         err instanceof Error ? err.message : 'Error enviando G-code a la impresora.',
       );
     } finally {
+      stopped = true;
+      window.clearInterval(pollTimer);
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+      }
       setUploadActionMode(null);
+      setLiveUploadProgress(null);
     }
   };
 
@@ -4193,6 +4362,9 @@ export function App() {
             onToggleAutoLeveling={setAutoLeveling}
             onSendToPrinter={handleSendToPrinter}
             uploadActionMode={uploadActionMode}
+            liveUploadProgress={liveUploadProgress}
+            onCancelUpload={handleCancelUpload}
+            onQuickProbe={() => quickProbePrinter(selectedPrinterId)}
             sendPrintMsg={sendPrintMsg}
             extrudersConfig={extrudersConfig}
             onChangeExtrudersConfig={setExtrudersConfig}
@@ -4244,6 +4416,19 @@ export function App() {
             selectedOrientationId={selectedOrientationId}
             onSelectOrientation={handleSelectOrientation}
             onCloseOrientations={() => setOrientationsData(null)}
+            onAnalyzeSupportsAI={handleAnalyzeSupportsAI}
+            isAnalyzingSupportsAI={isAnalyzingSupportsAI}
+            supportsAIData={supportsAIData}
+            supportsAIError={supportsAIError}
+            supportsPreviewMode={supportsPreviewMode}
+            onChangeSupportsPreviewMode={setSupportsPreviewMode}
+            supportsPreviewVisible={supportsPreviewVisible}
+            onToggleSupportsPreviewVisible={() =>
+              setSupportsPreviewVisible((prev) => !prev)
+            }
+            onApplySupportsAI={handleApplySupportsAI}
+            onCloseSupportsAI={() => setSupportsAIData(null)}
+            onDismissSupportsAIError={() => setSupportsAIError(null)}
             onAutoArrange={handleAutoArrange}
             isAutoArranging={isAutoArranging}
             hasSlicedProfile={Boolean(sliceResult?.sliced_profile_snapshot ?? slicedProfileSnapshot)}

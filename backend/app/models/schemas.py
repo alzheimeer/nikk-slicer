@@ -784,6 +784,37 @@ class UploadToPrinterRequest(BaseModel):
     enable_timelapse: bool = False
     auto_leveling: bool = False
     custom_filename: str | None = None
+    upload_id: str | None = None
+
+
+class UploadProgressResponse(BaseModel):
+    """Estado en tiempo real de una transferencia de G-code/3MF hacia la impresora."""
+
+    upload_id: str
+    printer_id: str
+    protocol: str
+    stage: str
+    stage_index: int
+    message: str
+    bytes_sent: int
+    total_bytes: int
+    percent: float
+    speed_kbps: float
+    elapsed_sec: float
+    last_update_age_sec: float
+    error: str | None = None
+
+
+class PrinterQuickProbeResponse(BaseModel):
+    """Diagnóstico rápido de conectividad y estado actual de la impresora."""
+
+    printer_id: str
+    protocol: str
+    reachable: bool
+    latency_ms: float | None = None
+    printer_state: str | None = None
+    filename: str | None = None
+    detail: str
 
 
 class PrinterStoredFile(BaseModel):
@@ -1017,3 +1048,74 @@ class MergeSceneObjectsResponse(BaseModel):
 
     mesh_id: str
     merged_object: SceneObjectInfo
+
+
+class SupportContactCluster(BaseModel):
+    """Clúster agrupado de contacto de voladizo para previsualización 3D."""
+
+    position: list[float]
+    base_position: list[float]
+    radius_mm: float = 3.0
+    area_mm2: float = 10.0
+    is_flat: bool = False
+    hits_model: bool = False
+
+
+class SupportPieceMetrics(BaseModel):
+    """Métricas geométricas de voladizos por pieza."""
+
+    object_id: str
+    name: str
+    overhang_percent: float = 0.0
+    flat_overhang_percent: float = 0.0
+    organic_overhang_percent: float = 0.0
+    mean_z_mm: float = 0.0
+    max_z_mm: float = 0.0
+    hits_bed_ratio: float = 1.0
+    hits_model_ratio: float = 0.0
+    base_area_mm2: float = 0.0
+    slenderness: float = 1.0
+
+
+class SupportPieceRecommendation(BaseModel):
+    """Recomendación de soportes (IA o heurística) para una pieza."""
+
+    object_id: str
+    name: str
+    recommended_type: Literal["tree(auto)", "normal(auto)", "tree(hybrid)", "none"] = "tree(auto)"
+    confidence: float = 0.85
+    reason: str
+    suggested_settings: dict[str, Any] = Field(default_factory=dict)
+    metrics: SupportPieceMetrics
+    contact_clusters: list[SupportContactCluster] = Field(default_factory=list)
+
+
+class AnalyzeSupportsAIRequest(BaseModel):
+    """Petición de análisis inteligente de soportes por pieza en el plato."""
+
+    printer_id: PrinterId = "creator5_pro"
+    material: MaterialType = "pla"
+    mesh_id: str | None = None
+    lang: Literal["es", "en"] = "es"
+    scale_percent: float = 100.0
+    scale_x: float | None = None
+    scale_y: float | None = None
+    scale_z: float | None = None
+    rot_x: float = 0.0
+    rot_y: float = 0.0
+    rot_z: float = 0.0
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    offset_z: float = 0.0
+    drop_to_bed: bool = True
+    scene_objects: list[SceneObjectTransform] = Field(default_factory=list)
+    instances: list[ModelInstanceTransform] = Field(default_factory=list)
+
+
+class AnalyzeSupportsAIResponse(BaseModel):
+    """Respuesta de `POST /api/analyze-supports-ai`."""
+
+    source: Literal["AI", "HEURISTICA_LOCAL"] = "HEURISTICA_LOCAL"
+    summary: str
+    overall_recommended_type: Literal["tree(auto)", "normal(auto)", "tree(hybrid)", "none"] = "tree(auto)"
+    pieces: list[SupportPieceRecommendation] = Field(default_factory=list)

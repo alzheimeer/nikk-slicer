@@ -4994,3 +4994,273 @@ def inject_support_blockers_into_3mf(
         for k, v in entries.items():
             zout.writestr(k, v)
     return out_3mf
+
+
+def analyze_piece_supports_geometry(
+    mesh: trimesh.Trimesh,
+    *,
+    object_id: str,
+    name: str,
+) -> dict[str, Any]:
+    """Analiza voladizos (>45°), rayos -Z y clústeres de contacto para una malla ya transformada en cama."""
+    work = mesh
+    if len(work.faces) > 35000:
+        try:
+            work = work.simplify_quadric_decimation(face_count=15000)
+        except Exception:
+            step = max(1, len(work.faces) // 15000)
+            idx = np.arange(0, len(work.faces), step, dtype=np.int64)[:15000]
+            work = work.submesh([idx], append=True)
+
+    if len(work.faces) == 0:
+        return {
+            "object_id": object_id,
+            "name": name,
+            "overhang_percent": 0.0,
+            "flat_overhang_percent": 0.0,
+            "organic_overhang_percent": 0.0,
+            "mean_z_mm": 0.0,
+            "max_z_mm": 0.0,
+            "hits_bed_ratio": 1.0,
+            "hits_model_ratio": 0.0,
+            "base_area_mm2": 0.0,
+            "slenderness": 1.0,
+            "contact_clusters": [],
+        }
+
+    bounds = work.bounds
+    z_min = float(bounds[0][2])
+    z_max = float(bounds[1][2])
+    height_z = max(1.0, z_max - z_min)
+
+    normals = np.asarray(work.face_normals, dtype=np.float64)
+    areas = np.asarray(work.area_faces, dtype=np.float64)
+    centers = np.asarray(work.triangles_center, dtype=np.float64)
+    total_area = float(np.sum(areas)) or 1.0
+
+    # Área de contacto en base (Z <= z_min + 0.6 mm y normal hacia abajo)
+    base_mask = (centers[:, 2] <= (z_min + 0.6)) & (normals[:, 2] <= -0.85)
+    base_area_mm2 = float(np.sum(areas[base_mask]))
+    if base_area_mm2 < 1.0:
+        ext = work.extents
+        base_area_mm2 = max(10.0, float(ext[0] * ext[1]) * 0.25)
+    slenderness = round(height_z / max(math.sqrt(base_area_mm2), 1.0), 2)
+
+    # Voladizos > 45° por encima de la base (nz < -0.7071)
+    ov_mask = (normals[:, 2] < -0.7071) & (centers[:, 2] > (z_min + 0.6))
+    ov_indices = np.where(ov_mask)[0]
+    if len(ov_indices) == 0:
+        return {
+            "object_id": object_id,
+            "name": name,
+            "overhang_percent": 0.0,
+            "flat_overhang_percent": 0.0,
+            "organic_overhang_percent": 0.0,
+            "mean_z_mm": 0.0,
+            "max_z_mm": 0.0,
+            "hits_bed_ratio": 1.0,
+            "hits_model_ratio": 0.0,
+            "base_area_mm2": round(base_area_mm2, 1),
+            "slenderness": slenderness,
+            "contact_clusters": [],
+        }
+
+    ov_areas = areas[ov_indices]
+    ov_normals = normals[ov_indices]
+    ov_centers = centers[ov_indices]
+    ov_total_area = float(np.sum(ov_areas)) or 1.0
+    overhang_percent = round((ov_total_area / total_area) * 100.0, 2)
+
+    flat_mask = ov_normals[:, 2] < -0.92
+    flat_area = float(np.sum(ov_areas[flat_mask]))
+    flat_overhang_percent = round((flat_area / ov_total_area) * 100.0, 1)
+    organic_overhang_percent = round(100.0 - flat_overhang_percent, 1)
+
+    mean_z_mm = round(float(np.average(ov_centers[:, 2], weights=ov_areas)), 2)
+    max_z_mm = round(float(np.max(ov_centers[:, 2])), 2)
+
+    # Agrupar en clústeres espaciales (celdas ~14 mm en XY y ~10 mm en Z)
+    buckets: dict[tuple[int, int, int], list[int]] = {}
+    for local_i in range(len(ov_indices)):
+        pt = ov_centers[local_i]
+        key = (int(math.floor(pt[0] / 14.0)), int(math.floor(pt[1] / 14.0)), int(math.floor(pt[2] / 10.0)))
+        buckets.setdefault(key, []).append(local_i)
+
+    # Ordenar clústeres por área descendente y limitar a 16 más relevantes
+    sorted_buckets = sorted(
+        buckets.values(),
+        key=lambda idxs: float(np.sum(ov_areas[idxs])),
+        reverse=True,
+    )[:16]
+
+    cluster_origins: list[list[float]] = []
+    cluster_meta: list[tuple[float, bool]] = []
+    for idxs in sorted_buckets:
+        c_areas = ov_areas[idxs]
+        c_pts = ov_centers[idxs]
+        c_norms = ov_normals[idxs]
+        w_sum = float(np.sum(c_areas)) or 1.0
+        pos = np.average(c_pts, axis=0, weights=c_areas)
+        is_flat = float(np.mean(c_norms[:, 2])) < -0.90
+        radius = max(1.8, min(14.0, math.sqrt(w_sum / math.pi)))
+        cluster_origins.append([float(pos[0]), float(pos[1]), float(pos[2])])
+        cluster_meta.append((w_sum, is_flat, radius))  # type: ignore[arg-type]
+
+    # Rayos verticales hacia -Z para saber si golpean cama (Z=0) o modelo
+    hits_model_count = 0
+    contact_clusters: list[dict[str, Any]] = []
+    if cluster_origins:
+        ray_origins = np.array([[p[0], p[1], p[2] - 0.18] for p in cluster_origins], dtype=np.float64)
+        ray_dirs = np.tile(np.array([[0.0, 0.0, -1.0]], dtype=np.float64), (len(ray_origins), 1))
+        hit_map: dict[int, float] = {}
+        try:
+            locs, idx_ray, _ = work.ray.intersects_location(ray_origins, ray_dirs, multiple_hits=False)
+            for r_i, loc in zip(idx_ray, locs):
+                hz = float(loc[2])
+                if hz > 0.25 and hz < float(cluster_origins[r_i][2]) - 0.25:
+                    hit_map[int(r_i)] = hz
+        except Exception:
+            hit_map = {}
+
+        for i, pos in enumerate(cluster_origins):
+            w_sum, is_flat, radius = cluster_meta[i]  # type: ignore[misc]
+            hz = hit_map.get(i)
+            hits_model = hz is not None
+            if hits_model:
+                hits_model_count += 1
+            bz = round(float(hz if hz is not None else 0.0), 2)
+            contact_clusters.append(
+                {
+                    "position": [round(pos[0], 2), round(pos[1], 2), round(pos[2], 2)],
+                    "base_position": [round(pos[0], 2), round(pos[1], 2), bz],
+                    "radius_mm": round(float(radius), 2),
+                    "area_mm2": round(float(w_sum), 1),
+                    "is_flat": bool(is_flat),
+                    "hits_model": bool(hits_model),
+                }
+            )
+
+    n_cl = max(1, len(contact_clusters))
+    hits_model_ratio = round(hits_model_count / n_cl, 2)
+    hits_bed_ratio = round(1.0 - hits_model_ratio, 2)
+
+    return {
+        "object_id": object_id,
+        "name": name,
+        "overhang_percent": overhang_percent,
+        "flat_overhang_percent": flat_overhang_percent,
+        "organic_overhang_percent": organic_overhang_percent,
+        "mean_z_mm": mean_z_mm,
+        "max_z_mm": max_z_mm,
+        "hits_bed_ratio": hits_bed_ratio,
+        "hits_model_ratio": hits_model_ratio,
+        "base_area_mm2": round(base_area_mm2, 1),
+        "slenderness": slenderness,
+        "contact_clusters": contact_clusters,
+    }
+
+
+def analyze_plate_supports_geometry(
+    mesh_id: str | None,
+    printer: PrinterConfig,
+    *,
+    scene_objects: list[SceneObjectTransform] | None = None,
+    instances: list[ModelInstanceTransform] | None = None,
+    scale_percent: float = 100.0,
+    scale_x: float | None = None,
+    scale_y: float | None = None,
+    scale_z: float | None = None,
+    rot_x: float = 0.0,
+    rot_y: float = 0.0,
+    rot_z: float = 0.0,
+    offset_x: float = 0.0,
+    offset_y: float = 0.0,
+    offset_z: float = 0.0,
+    drop_to_bed: bool = True,
+) -> list[dict[str, Any]]:
+    """Analiza geometría de voladizos de todas las piezas activas del plato con su transformación."""
+    if not mesh_id:
+        raise ValueError("Debes cargar un modelo 3D antes de analizar soportes.")
+    results: list[dict[str, Any]] = []
+    if scene_objects:
+        for obj in scene_objects:
+            stl_p = get_scene_object_stl_path(mesh_id, obj.object_id)
+            if stl_p is None:
+                continue
+            raw_m = load_raw_mesh(stl_p)
+            tx_m = apply_transform_to_mesh(
+                raw_m,
+                printer=printer,
+                scale_percent=obj.scale_percent,
+                scale_x=obj.scale_x,
+                scale_y=obj.scale_y,
+                scale_z=obj.scale_z,
+                rot_x=obj.rot_x,
+                rot_y=obj.rot_y,
+                rot_z=obj.rot_z,
+                offset_x=obj.offset_x,
+                offset_y=obj.offset_y,
+                offset_z=obj.offset_z,
+                drop_to_bed=obj.drop_to_bed,
+                copy=False,
+            )
+            results.append(analyze_piece_supports_geometry(tx_m, object_id=obj.object_id, name=obj.name))
+        if results:
+            return results
+
+    # Modelo único o instancias de un único STL/3MF
+    cached_path: Path | None = None
+    for ext in (".3mf", ".stl", ".obj", ".amf"):
+        cand = MESH_CACHE_DIR / f"{mesh_id}{ext}"
+        if cand.is_file():
+            cached_path = cand
+            break
+    if cached_path is None:
+        raise FileNotFoundError(f"Modelo '{mesh_id}' no encontrado en caché.")
+
+    raw_base = load_raw_mesh(cached_path)
+    inst_list = list(instances or [])
+    if not inst_list:
+        tx_m = apply_transform_to_mesh(
+            raw_base,
+            printer=printer,
+            scale_percent=scale_percent,
+            scale_x=scale_x,
+            scale_y=scale_y,
+            scale_z=scale_z,
+            rot_x=rot_x,
+            rot_y=rot_y,
+            rot_z=rot_z,
+            offset_x=offset_x,
+            offset_y=offset_y,
+            offset_z=offset_z,
+            drop_to_bed=drop_to_bed,
+            copy=True,
+        )
+        return [analyze_piece_supports_geometry(tx_m, object_id="inst_1", name="Pieza #1")]
+
+    for idx, inst in enumerate(inst_list):
+        tx_m = apply_transform_to_mesh(
+            raw_base,
+            printer=printer,
+            scale_percent=inst.scale_percent,
+            scale_x=inst.scale_x,
+            scale_y=inst.scale_y,
+            scale_z=inst.scale_z,
+            rot_x=inst.rot_x,
+            rot_y=inst.rot_y,
+            rot_z=inst.rot_z,
+            offset_x=inst.offset_x,
+            offset_y=inst.offset_y,
+            offset_z=inst.offset_z,
+            drop_to_bed=inst.drop_to_bed,
+            copy=True,
+        )
+        results.append(
+            analyze_piece_supports_geometry(
+                tx_m,
+                object_id=inst.instance_id or f"inst_{idx + 1}",
+                name=f"Pieza #{idx + 1}",
+            )
+        )
+    return results

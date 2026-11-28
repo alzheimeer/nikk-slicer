@@ -28,6 +28,8 @@ import {
   ArrowDownToLine,
   Ban,
   Box,
+  Check,
+  Columns3,
   Compass,
   CopyPlus,
   Download,
@@ -54,10 +56,13 @@ import {
   Sparkles,
   StepForward,
   Trash2,
+  TreePine,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
   AIOrientationsResponse,
+  AnalyzeSupportsAIResponse,
   LayerPauseItem,
   LayOnFaceCandidate,
   ModelInstanceTransform,
@@ -69,6 +74,7 @@ import type {
   SceneObjectTransform,
   SupportBlockerItem,
   SupportPaintMode,
+  SupportPieceRecommendation,
 } from '../services/api';
 import {
   applyVisibleRolesToGeometry,
@@ -150,6 +156,17 @@ interface Viewport3DProps {
   onOpenProjects?: () => void;
   onImportModels?: () => void;
   isImportingModels?: boolean;
+  onAnalyzeSupportsAI?: () => void;
+  isAnalyzingSupportsAI?: boolean;
+  supportsAIData?: AnalyzeSupportsAIResponse | null;
+  supportsAIError?: string | null;
+  supportsPreviewMode?: 'tree' | 'normal';
+  onChangeSupportsPreviewMode?: (mode: 'tree' | 'normal') => void;
+  supportsPreviewVisible?: boolean;
+  onToggleSupportsPreviewVisible?: () => void;
+  onApplySupportsAI?: (data: AnalyzeSupportsAIResponse, modeOverride?: 'tree' | 'normal') => void;
+  onCloseSupportsAI?: () => void;
+  onDismissSupportsAIError?: () => void;
 }
 
 function buildInitialInstances(t: ModelTransform): ModelInstanceTransform[] {
@@ -1750,6 +1767,136 @@ function SingleInstancePreview({
   );
 }
 
+function SupportPreviewOverlay({
+  pieces,
+  previewMode,
+}: {
+  pieces: SupportPieceRecommendation[];
+  previewMode: 'tree' | 'normal';
+}) {
+  const treeMeshes = useMemo(() => {
+    if (previewMode !== 'tree') return [];
+    const items: Array<{
+      key: string;
+      tubeGeo: THREE.TubeGeometry;
+      contactPos: [number, number, number];
+      basePos: [number, number, number];
+      radius: number;
+    }> = [];
+    for (let pIdx = 0; pIdx < pieces.length; pIdx += 1) {
+      const piece = pieces[pIdx];
+      if (!piece?.contact_clusters?.length) continue;
+      for (let cIdx = 0; cIdx < piece.contact_clusters.length; cIdx += 1) {
+        const cl = piece.contact_clusters[cIdx];
+        const [cx, cy, cz] = cl.position;
+        const [bx, by, bz] = cl.base_position;
+        const pBase = new THREE.Vector3(bx, Math.max(0, bz), -by);
+        const pTop = new THREE.Vector3(cx, Math.max(0.4, cz), -cy);
+        if (pBase.distanceTo(pTop) < 0.8) continue;
+
+        const dirX = pTop.x - pBase.x;
+        const dirZ = pTop.z - pBase.z;
+        const h = pTop.y - pBase.y;
+        const radialLen = Math.hypot(dirX, dirZ);
+        const nudge = radialLen < 2 ? 4.5 : 0;
+        const pMid1 = new THREE.Vector3(
+          pBase.x + dirX * 0.28 + nudge,
+          pBase.y + h * 0.38,
+          pBase.z + dirZ * 0.28,
+        );
+        const pMid2 = new THREE.Vector3(
+          pBase.x + dirX * 0.72 + nudge * 0.4,
+          pBase.y + h * 0.76,
+          pBase.z + dirZ * 0.72,
+        );
+        const curve = new THREE.CatmullRomCurve3([pBase, pMid1, pMid2, pTop]);
+        const r = Math.max(0.85, Math.min(3.2, (cl.radius_mm || 2.4) * 0.48));
+        const tubeGeo = new THREE.TubeGeometry(curve, 14, r, 8, false);
+        items.push({
+          key: `tree-${pIdx}-${cIdx}`,
+          tubeGeo,
+          contactPos: [pTop.x, pTop.y, pTop.z],
+          basePos: [pBase.x, pBase.y, pBase.z],
+          radius: r,
+        });
+      }
+    }
+    return items;
+  }, [pieces, previewMode]);
+
+  useEffect(() => {
+    return () => {
+      for (const item of treeMeshes) {
+        item.tubeGeo.dispose();
+      }
+    };
+  }, [treeMeshes]);
+
+  if (previewMode === 'tree') {
+    return (
+      <group>
+        {treeMeshes.map((item) => (
+          <group key={item.key}>
+            <mesh geometry={item.tubeGeo} raycast={() => null}>
+              <meshStandardMaterial
+                color="#2dd4bf"
+                emissive="#0f766e"
+                emissiveIntensity={0.25}
+                transparent
+                opacity={0.48}
+                depthWrite={false}
+              />
+            </mesh>
+            <mesh position={item.basePos} raycast={() => null}>
+              <cylinderGeometry args={[item.radius * 1.45, item.radius * 1.75, 0.7, 12]} />
+              <meshBasicMaterial color="#14b8a6" transparent opacity={0.45} depthWrite={false} />
+            </mesh>
+            <mesh position={item.contactPos} raycast={() => null}>
+              <sphereGeometry args={[item.radius * 1.05, 10, 8]} />
+              <meshBasicMaterial color="#5eead4" transparent opacity={0.55} depthWrite={false} />
+            </mesh>
+          </group>
+        ))}
+      </group>
+    );
+  }
+
+  return (
+    <group>
+      {pieces.flatMap((piece, pIdx) =>
+        (piece.contact_clusters || []).map((cl, cIdx) => {
+          const [cx, cy, cz] = cl.position;
+          const [bx, by, bz] = cl.base_position;
+          const h = Math.max(0.8, cz - Math.max(0, bz));
+          const midX = (cx + bx) * 0.5;
+          const midY = Math.max(0, bz) + h * 0.5;
+          const midZ = -((cy + by) * 0.5);
+          const colR = Math.max(0.95, Math.min(5.5, (cl.radius_mm || 2.4) * 0.62));
+          return (
+            <group key={`norm-${pIdx}-${cIdx}`}>
+              <mesh position={[midX, midY, midZ]} raycast={() => null}>
+                <cylinderGeometry args={[colR * 0.92, colR, h, 10]} />
+                <meshStandardMaterial
+                  color="#38bdf8"
+                  emissive="#0369a1"
+                  emissiveIntensity={0.25}
+                  transparent
+                  opacity={0.42}
+                  depthWrite={false}
+                />
+              </mesh>
+              <mesh position={[cx, cz, -cy]} raycast={() => null}>
+                <cylinderGeometry args={[colR * 1.1, colR * 0.92, 0.45, 10]} />
+                <meshBasicMaterial color="#7dd3fc" transparent opacity={0.55} depthWrite={false} />
+              </mesh>
+            </group>
+          );
+        }),
+      )}
+    </group>
+  );
+}
+
 function CutPlaneOverlay({
   cutZMm,
   tiltXDeg,
@@ -2182,6 +2329,17 @@ export function Viewport3D({
   onOpenProjects,
   onImportModels,
   isImportingModels = false,
+  onAnalyzeSupportsAI,
+  isAnalyzingSupportsAI = false,
+  supportsAIData = null,
+  supportsAIError = null,
+  supportsPreviewMode = 'tree',
+  onChangeSupportsPreviewMode,
+  supportsPreviewVisible = true,
+  onToggleSupportsPreviewVisible,
+  onApplySupportsAI,
+  onCloseSupportsAI,
+  onDismissSupportsAIError,
 }: Viewport3DProps) {
   const { t } = useI18n();
   const [bedContextMenu, setBedContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -4845,8 +5003,23 @@ export function Viewport3D({
               ) : (
                 <Compass className="h-3.5 w-3.5" />
               )}
-              Auto-Orientar
+              {t.step2.autoOrient}
             </button>
+            {onAnalyzeSupportsAI && (
+              <button
+                type="button"
+                disabled={isAnalyzingSupportsAI}
+                onClick={onAnalyzeSupportsAI}
+                className="flex items-center gap-1 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+              >
+                {isAnalyzingSupportsAI ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5" />
+                )}
+                {isAnalyzingSupportsAI ? t.step2.analyzingSupportsAI : t.step2.supportsAI}
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -5532,6 +5705,18 @@ export function Viewport3D({
           <MeasureOverlay points={measurePoints} />
         )}
 
+        {/* Previsualización 3D de Soportes IA antes de laminar */}
+        {viewMode === 'stl' &&
+          stlFile &&
+          supportsPreviewVisible &&
+          supportsAIData &&
+          supportsAIData.pieces.length > 0 && (
+            <SupportPreviewOverlay
+              pieces={supportsAIData.pieces}
+              previewMode={supportsPreviewMode}
+            />
+          )}
+
         {/* Capas G-Code */}
         {viewMode === 'gcode' && parsedGcode && totalLayers > 0 && (
           <GcodePreview
@@ -5805,6 +5990,175 @@ export function Viewport3D({
                       </div>
                     </div>
                   </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+      {stlFile && viewMode === 'stl' && !isAnalyzingSupportsAI && supportsAIError && (
+        <div className="pointer-events-auto absolute inset-x-3 bottom-3 z-20 rounded-2xl border border-rose-500/45 bg-slate-900/95 p-3.5 text-xs shadow-2xl backdrop-blur">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="font-semibold text-rose-200">{t.step2.supportsAI}</p>
+              <p className="text-[11px] text-slate-300">{supportsAIError}</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {onAnalyzeSupportsAI && (
+                <button
+                  type="button"
+                  onClick={onAnalyzeSupportsAI}
+                  className="rounded-lg border border-cyan-500/50 bg-cyan-500/20 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-500/30"
+                >
+                  {t.orientationsModal.retry}
+                </button>
+              )}
+              {onDismissSupportsAIError && (
+                <button
+                  type="button"
+                  onClick={onDismissSupportsAIError}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-slate-500 hover:text-white"
+                >
+                  {t.orientationsModal.close}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {stlFile &&
+        viewMode === 'stl' &&
+        !isAnalyzingSupportsAI &&
+        supportsAIData && (
+          <div className="pointer-events-auto absolute inset-x-3 bottom-3 z-20 rounded-2xl border border-cyan-500/40 bg-slate-900/95 p-3 text-xs shadow-2xl backdrop-blur">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Wand2 className="h-4 w-4 text-cyan-400" />
+                <span className="font-semibold text-slate-100">{t.step2.supportsAI}</span>
+                <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-300">
+                  {supportsAIData.source === 'AI'
+                    ? t.step2.supportsSourceAI
+                    : t.step2.supportsSourceHeuristic}
+                </span>
+                <span className="text-[11px] text-slate-300">{supportsAIData.summary}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {onToggleSupportsPreviewVisible && (
+                  <button
+                    type="button"
+                    onClick={onToggleSupportsPreviewVisible}
+                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      supportsPreviewVisible
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                        : 'border-slate-700 bg-slate-950 text-slate-400'
+                    }`}
+                  >
+                    {supportsPreviewVisible ? (
+                      <Eye className="h-3.5 w-3.5" />
+                    ) : (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    )}
+                    {t.step2.supportsPreviewToggle}: {supportsPreviewVisible ? 'ON' : 'OFF'}
+                  </button>
+                )}
+                {onChangeSupportsPreviewMode && (
+                  <div className="flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onChangeSupportsPreviewMode('tree')}
+                      className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                        supportsPreviewMode === 'tree'
+                          ? 'bg-emerald-500/25 text-emerald-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <TreePine className="h-3 w-3" />
+                      {t.step2.supportsTree}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSupportsPreviewMode('normal')}
+                      className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                        supportsPreviewMode === 'normal'
+                          ? 'bg-sky-500/25 text-sky-200'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Columns3 className="h-3 w-3" />
+                      {t.step2.supportsNormal}
+                    </button>
+                  </div>
+                )}
+                {onApplySupportsAI && (
+                  <button
+                    type="button"
+                    onClick={() => onApplySupportsAI(supportsAIData, supportsPreviewMode)}
+                    className="flex items-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    {t.step2.applyRecommendedSupports}
+                  </button>
+                )}
+                {onCloseSupportsAI && (
+                  <button
+                    type="button"
+                    onClick={onCloseSupportsAI}
+                    className="rounded-lg border border-slate-700 bg-slate-950 p-1 text-slate-400 hover:text-white"
+                    title={t.orientationsModal.close}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid max-h-40 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+              {supportsAIData.pieces.map((piece) => {
+                const badgeLabel =
+                  piece.recommended_type === 'tree(auto)'
+                    ? t.step2.supportsTree
+                    : piece.recommended_type === 'normal(auto)'
+                      ? t.step2.supportsNormal
+                      : piece.recommended_type === 'tree(hybrid)'
+                        ? t.step2.supportsHybrid
+                        : t.step2.supportsNone;
+                const badgeTone =
+                  piece.recommended_type === 'none'
+                    ? 'border-slate-700 bg-slate-800/80 text-slate-300'
+                    : piece.recommended_type.startsWith('tree')
+                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200'
+                      : 'border-sky-500/45 bg-sky-500/15 text-sky-200';
+                const zDist = piece.suggested_settings?.support_top_z_distance;
+                const xyDist = piece.suggested_settings?.support_object_xy_distance;
+                return (
+                  <div
+                    key={piece.object_id}
+                    className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/85 p-2.5"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-slate-100">
+                          {piece.name}
+                        </span>
+                        <span className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${badgeTone}`}>
+                          {badgeLabel}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-snug text-slate-300">{piece.reason}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-1.5 font-mono text-[10px] text-slate-400">
+                      <span>
+                        {t.step2.supportsConfidence}: {Math.round((piece.confidence || 0) * 100)}%
+                      </span>
+                      <span>
+                        {typeof zDist === 'number' ? `Z=${zDist.toFixed(2)}mm` : ''}
+                        {typeof zDist === 'number' && typeof xyDist === 'number' ? ' · ' : ''}
+                        {typeof xyDist === 'number' ? `XY=${xyDist.toFixed(2)}mm` : ''}
+                        {piece.suggested_settings?.requires_brim ? ' · Brim' : ''}
+                      </span>
+                    </div>
+                  </div>
                 );
               })}
             </div>

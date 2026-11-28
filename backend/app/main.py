@@ -65,6 +65,13 @@ from app.connectors import (
     upload_and_start_flashforge,
     upload_and_start_moonraker,
 )
+from app.connectors.flashforge_lan import quick_probe_flashforge
+from app.connectors.moonraker import quick_probe_moonraker
+from app.core.upload_progress import (
+    get_upload_progress,
+    init_upload_progress,
+    update_upload_progress,
+)
 from app.core.ai_copilot import (
     _call_ai_json,
     analyze_model_for_ai,
@@ -125,6 +132,7 @@ from app.core.print_telemetry_recorder import (
 )
 from app.core.mesh_analyzer import (
     analyze_model_file,
+    analyze_plate_supports_geometry,
     assemble_scene_objects_for_slicer,
     export_instances_with_support_paint_3mf,
     export_selection_to_file,
@@ -160,6 +168,8 @@ from app.models.schemas import (
     AISupportOrientResponse,
     AITelemetryDiagnosisResponse,
     AdhesionType,
+    AnalyzeSupportsAIRequest,
+    AnalyzeSupportsAIResponse,
     ApplyPausesRequest,
     ApplyPausesResponse,
     AutoArrangeRequest,
@@ -199,6 +209,8 @@ from app.models.schemas import (
     SliceRequest,
     SliceResponse,
     SupportType,
+    PrinterQuickProbeResponse,
+    UploadProgressResponse,
     UploadToPrinterRequest,
     ZColorRange,
 )
@@ -815,6 +827,57 @@ async def import_to_plate_endpoint(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@app.post("/api/analyze-supports-ai", response_model=AnalyzeSupportsAIResponse)
+async def analyze_supports_ai_endpoint(req: AnalyzeSupportsAIRequest) -> AnalyzeSupportsAIResponse:
+    """Analiza voladizos por pieza con IA/heurística (timeout <= 8s) y devuelve clústeres 3D de soporte."""
+    from app.core.ai_copilot import analyze_supports_ai_for_plate
+
+    printer = _resolve_printer_or_400(req.printer_id)
+    try:
+        geom = await asyncio.to_thread(
+            analyze_plate_supports_geometry,
+            req.mesh_id,
+            printer,
+            scene_objects=req.scene_objects,
+            instances=req.instances,
+            scale_percent=req.scale_percent,
+            scale_x=req.scale_x,
+            scale_y=req.scale_y,
+            scale_z=req.scale_z,
+            rot_x=req.rot_x,
+            rot_y=req.rot_y,
+            rot_z=req.rot_z,
+            offset_x=req.offset_x,
+            offset_y=req.offset_y,
+            offset_z=req.offset_z,
+            drop_to_bed=req.drop_to_bed,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        res = await asyncio.wait_for(
+            asyncio.to_thread(
+                analyze_supports_ai_for_plate,
+                geom,
+                material=req.material,
+                printer_id=req.printer_id,
+                lang=req.lang,
+            ),
+            timeout=8.0,
+        )
+    except asyncio.TimeoutError:
+        res = analyze_supports_ai_for_plate(
+            geom,
+            material=req.material,
+            printer_id=req.printer_id,
+            lang=req.lang,
+        )
+    return AnalyzeSupportsAIResponse(**res)
 
 
 @app.post("/api/auto-orient", response_model=AutoOrientResponse)
@@ -2119,6 +2182,7 @@ async def _dispatch_job_to_printer(
     enable_timelapse: bool,
     auto_leveling: bool = False,
     custom_filename: str | None = None,
+    upload_id: str | None = None,
 ) -> SendPrintResponse:
     """Despacha un G-code laminado exclusivamente a la instancia `printer_id` seleccionada."""
     if not job_id.isalnum():
@@ -2140,11 +2204,22 @@ async def _dispatch_job_to_printer(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     protocol = str(cfg.get("protocol", ""))
+    init_upload_progress(
+        upload_id,
+        resolved_pid,
+        protocol or mode,
+        gcode_path.stat().st_size,
+        message="Preparando paquete .gcode y pausas programadas...",
+    )
 
     try:
         if protocol == "moonraker":
             msg = await upload_and_start_moonraker(
-                cfg, gcode_path, filename, start_immediately=start_immediately
+                cfg,
+                gcode_path,
+                filename,
+                start_immediately=start_immediately,
+                upload_id=upload_id,
             )
             return SendPrintResponse(
                 status="printing" if start_immediately else "uploaded",
@@ -2188,6 +2263,7 @@ async def _dispatch_job_to_printer(
                 start_immediately=start_immediately,
                 enable_timelapse=enable_timelapse,
                 auto_leveling=auto_leveling,
+                upload_id=upload_id,
             )
             if start_immediately:
                 local_timelapse_recorder.arm_printer(resolved_pid, bool(enable_timelapse))
@@ -2221,6 +2297,13 @@ async def _dispatch_job_to_printer(
         )
     except Exception as exc:
         err_detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        update_upload_progress(
+            upload_id,
+            stage="error",
+            stage_index=3,
+            message=err_detail,
+            error=err_detail,
+        )
         raise HTTPException(status_code=500, detail=err_detail) from exc
 
 
@@ -2255,6 +2338,52 @@ async def upload_to_printer_endpoint(
         enable_timelapse=req.enable_timelapse,
         auto_leveling=req.auto_leveling,
         custom_filename=req.custom_filename,
+        upload_id=req.upload_id,
+    )
+
+
+@app.get(
+    "/api/printers/{printer_id}/upload-progress/{upload_id}",
+    response_model=UploadProgressResponse,
+)
+async def upload_progress_endpoint(
+    printer_id: PrinterId,
+    upload_id: str,
+) -> UploadProgressResponse:
+    """Consulta el progreso real (bytes, velocidad y etapa) de una subida en curso."""
+    progress = get_upload_progress(upload_id)
+    if progress is None:
+        raise HTTPException(status_code=404, detail="upload_id no encontrado.")
+    return UploadProgressResponse(**progress)
+
+
+@app.get(
+    "/api/printers/{printer_id}/quick-probe",
+    response_model=PrinterQuickProbeResponse,
+)
+async def quick_probe_printer_endpoint(printer_id: PrinterId) -> PrinterQuickProbeResponse:
+    """Sondeo rápido (3s) para diagnosticar si la impresora responde y en qué estado está."""
+    try:
+        resolved_pid, cfg = get_printer_instance(printer_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    protocol = str(cfg.get("protocol", ""))
+    if protocol == "moonraker":
+        probe = await quick_probe_moonraker(cfg)
+    elif protocol == "flashforge_lan":
+        probe = await quick_probe_flashforge(cfg)
+    else:
+        probe = {
+            "reachable": True,
+            "latency_ms": 0.0,
+            "printer_state": "local",
+            "filename": None,
+            "detail": f"Destino local ({protocol or 'usb/sd'}) disponible.",
+        }
+    return PrinterQuickProbeResponse(
+        printer_id=resolved_pid,
+        protocol=protocol or "unknown",
+        **probe,
     )
 
 

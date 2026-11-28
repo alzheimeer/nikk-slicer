@@ -239,18 +239,15 @@ function CameraStreamBox({
       const tId = window.setTimeout(() => controller.abort(), 4000);
       await fetch(
         `${API_BASE_URL}/printers/${encodeURIComponent(printerId)}/camera/reconnect`,
-        { method: 'POST' },
-      ).catch(() => { });
-      { method: 'POST', signal: controller.signal },
+        { method: 'POST', signal: controller.signal },
       )
-        .catch (() => { })
+        .catch(() => { })
         .finally(() => window.clearTimeout(tId));
-}
-setFailed(false);
-setIsPlaying(true);
-setStreamNonce(Date.now());
-setIsPlaying(true);
-setReconnecting(false);
+    }
+    setFailed(false);
+    setStreamNonce(Date.now());
+    setIsPlaying(true);
+    setReconnecting(false);
   };
 
 if (pausedExternal) {
@@ -310,16 +307,6 @@ if (!isPlaying) {
 
 return (
   <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-slate-800 bg-black">
-    <img
-      ref={imgRef}
-      src={withStreamNonce(effectiveUrl, streamNonce)}
-      alt={`Cámara ${name}`}
-      onError={() => {
-        releaseSocket();
-        setFailed(true);
-      }}
-      className="h-full w-full bg-black object-contain"
-    />
     {frameSrc ? (
       <img
         src={frameSrc}
@@ -370,8 +357,6 @@ return (
 }
 
 export function FarmDashboard() {
-  const [statuses, setStatuses] = useState<PrinterLiveStatus[]>([]);
-  const [loading, setLoading] = useState(true);
   const [statuses, setStatuses] = useState<PrinterLiveStatus[]>(() => cachedFarmStatuses);
   const [loading, setLoading] = useState(() => cachedFarmStatuses.length === 0);
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -462,9 +447,8 @@ export function FarmDashboard() {
     setFeedbackById((prev) => ({ ...prev, [printerId]: msg }));
   };
 
-  const loadStatus = useCallback(async () => {
-    const loadStatus = useCallback(async (manual = false) => {
-      if (!manual && statusInFlightRef.current) {
+  const loadStatus = useCallback(async (manual = false) => {
+    if (!manual && statusInFlightRef.current) {
         return;
       }
       if (manual && statusAbortRef.current) {
@@ -478,7 +462,6 @@ export function FarmDashboard() {
         setLoading(true);
       }
       try {
-        const list = await fetchPrintersStatus();
         const list = await fetchPrintersStatus(controller.signal);
         if (controller.signal.aborted) return;
         cachedFarmStatuses = list;
@@ -521,13 +504,10 @@ export function FarmDashboard() {
     }, []);
 
     useEffect(() => {
-      void loadStatus();
       void loadStatus(false);
       const timer = window.setInterval(() => {
-        void loadStatus();
         void loadStatus(false);
       }, 3000);
-      return () => window.clearInterval(timer);
       return () => {
         window.clearInterval(timer);
         if (statusAbortRef.current) {
@@ -802,7 +782,6 @@ export function FarmDashboard() {
             )}
             <button
               type="button"
-              onClick={() => void loadStatus()}
               onClick={() => void loadStatus(true)}
               className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/60"
             >

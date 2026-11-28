@@ -2232,3 +2232,155 @@ def evaluate_orientations_with_ai(
         flat_base_preserved_ids=list(geom_result.get("flat_base_preserved_ids") or []),
         options=options_models,
     )
+
+
+def analyze_supports_ai_for_plate(
+    pieces_geom: list[dict[str, Any]],
+    *,
+    material: str,
+    printer_id: str,
+    lang: str = "es",
+) -> dict[str, Any]:
+    """Evalúa soportes óptimos por pieza (Árbol vs Normal vs Sin Soportes) con IA (<=6.5s) y fallback local."""
+    mat = (material or "pla").lower()
+    is_en = (lang or "es").lower() == "en"
+    z_dist = round(float(DEFAULT_SUPPORT_Z_BY_MATERIAL.get(mat, 0.20)), 2)
+    xy_dist = 0.60
+
+    heuristic_pieces: list[dict[str, Any]] = []
+    for g in pieces_geom:
+        ov_pct = float(g.get("overhang_percent", 0.0))
+        flat_pct = float(g.get("flat_overhang_percent", 0.0))
+        mean_z = float(g.get("mean_z_mm", 0.0))
+        hits_bed = float(g.get("hits_bed_ratio", 1.0))
+        hits_model = float(g.get("hits_model_ratio", 0.0))
+        base_area = float(g.get("base_area_mm2", 0.0))
+        slender = float(g.get("slenderness", 1.0))
+
+        if ov_pct < 1.8:
+            rec_type = "none"
+            conf = 0.92
+            reason = (
+                "Minimal overhangs (<1.8%): printable without supports."
+                if is_en
+                else "Voladizos mínimos (<1.8%): imprimible sin soportes."
+            )
+        elif flat_pct >= 55.0 and mean_z <= 45.0 and hits_bed >= 0.65:
+            rec_type = "normal(auto)"
+            conf = 0.88
+            reason = (
+                f"Wide flat overhang ({flat_pct:.0f}%) at low height ({mean_z:.1f} mm): Normal Snug gives cleaner underside finish."
+                if is_en
+                else f"Techo plano amplio ({flat_pct:.0f}%) a baja altura ({mean_z:.1f} mm): Normal Snug ofrece mejor acabado inferior."
+            )
+        elif hits_model >= 0.45 and flat_pct >= 40.0:
+            rec_type = "tree(hybrid)"
+            conf = 0.84
+            reason = (
+                f"Overhangs above model surfaces ({hits_model*100:.0f}%): Hybrid Tree balances support and easy removal."
+                if is_en
+                else f"Voladizos sobre el propio modelo ({hits_model*100:.0f}%): Árbol Híbrido facilita el desprendimiento."
+            )
+        else:
+            rec_type = "tree(auto)"
+            conf = 0.89
+            reason = (
+                f"Curved/organic overhangs ({100-flat_pct:.0f}%): Tree supports avoid scarring vertical walls."
+                if is_en
+                else f"Superficies curvas/aisladas ({100-flat_pct:.0f}%): Árbol evita marcas en paredes."
+            )
+
+        requires_brim = base_area < 250.0 or slender > 3.5
+        heuristic_pieces.append(
+            {
+                "object_id": str(g.get("object_id") or "obj_1"),
+                "name": str(g.get("name") or "Pieza"),
+                "recommended_type": rec_type,
+                "confidence": conf,
+                "reason": reason,
+                "suggested_settings": {
+                    "support_threshold_angle": 45 if ov_pct >= 5.0 else 50,
+                    "support_top_z_distance": z_dist,
+                    "support_object_xy_distance": xy_dist,
+                    "requires_brim": requires_brim,
+                },
+                "metrics": {
+                    "object_id": str(g.get("object_id") or "obj_1"),
+                    "name": str(g.get("name") or "Pieza"),
+                    "overhang_percent": ov_pct,
+                    "flat_overhang_percent": flat_pct,
+                    "organic_overhang_percent": float(g.get("organic_overhang_percent", 0.0)),
+                    "mean_z_mm": mean_z,
+                    "max_z_mm": float(g.get("max_z_mm", 0.0)),
+                    "hits_bed_ratio": hits_bed,
+                    "hits_model_ratio": hits_model,
+                    "base_area_mm2": base_area,
+                    "slenderness": slender,
+                },
+                "contact_clusters": list(g.get("contact_clusters") or []),
+            }
+        )
+
+    source = "HEURISTICA_LOCAL"
+    try:
+        compact_payload = [
+            {
+                "object_id": p["object_id"],
+                "name": p["name"],
+                **{k: v for k, v in p["metrics"].items() if k not in ("object_id", "name")},
+            }
+            for p in heuristic_pieces
+        ]
+        prompt = (
+            f"You are an expert FDM 3D printing engineer. Analyze overhang metrics per part for printer '{printer_id}' "
+            f"and material '{mat.upper()}'. Reply ONLY with JSON: "
+            '{"summary": "<1 concise sentence>", "pieces": [{"object_id": "...", "recommended_type": "tree(auto)|normal(auto)|tree(hybrid)|none", "confidence": 0.0-1.0, "reason": "<1 short technical sentence>"}]}. '
+            f"Language: {'English' if is_en else 'Spanish'}.\nParts: {json.dumps(compact_payload, ensure_ascii=False)}"
+        )
+        ai_json, _provider = _call_ai_json(prompt, timeout_sec=6.5)
+        if isinstance(ai_json, dict) and isinstance(ai_json.get("pieces"), list):
+            by_id = {str(it.get("object_id")): it for it in ai_json["pieces"] if isinstance(it, dict)}
+            valid_types = {"tree(auto)", "normal(auto)", "tree(hybrid)", "none"}
+            for p in heuristic_pieces:
+                ai_p = by_id.get(p["object_id"])
+                if ai_p:
+                    rt = str(ai_p.get("recommended_type") or "")
+                    if rt in valid_types:
+                        p["recommended_type"] = rt
+                    if ai_p.get("reason"):
+                        p["reason"] = str(ai_p["reason"])[:220]
+                    try:
+                        c = float(ai_p.get("confidence", p["confidence"]))
+                        p["confidence"] = round(max(0.1, min(1.0, c)), 2)
+                    except (TypeError, ValueError):
+                        pass
+            source = "AI"
+            summary = str(ai_json.get("summary") or "")[:240]
+        else:
+            summary = ""
+    except Exception:
+        summary = ""
+
+    # Tipo global predominante (ignorando 'none' si alguna pieza requiere soporte)
+    non_none = [p["recommended_type"] for p in heuristic_pieces if p["recommended_type"] != "none"]
+    overall_type = max(set(non_none), key=non_none.count) if non_none else "none"
+    if not summary:
+        if overall_type == "none":
+            summary = (
+                "Model printable without supports based on overhang geometry."
+                if is_en
+                else "Modelo imprimible sin soportes según la geometría de voladizos."
+            )
+        else:
+            summary = (
+                f"Recommended {overall_type} for {mat.upper()} (Z={z_dist:.2f} mm, XY={xy_dist:.2f} mm)."
+                if is_en
+                else f"Recomendado {overall_type} para {mat.upper()} (Z={z_dist:.2f} mm, XY={xy_dist:.2f} mm)."
+            )
+
+    return {
+        "source": source,
+        "summary": summary,
+        "overall_recommended_type": overall_type,
+        "pieces": heuristic_pieces,
+    }

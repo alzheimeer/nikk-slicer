@@ -73,6 +73,17 @@ export interface TranslationSchema {
     autoArrange: string;
     autoOrient: string;
     autoOrientNoScale: string;
+    supportsAI: string;
+    analyzingSupportsAI: string;
+    supportsPreviewToggle: string;
+    supportsTree: string;
+    supportsNormal: string;
+    supportsHybrid: string;
+    supportsNone: string;
+    applyRecommendedSupports: string;
+    supportsConfidence: string;
+    supportsSourceAI: string;
+    supportsSourceHeuristic: string;
     selectAll: string;
     plateInstances: string;
   };
@@ -275,6 +286,17 @@ export const translations: Record<Language, TranslationSchema> = {
       autoArrange: 'Ordenar',
       autoOrient: 'Auto-Orientar',
       autoOrientNoScale: 'Auto-Orientar sin Escalar',
+      supportsAI: 'Soportes IA',
+      analyzingSupportsAI: 'Analizando soportes...',
+      supportsPreviewToggle: 'Vista Previa Soportes',
+      supportsTree: 'Árbol',
+      supportsNormal: 'Normal (Snug)',
+      supportsHybrid: 'Árbol Híbrido',
+      supportsNone: 'Sin Soportes',
+      applyRecommendedSupports: 'Aplicar Soportes Recomendados',
+      supportsConfidence: 'Confianza',
+      supportsSourceAI: 'IA',
+      supportsSourceHeuristic: 'Heurística Local',
       selectAll: 'Seleccionar Todo',
       plateInstances: 'Instancias en Plato',
     },
@@ -551,6 +573,17 @@ export const translations: Record<Language, TranslationSchema> = {
       autoArrange: 'Auto-Arrange',
       autoOrient: 'Auto-Orient',
       autoOrientNoScale: 'Auto-Orient without Scaling',
+      supportsAI: 'AI Supports',
+      analyzingSupportsAI: 'Analyzing supports...',
+      supportsPreviewToggle: 'Supports Preview',
+      supportsTree: 'Tree',
+      supportsNormal: 'Normal (Snug)',
+      supportsHybrid: 'Hybrid Tree',
+      supportsNone: 'No Supports',
+      applyRecommendedSupports: 'Apply Recommended Supports',
+      supportsConfidence: 'Confidence',
+      supportsSourceAI: 'AI',
+      supportsSourceHeuristic: 'Local Heuristic',
       selectAll: 'Select All',
       plateInstances: 'Plate Instances',
     },

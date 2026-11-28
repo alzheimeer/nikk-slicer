@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Cpu, FolderOpen, Layers, Send } from 'lucide-react';
+import { Activity, Check, Cpu, FolderOpen, Layers, Loader2, Send, Wifi, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import type { PrinterQuickProbeResponse, UploadProgressResponse } from '../services/api';
 
 export type ProcessingOverlayMode =
   | 'slicing'
@@ -20,6 +21,10 @@ export interface GlobalProcessingOverlayProps {
   layerHeightMm?: number;
   controlledProgress?: number;
   controlledSubtitle?: string;
+  protocol?: string;
+  liveUploadProgress?: UploadProgressResponse | null;
+  onCancelUpload?: () => void;
+  onQuickProbe?: () => Promise<PrinterQuickProbeResponse>;
 }
 
 export function GlobalProcessingOverlay({
@@ -32,11 +37,18 @@ export function GlobalProcessingOverlay({
   layerHeightMm = 0.2,
   controlledProgress,
   controlledSubtitle,
+  protocol = '',
+  liveUploadProgress = null,
+  onCancelUpload,
+  onQuickProbe,
 }: GlobalProcessingOverlayProps) {
   const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   const [progress, setProgress] = useState(0);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [probing, setProbing] = useState(false);
+  const [probeResult, setProbeResult] = useState<PrinterQuickProbeResponse | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
 
   const expectedStep3Seconds = useMemo(() => {
     const sizeTerm = Math.max(0, fileSizeMb) * 12;
@@ -68,6 +80,8 @@ export function GlobalProcessingOverlay({
       setVisible(true);
       setProgress(1);
       setElapsedMs(0);
+      setProbeResult(null);
+      setProbeError(null);
 
       const startTime = performance.now();
       const timer = window.setInterval(() => {
@@ -142,8 +156,28 @@ export function GlobalProcessingOverlay({
 
   if (!visible) return null;
 
-  const pct = Math.min(100, Math.max(0, Math.round(progress)));
+  const isUploadMode = mode === 'upload_only' || mode === 'upload_and_print';
+  const hasLiveUpload = isUploadMode && liveUploadProgress != null;
+  const pct = hasLiveUpload
+    ? Math.min(100, Math.max(0, Math.round(liveUploadProgress.percent)))
+    : Math.min(100, Math.max(0, Math.round(progress)));
   const elapsedStr = `${(elapsedMs / 1000).toFixed(1)}s`;
+  const effectiveProto = liveUploadProgress?.protocol || protocol;
+  const isMoonraker = effectiveProto === 'moonraker';
+  const isFlashForge = effectiveProto === 'flashforge_lan';
+
+  const sentMb = hasLiveUpload
+    ? (liveUploadProgress.bytes_sent / (1024 * 1024)).toFixed(2)
+    : null;
+  const totalMb = hasLiveUpload
+    ? (liveUploadProgress.total_bytes / (1024 * 1024)).toFixed(2)
+    : null;
+  const speedText =
+    hasLiveUpload && liveUploadProgress.speed_kbps > 0
+      ? liveUploadProgress.speed_kbps >= 1024
+        ? `${(liveUploadProgress.speed_kbps / 1024).toFixed(2)} MB/s`
+        : `${liveUploadProgress.speed_kbps.toFixed(0)} KB/s`
+      : null;
 
   const steps: Array<{ label: string; threshold: number; liveSubtext?: string }> =
     mode === 'project_load'
@@ -188,21 +222,32 @@ export function GlobalProcessingOverlay({
       : mode === 'upload_only' || mode === 'upload_and_print'
         ? [
             {
-              label: 'Preparando paquete .gcode y pausas programadas...',
-              threshold: 25,
+              label: isMoonraker
+                ? 'Preparando G-code y conectando con Moonraker...'
+                : 'Preparando paquete y conectando con la impresora...',
+              threshold: 20,
             },
             {
               label: `Transfiriendo archivo por LAN a ${printerName}${printerIp ? ` (${printerIp})` : ''}...`,
-              threshold: 85,
-              liveSubtext: `Enviando datos por red · ${elapsedStr} transcurridos...`,
+              threshold: 88,
+              liveSubtext: hasLiveUpload
+                ? `${sentMb} / ${totalMb} MB${speedText ? ` · ${speedText}` : ''} · ${elapsedStr}`
+                : `Enviando datos por red · ${elapsedStr} transcurridos...`,
             },
             {
               label:
                 mode === 'upload_and_print'
-                  ? 'Verificando archivo en /gcodeList e iniciando impresión...'
+                  ? isMoonraker
+                    ? 'Confirmando en /server/files/list e iniciando impresión...'
+                    : isFlashForge
+                      ? 'Verificando archivo en /gcodeList e iniciando impresión...'
+                      : 'Confirmando archivo e iniciando impresión...'
                   : 'Confirmando almacenamiento en memoria sin imprimir...',
               threshold: 99,
-              liveSubtext: `Validando respuesta de la impresora · ${elapsedStr}`,
+              liveSubtext:
+                hasLiveUpload && liveUploadProgress.message
+                  ? `${liveUploadProgress.message} · ${elapsedStr}`
+                  : `Validando respuesta de la impresora · ${elapsedStr}`,
             },
           ]
       : [
@@ -282,8 +327,14 @@ export function GlobalProcessingOverlay({
         {/* Checklist de etapas en vivo */}
         <div className="mt-5 space-y-2.5">
           {steps.map((step, idx) => {
-            const done = pct >= step.threshold;
-            const prevDone = idx === 0 ? true : pct >= steps[idx - 1].threshold;
+            const done = hasLiveUpload
+              ? liveUploadProgress.stage === 'done' || liveUploadProgress.stage_index > idx + 1
+              : pct >= step.threshold;
+            const prevDone = hasLiveUpload
+              ? liveUploadProgress.stage_index >= idx + 1
+              : idx === 0
+                ? true
+                : pct >= steps[idx - 1].threshold;
             const current = !done && prevDone;
             return (
               <div
@@ -322,7 +373,90 @@ export function GlobalProcessingOverlay({
           })}
         </div>
 
-        <p className="mt-5 text-center text-[11px] text-slate-400">
+        {isUploadMode && (
+          <div className="mt-4 space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-slate-300">
+                <Activity className="h-3.5 w-3.5 text-emerald-400" />
+                {hasLiveUpload ? (
+                  <>
+                    App local: <strong className="text-emerald-300">Activa</strong>
+                    {liveUploadProgress.stage === 'uploading' && speedText && (
+                      <span className="text-cyan-300">· Red {speedText}</span>
+                    )}
+                    {liveUploadProgress.stage === 'verifying' && (
+                      <span className="text-amber-300">
+                        · Archivo enviado; esperando respuesta de la impresora
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span>Conectando con backend local...</span>
+                )}
+              </span>
+              {hasLiveUpload && liveUploadProgress.last_update_age_sec > 6 && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+                  Sin cambios hace {liveUploadProgress.last_update_age_sec.toFixed(0)}s
+                </span>
+              )}
+            </div>
+
+            {(probeResult || probeError) && (
+              <div
+                className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                  probeResult?.reachable
+                    ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                }`}
+              >
+                {probeResult ? probeResult.detail : probeError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              {onQuickProbe && (
+                <button
+                  type="button"
+                  disabled={probing}
+                  onClick={async () => {
+                    setProbing(true);
+                    setProbeError(null);
+                    try {
+                      const res = await onQuickProbe();
+                      setProbeResult(res);
+                    } catch (err: unknown) {
+                      setProbeError(
+                        err instanceof Error ? err.message : 'No se pudo consultar la impresora.',
+                      );
+                    } finally {
+                      setProbing(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                >
+                  {probing ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Wifi className="h-3 w-3" />
+                  )}
+                  Probar estado en impresora
+                </button>
+              )}
+              {onCancelUpload && (
+                <button
+                  type="button"
+                  onClick={onCancelUpload}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/45 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                >
+                  <X className="h-3 w-3" />
+                  Cancelar envío
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <p className="mt-4 text-center text-[11px] text-slate-400">
           Por favor espera un momento, no cierres la ventana...
         </p>
       </div>

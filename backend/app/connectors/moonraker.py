@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -10,6 +11,7 @@ from urllib.parse import quote
 import httpx
 
 from app.config import update_printer_active_ip
+from app.core.upload_progress import build_multipart_upload_stream, update_upload_progress
 from app.models.schemas import (
     PrinterId,
     PrinterLiveStatus,
@@ -291,24 +293,54 @@ async def upload_and_start_moonraker(
     gcode_path: Path,
     filename: str,
     start_immediately: bool = True,
+    upload_id: str | None = None,
 ) -> str:
     """Sube `.gcode` a Moonraker (`root=gcodes`) y verifica persistencia real en memoria."""
+    update_upload_progress(
+        upload_id,
+        stage="connecting",
+        stage_index=1,
+        message="Verificando conexión con Moonraker...",
+        percent=12.0,
+    )
     ip, base = await _resolve_live_base_url(cfg)
     url = f"{base}/server/files/upload"
-    data = {
+    extra_fields = {
         "root": "gcodes",
         "print": "true" if start_immediately else "false",
     }
-    async with httpx.AsyncClient(timeout=60.0, trust_env=False) as client:
-        with gcode_path.open("rb") as fh:
-            files = {"file": (filename, fh, "application/octet-stream")}
-            resp = await client.post(url, data=data, files=files)
-            resp.raise_for_status()
-            body = resp.json()
+    stream, content_type, content_length = build_multipart_upload_stream(
+        field_name="file",
+        filename=filename,
+        file_path=gcode_path,
+        upload_id=upload_id,
+        extra_fields=extra_fields,
+        uploading_message=f"Transfiriendo G-code a Moonraker ({ip})...",
+        after_upload_message=f"Archivo recibido por {ip}; Moonraker indexando G-code e iniciando...",
+    )
+    timeout = httpx.Timeout(connect=10.0, write=180.0, read=180.0, pool=10.0)
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+        resp = await client.post(
+            url,
+            content=stream,
+            headers={
+                "Content-Type": content_type,
+                "Content-Length": str(content_length),
+            },
+        )
+        resp.raise_for_status()
+        body = resp.json()
 
         item = body.get("item", {})
         stored_name = str(item.get("path") or filename)
 
+        update_upload_progress(
+            upload_id,
+            stage="verifying",
+            stage_index=3,
+            message="Confirmando archivo en /server/files/list...",
+            percent=96.0,
+        )
         persisted = False
         for _ in range(3):
             list_resp = await client.get(f"{base}/server/files/list", params={"root": "gcodes"})
@@ -328,9 +360,46 @@ async def upload_and_start_moonraker(
             f"Moonraker ({ip}) respondió 200 al subir '{filename}', pero no se encontró en /server/files/list?root=gcodes."
         )
 
+    update_upload_progress(
+        upload_id,
+        stage="done",
+        stage_index=3,
+        message="Transferencia confirmada." if not start_immediately else "Impresión iniciada en Moonraker.",
+        percent=100.0,
+    )
     if start_immediately:
         return f"Moonraker ({ip}): '{stored_name}' subido, verificado en memoria e impresión iniciada."
     return f"Moonraker ({ip}): '{stored_name}' subido y verificado en memoria (sin iniciar impresión)."
+
+
+async def quick_probe_moonraker(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Consulta rápida (3s) de conectividad y estado actual de Moonraker."""
+    t0 = time.monotonic()
+    try:
+        ip, base = await _resolve_live_base_url(cfg)
+        async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
+            resp = await client.get(f"{base}/printer/objects/query?print_stats")
+            resp.raise_for_status()
+            ps = ((resp.json().get("result") or {}).get("status") or {}).get("print_stats") or {}
+            state = str(ps.get("state") or "unknown")
+            fname = str(ps.get("filename") or "").strip() or None
+            lat = round((time.monotonic() - t0) * 1000.0, 1)
+            return {
+                "reachable": True,
+                "latency_ms": lat,
+                "printer_state": state,
+                "filename": fname,
+                "detail": f"Moonraker ({ip}) responde en {lat} ms · estado={state}" + (f" ({fname})" if fname else ""),
+            }
+    except Exception as exc:
+        lat = round((time.monotonic() - t0) * 1000.0, 1)
+        return {
+            "reachable": False,
+            "latency_ms": lat,
+            "printer_state": None,
+            "filename": None,
+            "detail": f"Sin respuesta de Moonraker tras {lat} ms: {type(exc).__name__}",
+        }
 
 
 async def list_moonraker_files(cfg: dict[str, Any]) -> list[PrinterStoredFile]:

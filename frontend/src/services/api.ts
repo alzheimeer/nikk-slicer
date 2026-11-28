@@ -1028,6 +1028,86 @@ export async function fetchCachedMeshFile(
   return new File([blob], fileName, { type: 'application/octet-stream' });
 }
 
+export interface SupportContactCluster {
+  position: [number, number, number];
+  base_position: [number, number, number];
+  radius_mm: number;
+  area_mm2: number;
+  is_flat: boolean;
+  hits_model: boolean;
+}
+
+export interface SupportPieceMetrics {
+  object_id: string;
+  name: string;
+  overhang_percent: number;
+  flat_overhang_percent: number;
+  organic_overhang_percent: number;
+  mean_z_mm: number;
+  max_z_mm: number;
+  hits_bed_ratio: number;
+  hits_model_ratio: number;
+  base_area_mm2: number;
+  slenderness: number;
+}
+
+export interface SupportPieceRecommendation {
+  object_id: string;
+  name: string;
+  recommended_type: 'tree(auto)' | 'normal(auto)' | 'tree(hybrid)' | 'none';
+  confidence: number;
+  reason: string;
+  suggested_settings: {
+    support_threshold_angle?: number;
+    support_top_z_distance?: number;
+    support_object_xy_distance?: number;
+    requires_brim?: boolean;
+  };
+  metrics: SupportPieceMetrics;
+  contact_clusters: SupportContactCluster[];
+}
+
+export interface AnalyzeSupportsAIResponse {
+  source: 'AI' | 'HEURISTICA_LOCAL';
+  summary: string;
+  overall_recommended_type: 'tree(auto)' | 'normal(auto)' | 'tree(hybrid)' | 'none';
+  pieces: SupportPieceRecommendation[];
+}
+
+export async function analyzeSupportsAI(
+  payload: {
+    printer_id: PrinterId;
+    material: MaterialType;
+    mesh_id: string | null;
+    lang?: 'es' | 'en';
+    scale_percent?: number;
+    scale_x?: number | null;
+    scale_y?: number | null;
+    scale_z?: number | null;
+    rot_x?: number;
+    rot_y?: number;
+    rot_z?: number;
+    offset_x?: number;
+    offset_y?: number;
+    offset_z?: number;
+    drop_to_bed?: boolean;
+    scene_objects?: SceneObjectTransform[];
+    instances?: ModelInstanceTransform[];
+  },
+  signal?: AbortSignal,
+): Promise<AnalyzeSupportsAIResponse> {
+  const res = await fetch(`${API_BASE_URL}/analyze-supports-ai`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(await parseError(res));
+  }
+  return res.json() as Promise<AnalyzeSupportsAIResponse>;
+}
+
 export async function autoOrientMesh({
   printerId,
   meshId,
@@ -1921,6 +2001,32 @@ export async function updatePrintersConfig(
     return res.json() as Promise<SendPrintResponse>;
   }
 
+  export interface UploadProgressResponse {
+    upload_id: string;
+    printer_id: string;
+    protocol: string;
+    stage: string;
+    stage_index: number;
+    message: string;
+    bytes_sent: number;
+    total_bytes: number;
+    percent: number;
+    speed_kbps: number;
+    elapsed_sec: number;
+    last_update_age_sec: number;
+    error?: string | null;
+  }
+
+  export interface PrinterQuickProbeResponse {
+    printer_id: string;
+    protocol: string;
+    reachable: boolean;
+    latency_ms?: number | null;
+    printer_state?: string | null;
+    filename?: string | null;
+    detail: string;
+  }
+
   export async function uploadJobToPrinter(
     printerId: PrinterId,
     payload: {
@@ -1931,17 +2037,50 @@ export async function updatePrintersConfig(
       enable_timelapse?: boolean;
       auto_leveling?: boolean;
       custom_filename?: string;
+      upload_id?: string;
     },
+    signal?: AbortSignal,
   ): Promise<SendPrintResponse> {
     const res = await fetch(`${API_BASE_URL}/printers/${printerId}/upload`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal,
     });
     if (!res.ok) {
       throw new Error(await parseError(res));
     }
     return res.json() as Promise<SendPrintResponse>;
+  }
+
+  export async function fetchUploadProgress(
+    printerId: PrinterId,
+    uploadId: string,
+    signal?: AbortSignal,
+  ): Promise<UploadProgressResponse | null> {
+    const res = await fetch(
+      `${API_BASE_URL}/printers/${printerId}/upload-progress/${encodeURIComponent(uploadId)}`,
+      { signal },
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(await parseError(res));
+    }
+    return res.json() as Promise<UploadProgressResponse>;
+  }
+
+  export async function quickProbePrinter(
+    printerId: PrinterId,
+  ): Promise<PrinterQuickProbeResponse> {
+    const res = await fetchWithTimeout(
+      `${API_BASE_URL}/printers/${printerId}/quick-probe`,
+      undefined,
+      6000,
+    );
+    if (!res.ok) {
+      throw new Error(await parseError(res));
+    }
+    return res.json() as Promise<PrinterQuickProbeResponse>;
   }
 
   export async function controlPrinter(
