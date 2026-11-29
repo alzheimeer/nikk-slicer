@@ -400,6 +400,16 @@ export function App() {
     infillDensityOverride: number | null;
     fuzzySkin: boolean;
     aiStrategyLabel: string | null;
+    qualityPreset: QualityPreset;
+    specializedProfileId:
+      | 'none'
+      | 'detalle_fino'
+      | 'detalle_optimo'
+      | 'piel_difusa'
+      | 'rapido_funcional'
+      | 'litofania_hd'
+      | 'litofania_ultra'
+      | 'litofania_vertical';
   } | null>(null);
 
   const [savedProjects, setSavedProjects] = useState<SavedProjectRecord[]>([]);
@@ -2818,6 +2828,42 @@ export function App() {
     }
   };
 
+  const parseSnapshotInfillPct = (snap?: SlicedProfileSnapshot | null): number | null => {
+    const raw = snap?.strength?.sparse_infill_density;
+    if (raw === undefined || raw === null) return null;
+    const num = Number.parseFloat(String(raw).replace('%', '').trim());
+    if (!Number.isFinite(num)) return null;
+    return Math.max(0, Math.min(100, Math.round(num)));
+  };
+
+  const syncDynamicCardFromAI = (
+    presetId: string,
+    opt: { fuzzy_skin?: boolean; infill_density?: number | null },
+  ) => {
+    if (opt.fuzzy_skin || /fuzzy|piel_difusa/i.test(presetId)) {
+      setSpecializedProfileId('piel_difusa');
+      setQualityPreset('estandar');
+    } else if (presetId === 'litho_vertical') {
+      setSpecializedProfileId('litofania_vertical');
+      setQualityPreset('estandar');
+    } else if (presetId === 'litho_ultra') {
+      setSpecializedProfileId('litofania_ultra');
+      setQualityPreset('estandar');
+    } else if (presetId === 'litho_hd' || lithophaneMode) {
+      setSpecializedProfileId('litofania_hd');
+      setQualityPreset('estandar');
+    } else if (
+      /structural|mecanico|resistente/i.test(presetId) ||
+      (typeof opt.infill_density === 'number' && opt.infill_density >= 25 && opt.infill_density < 100)
+    ) {
+      setSpecializedProfileId('none');
+      setQualityPreset('mecanico_resistente');
+    } else {
+      setSpecializedProfileId('none');
+      setQualityPreset('estandar');
+    }
+  };
+
   const handleOptimizeSliceWithAI = async (
     presetId: string,
     userNotes = '',
@@ -2848,6 +2894,8 @@ export function App() {
       infillDensityOverride,
       fuzzySkin,
       aiStrategyLabel,
+      qualityPreset,
+      specializedProfileId,
     };
     if (!initialSliceSnapshot) {
       setInitialSliceSnapshot(baselineSnap);
@@ -2915,6 +2963,7 @@ export function App() {
       setFuzzySkinThickness(opt.fuzzy_skin_thickness);
       setFuzzySkinPointDistance(opt.fuzzy_skin_point_distance);
       setAiStrategyLabel(opt.strategy_label);
+      syncDynamicCardFromAI(presetId, opt);
 
       const { res, rawGcode } = await runRealSlice({
         transformOverride: nextTransform,
@@ -2937,6 +2986,13 @@ export function App() {
       });
 
       setSliceResult(res);
+      if (res.sliced_profile_snapshot) {
+        setSlicedProfileSnapshot(res.sliced_profile_snapshot);
+        if (opt.infill_density == null) {
+          const snapInfill = parseSnapshotInfillPct(res.sliced_profile_snapshot);
+          if (snapInfill !== null) setInfillDensityOverride(snapInfill);
+        }
+      }
       setGcodeText(rawGcode);
       setAiOptimizeComparison({
         strategyLabel: opt.strategy_label,
@@ -2956,9 +3012,142 @@ export function App() {
           fuzzySkin: opt.fuzzy_skin,
         },
       });
+      await saveCurrentProject({ overrideSlice: res });
       void refreshSavedProjects();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Error optimizando laminado con IA.');
+    } finally {
+      setIsOptimizingSliceAI(false);
+    }
+  };
+
+  const handleResliceWithAiOverrides = async () => {
+    if ((!meshId && !stlFile) || !sliceResult || !analysis || aiQualityOverrides.length === 0) return;
+    setIsOptimizingSliceAI(true);
+    setErrorMsg(null);
+    setSendPrintMsg(null);
+
+    const baselineSnap = initialSliceSnapshot ?? {
+      sliceResult,
+      gcodeText,
+      transform: { ...transform },
+      analysis,
+      supports,
+      supportType,
+      supportOnBuildPlateOnly,
+      supportZDistance,
+      supportXyDistance,
+      adhesionType,
+      brimWidthMm,
+      nozzleTemp,
+      bedTemp,
+      layerHeightOverride,
+      outerWallSpeedOverride,
+      flowRatioOverride,
+      infillDensityOverride,
+      fuzzySkin,
+      aiStrategyLabel,
+      qualityPreset,
+      specializedProfileId,
+    };
+    if (!initialSliceSnapshot) {
+      setInitialSliceSnapshot(baselineSnap);
+    }
+
+    try {
+      const matchedOpts = (aiAnalysisResult?.contextual_options ?? []).filter((opt) =>
+        (opt.quality_overrides ?? []).some((ov) => aiQualityOverrides.includes(ov)),
+      );
+      const primaryOpt = matchedOpts[0];
+      const nextLh =
+        primaryOpt && typeof primaryOpt.layer_height === 'number' && Number.isFinite(primaryOpt.layer_height)
+          ? primaryOpt.layer_height
+          : layerHeightOverride;
+      const nextSpeed =
+        primaryOpt &&
+        typeof primaryOpt.calibrated_speed_mms === 'number' &&
+        Number.isFinite(primaryOpt.calibrated_speed_mms)
+          ? primaryOpt.calibrated_speed_mms
+          : outerWallSpeedOverride;
+      const nextTemp =
+        primaryOpt &&
+        typeof primaryOpt.calibrated_temp_c === 'number' &&
+        Number.isFinite(primaryOpt.calibrated_temp_c)
+          ? primaryOpt.calibrated_temp_c
+          : nozzleTemp;
+      const hasDenseSupport =
+        aiQualityOverrides.includes('dense_support_interface') ||
+        aiQualityOverrides.includes('full_character_polish');
+      const nextZDist = hasDenseSupport ? 0.16 : supportZDistance;
+
+      const labelMap: Record<string, string> = {
+        adaptive_layers: 'Capa Adaptativa',
+        dense_support_interface: 'Soportes Anti-Cicatriz',
+        high_contrast_purge: 'Purga 1.35×',
+        full_character_polish: 'Acabado Profesional Completo',
+      };
+      const strategyLabel = aiQualityOverrides.map((ov) => labelMap[ov] ?? ov).join(' + ');
+
+      if (nextLh !== null && nextLh !== undefined) setLayerHeightOverride(nextLh);
+      if (nextSpeed !== null && nextSpeed !== undefined) setOuterWallSpeedOverride(nextSpeed);
+      if (nextTemp) setNozzleTemp(nextTemp);
+      if (hasDenseSupport) setSupportZDistance(nextZDist);
+      setAiStrategyLabel(strategyLabel);
+
+      const { res, rawGcode } = await runRealSlice({
+        layerHeightOverride: nextLh ?? null,
+        outerWallSpeedOverride: nextSpeed ?? null,
+        nozzleTempOverride: nextTemp,
+        zDistOverride: nextZDist,
+        aiStrategyLabelOverride: strategyLabel,
+      });
+
+      setSliceResult(res);
+      setGcodeText(rawGcode);
+      if (res.sliced_profile_snapshot) {
+        setSlicedProfileSnapshot(res.sliced_profile_snapshot);
+        const snapInfill = parseSnapshotInfillPct(res.sliced_profile_snapshot);
+        if (snapInfill !== null && (infillDensityOverride === null || snapInfill !== infillDensityOverride)) {
+          setInfillDensityOverride(snapInfill);
+        }
+        const snapLhRaw = res.sliced_profile_snapshot?.quality?.layer_height;
+        const snapLh = Number.parseFloat(String(snapLhRaw ?? ''));
+        if (Number.isFinite(snapLh) && snapLh > 0) {
+          setLayerHeightOverride(Number(snapLh.toFixed(2)));
+        }
+      }
+
+      const effLhAfter =
+        (typeof nextLh === 'number' && Number.isFinite(nextLh) ? nextLh : undefined) ??
+        (() => {
+          const parsed = Number.parseFloat(String(res.sliced_profile_snapshot?.quality?.layer_height ?? ''));
+          return Number.isFinite(parsed) && parsed > 0 ? Number(parsed.toFixed(2)) : 0.2;
+        })();
+
+      setAiOptimizeComparison({
+        strategyLabel,
+        explanation:
+          matchedOpts.map((o) => o.description).filter(Boolean).join(' · ') ||
+          `Mejoras IA aplicadas: ${strategyLabel}.`,
+        before: {
+          time: baselineSnap.sliceResult.estimated_time,
+          grams: baselineSnap.sliceResult.filament_grams,
+          supportGrams: baselineSnap.sliceResult.support_weight_g ?? 0,
+          rot: `${baselineSnap.transform.rotX.toFixed(0)}°/${baselineSnap.transform.rotY.toFixed(0)}°/${baselineSnap.transform.rotZ.toFixed(0)}°`,
+        },
+        after: {
+          time: res.estimated_time,
+          grams: res.filament_grams,
+          supportGrams: res.support_weight_g ?? 0,
+          rot: `${transform.rotX.toFixed(0)}°/${transform.rotY.toFixed(0)}°/${transform.rotZ.toFixed(0)}°`,
+          layerHeight: effLhAfter,
+          fuzzySkin,
+        },
+      });
+      await saveCurrentProject({ overrideSlice: res });
+      void refreshSavedProjects();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error re-laminando con mejoras de IA.');
     } finally {
       setIsOptimizingSliceAI(false);
     }
@@ -2985,6 +3174,8 @@ export function App() {
     setInfillDensityOverride(initialSliceSnapshot.infillDensityOverride);
     setFuzzySkin(initialSliceSnapshot.fuzzySkin);
     setAiStrategyLabel(initialSliceSnapshot.aiStrategyLabel);
+    setQualityPreset(initialSliceSnapshot.qualityPreset);
+    setSpecializedProfileId(initialSliceSnapshot.specializedProfileId);
     setAiOptimizeComparison(null);
     setSendPrintMsg('Restaurado al laminado inicial.');
   };
@@ -4352,11 +4543,15 @@ export function App() {
             }}
             onClearAiQualityOverrides={() => setAiQualityOverrides([])}
             onOptimizeSliceWithAI={handleOptimizeSliceWithAI}
+            onResliceWithAiOverrides={() => void handleResliceWithAiOverrides()}
             isOptimizingSliceAI={isOptimizingSliceAI}
             aiOptimizeComparison={aiOptimizeComparison}
             canRollbackInitialSlice={Boolean(initialSliceSnapshot)}
             onRollbackToInitialSlice={handleRollbackToInitialSlice}
             onRollbackToUnsliced={handleRollbackToUnsliced}
+            layerHeightOverride={layerHeightOverride}
+            outerWallSpeedOverride={outerWallSpeedOverride}
+            aiStrategyLabel={aiStrategyLabel}
             savedProjects={savedProjects}
             isLoadingProjects={isLoadingProjects}
             onRefreshSavedProjects={refreshSavedProjects}

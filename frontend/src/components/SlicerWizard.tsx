@@ -566,7 +566,11 @@ interface SlicerWizardProps {
   onToggleAiQualityOverride?: (id: string) => void;
   onClearAiQualityOverrides?: () => void;
   onOptimizeSliceWithAI: (presetId: string, userNotes?: string, targetLayerHeight?: number) => void;
+  onResliceWithAiOverrides?: () => void;
   isOptimizingSliceAI: boolean;
+  layerHeightOverride?: number | null;
+  outerWallSpeedOverride?: number | null;
+  aiStrategyLabel?: string | null;
   aiOptimizeComparison: {
     strategyLabel: string;
     explanation: string;
@@ -736,7 +740,11 @@ export function SlicerWizard({
   onToggleAiQualityOverride,
   onClearAiQualityOverrides,
   onOptimizeSliceWithAI,
+  onResliceWithAiOverrides,
   isOptimizingSliceAI,
+  layerHeightOverride = null,
+  outerWallSpeedOverride = null,
+  aiStrategyLabel = null,
   aiOptimizeComparison,
   canRollbackInitialSlice,
   onRollbackToInitialSlice,
@@ -885,13 +893,35 @@ export function SlicerWizard({
   }, [instantOverlayMode, isSlicing, isAnalyzingAI, isOptimizingSliceAI, isDiagnosingDefect]);
 
   useEffect(() => {
+    if (typeof layerHeightOverride === 'number' && Number.isFinite(layerHeightOverride)) {
+      const clamped = Number(
+        Math.max(0.08, Math.min(lithophaneMode ? 0.12 : 0.28, layerHeightOverride)).toFixed(2),
+      );
+      setSliderLayerHeight(clamped);
+    }
+  }, [layerHeightOverride, lithophaneMode]);
+
+  useEffect(() => {
+    if (layerHeightOverride !== null) return;
+    const rawSnapLh = effectiveProfileSnapshot?.quality?.layer_height;
+    if (rawSnapLh === undefined || rawSnapLh === null) return;
+    const parsed = Number.parseFloat(String(rawSnapLh));
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const clamped = Number(
+        Math.max(0.08, Math.min(lithophaneMode ? 0.12 : 0.28, parsed)).toFixed(2),
+      );
+      setSliderLayerHeight(clamped);
+    }
+  }, [sliceResult?.job_id, layerHeightOverride, lithophaneMode]);
+
+  useEffect(() => {
     if (lithophaneMode && sliderLayerHeight > 0.12) {
       setSliderLayerHeight(0.12);
     }
   }, [lithophaneMode, sliderLayerHeight]);
 
   useEffect(() => {
-    if (aiAnalysisResult && !aiOptimizeComparison) {
+    if (aiAnalysisResult) {
       setIsAiPresetsExpanded(true);
       setShowAllResolutions(false);
       const firstRec = aiAnalysisResult.layer_resolutions?.find((g) => g.is_recommended);
@@ -899,7 +929,7 @@ export function SlicerWizard({
         firstRec ? firstRec.layer_height : (aiAnalysisResult.layer_resolutions?.[0]?.layer_height ?? null),
       );
     }
-  }, [aiAnalysisResult, aiOptimizeComparison]);
+  }, [aiAnalysisResult]);
 
   useEffect(() => {
     if (aiOptimizeComparison) {
@@ -1088,30 +1118,83 @@ export function SlicerWizard({
 
     const lithoSpeed = Math.max(38, Math.min(60, calcSpeed(h, 0.32)));
 
+    const activeCardId =
+      specializedProfileId === 'none' ? qualityPreset : specializedProfileId;
+    const rawSnapPattern = String(
+      effectiveProfileSnapshot?.strength?.sparse_infill_pattern ?? '',
+    ).toLowerCase();
+    const patternDisplay =
+      rawSnapPattern === 'rectilinear'
+        ? 'Rectilíneo'
+        : rawSnapPattern === 'grid'
+          ? 'Rejilla'
+          : rawSnapPattern === 'cubic'
+            ? 'Cúbico'
+            : rawSnapPattern === 'triangles'
+              ? 'Triángulos'
+              : rawSnapPattern === 'honeycomb'
+                ? 'Panal'
+                : 'Gyroid';
+    const resolveInfillLabel = (cardId: string, defaultPct: number) => {
+      if (cardId !== activeCardId) return `Gyroid ${defaultPct}%`;
+      const effPct =
+        infillDensityOverride !== null && infillDensityOverride !== undefined
+          ? infillDensityOverride
+          : defaultPct;
+      const effPat = effPct >= 100 ? 'Rectilíneo' : patternDisplay;
+      return `${effPat} ${effPct}%`;
+    };
+    const resolveSpeed = (cardId: string, defaultSpeed: number) =>
+      cardId === activeCardId &&
+      outerWallSpeedOverride !== null &&
+      outerWallSpeedOverride !== undefined
+        ? Math.round(outerWallSpeedOverride)
+        : defaultSpeed;
+    const snapWallLoopsRaw = effectiveProfileSnapshot?.strength?.wall_loops;
+    const snapWallLoops =
+      typeof snapWallLoopsRaw === 'number'
+        ? snapWallLoopsRaw
+        : Number.parseInt(String(snapWallLoopsRaw ?? ''), 10);
+    const activeMechWalls =
+      activeCardId === 'mecanico_resistente' &&
+      Number.isFinite(snapWallLoops) &&
+      snapWallLoops > 0
+        ? snapWallLoops
+        : 4;
+
     if (lithophaneMode) {
+      const lithoEffSpeed = resolveSpeed(
+        h <= 0.08 ? 'litofania_ultra' : 'litofania_hd',
+        lithoSpeed,
+      );
+      const lithoInfillPct =
+        infillDensityOverride !== null && infillDensityOverride !== undefined
+          ? infillDensityOverride
+          : 100;
       return [
         {
           id: (h <= 0.08 ? 'litofania_ultra' : 'litofania_hd') as 'litofania_ultra' | 'litofania_hd',
           label: `${shortMachine} · PLA · Litofanía HD (${h.toFixed(2)} mm)`,
-          desc: `${lithoSpeed} mm/s · ${effTemp}°C · 100% Rectilíneo · 5 paredes · Baja aceleración`,
-          speedMmS: lithoSpeed,
+          desc: `${lithoEffSpeed} mm/s · ${effTemp}°C · ${lithoInfillPct}% Rectilíneo · 5 paredes · Baja aceleración`,
+          speedMmS: lithoEffSpeed,
           layerHeight: h,
           shielded: false,
         },
         {
           id: 'litofania_vertical' as const,
           label: `${shortMachine} · PLA · Litofanía Vertical Estable (${h.toFixed(2)} mm)`,
-          desc: `${lithoSpeed} mm/s · ${effTemp}°C · 100% Rectilíneo · Brim 10 mm · Sin soportes`,
-          speedMmS: lithoSpeed,
+          desc: `${resolveSpeed('litofania_vertical', lithoSpeed)} mm/s · ${effTemp}°C · ${lithoInfillPct}% Rectilíneo · Brim 10 mm · Sin soportes`,
+          speedMmS: resolveSpeed('litofania_vertical', lithoSpeed),
           layerHeight: h,
           shielded: false,
         },
       ];
     }
 
-    const stdSpeed = calcSpeed(h, 0.88);
-    const mechSpeed = calcSpeed(h, 0.72);
-    const fuzzySpeed = calcSpeed(h, 0.76);
+    const stdSpeed = resolveSpeed('estandar', calcSpeed(h, 0.88));
+    const mechSpeed = resolveSpeed('mecanico_resistente', calcSpeed(h, 0.72));
+    const fuzzySpeed = resolveSpeed('piel_difusa', calcSpeed(h, 0.76));
+    const lithoCardSpeed = resolveSpeed('litofania_hd', lithoSpeed);
     const mechTemp = Math.min(300, effTemp + 5);
     const thickTemp = h >= 0.24 ? Math.min(300, effTemp + 6) : effTemp;
     const isThick = h >= 0.24;
@@ -1128,8 +1211,8 @@ export function SlicerWizard({
         id: 'estandar',
         label: `${shortMachine} · ${matTag} · Estándar (${h.toFixed(2)} mm)`,
         desc: isThick
-          ? `${stdSpeed} mm/s · ${thickTemp}°C (+6°C) · Ancho 0.48 mm · Q_max protegido · Gyroid 12%`
-          : `${stdSpeed} mm/s · ${effTemp}°C · Z=${supportZDistance.toFixed(2)} · XY=${supportXyDistance.toFixed(2)}mm · Gyroid 12%`,
+          ? `${stdSpeed} mm/s · ${thickTemp}°C (+6°C) · Ancho 0.48 mm · Q_max protegido · ${resolveInfillLabel('estandar', 12)}`
+          : `${stdSpeed} mm/s · ${effTemp}°C · Z=${supportZDistance.toFixed(2)} · XY=${supportXyDistance.toFixed(2)}mm · ${resolveInfillLabel('estandar', 12)}`,
         speedMmS: stdSpeed,
         layerHeight: h,
         shielded: isThick,
@@ -1137,7 +1220,7 @@ export function SlicerWizard({
       {
         id: 'mecanico_resistente',
         label: `${shortMachine} · ${matTag} · Mecánico / Estructural (${h.toFixed(2)} mm)`,
-        desc: `${mechSpeed} mm/s · ${mechTemp}°C (+5°C) · 4 paredes · Gyroid 25%`,
+        desc: `${mechSpeed} mm/s · ${activeCardId === 'mecanico_resistente' ? effTemp : mechTemp}°C${activeCardId === 'mecanico_resistente' ? '' : ' (+5°C)'} · ${activeMechWalls} paredes · ${resolveInfillLabel('mecanico_resistente', 25)}`,
         speedMmS: mechSpeed,
         layerHeight: h,
         shielded: isThick,
@@ -1145,7 +1228,7 @@ export function SlicerWizard({
       {
         id: 'piel_difusa',
         label: `${shortMachine} · ${matTag} · Piel Difusa / Textura (${h.toFixed(2)} mm)`,
-        desc: `${fuzzySpeed} mm/s · ${thickTemp}°C · Fuzzy Skin 0.15/0.40 mm · Gyroid 12%`,
+        desc: `${fuzzySpeed} mm/s · ${thickTemp}°C · Fuzzy Skin 0.15/0.40 mm · ${resolveInfillLabel('piel_difusa', 12)}`,
         speedMmS: fuzzySpeed,
         layerHeight: h,
         shielded: isThick,
@@ -1153,11 +1236,17 @@ export function SlicerWizard({
     ];
 
     if (h <= 0.12) {
+      const lithoCardInfill =
+        activeCardId === 'litofania_hd' &&
+        infillDensityOverride !== null &&
+        infillDensityOverride !== undefined
+          ? infillDensityOverride
+          : 100;
       cards.push({
         id: 'litofania_hd',
         label: `${shortMachine} · ${matTag} · Litofanía HD (${h.toFixed(2)} mm)`,
-        desc: `${lithoSpeed} mm/s · ${effTemp}°C · 100% Rectilíneo · Anti-ringing`,
-        speedMmS: lithoSpeed,
+        desc: `${lithoCardSpeed} mm/s · ${effTemp}°C · ${lithoCardInfill}% Rectilíneo · Anti-ringing`,
+        speedMmS: lithoCardSpeed,
         layerHeight: h,
         shielded: false,
       });
@@ -1177,6 +1266,11 @@ export function SlicerWizard({
     supportXyDistance,
     extrudersConfig,
     modelExtruder,
+    qualityPreset,
+    specializedProfileId,
+    infillDensityOverride,
+    outerWallSpeedOverride,
+    effectiveProfileSnapshot,
   ]);
 
   const triggerFileDownload = async (rawUrl: string, suggestedFilename: string) => {
@@ -3405,6 +3499,11 @@ export function SlicerWizard({
                         {opt.label}
                       </span>
                       <div className="flex shrink-0 items-center gap-1">
+                        {active && (aiStrategyLabel || aiQualityOverrides.length > 0) && (
+                          <span className="max-w-[140px] truncate rounded bg-violet-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-violet-200">
+                            IA · {aiStrategyLabel || 'Personalizada'}
+                          </span>
+                        )}
                         {opt.shielded && (
                           <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
                             Blindaje Anti-Delaminación
@@ -3681,15 +3780,13 @@ export function SlicerWizard({
                     <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-300">
                       {aiAnalysisResult.provider}
                     </span>
-                    {aiOptimizeComparison && (
-                      <button
-                        type="button"
-                        onClick={() => setIsAiPresetsExpanded(false)}
-                        className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300 hover:bg-slate-700"
-                      >
-                        Ocultar ▲
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsAiPresetsExpanded(false)}
+                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300 hover:bg-slate-700"
+                    >
+                      Ocultar ▲
+                    </button>
                   </div>
                 </div>
                 <input
@@ -3728,6 +3825,7 @@ export function SlicerWizard({
                                   overridesList.forEach((ov) => onToggleAiQualityOverride(ov));
                                   return;
                                 }
+                                setIsAiPresetsExpanded(false);
                                 setInstantOverlayMode('ai_optimize');
                                 onOptimizeSliceWithAI(
                                   opt.preset_id,
@@ -3791,7 +3889,15 @@ export function SlicerWizard({
                           <button
                             type="button"
                             disabled={isSlicing || isOptimizingSliceAI}
-                            onClick={() => onSlice()}
+                            onClick={() => {
+                              setIsAiPresetsExpanded(false);
+                              setInstantOverlayMode('ai_optimize');
+                              if (onResliceWithAiOverrides) {
+                                onResliceWithAiOverrides();
+                              } else {
+                                onSlice();
+                              }
+                            }}
                             className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
                           >
                             <Sparkles className="h-3.5 w-3.5" />
@@ -3868,6 +3974,7 @@ export function SlicerWizard({
                                   type="button"
                                   disabled={isOptimizingSliceAI || isSlicing}
                                   onClick={() => {
+                                    setIsAiPresetsExpanded(false);
                                     setInstantOverlayMode('ai_optimize');
                                     onOptimizeSliceWithAI(
                                       sub.preset_id,
@@ -3924,7 +4031,7 @@ export function SlicerWizard({
                 <span className="truncate font-semibold text-cyan-200">
                   Estrategia aplicada:{' '}
                   <strong className="text-white">
-                    {aiOptimizeComparison?.strategyLabel || 'Personalizada'}
+                    {aiOptimizeComparison?.strategyLabel || aiStrategyLabel || 'Personalizada'}
                   </strong>
                 </span>
                 <span className="shrink-0 font-semibold text-violet-300">
