@@ -4685,14 +4685,9 @@ export function App() {
             isImportingModels={isImportingModels}
             extruderColors={
               activeProfileId === 'creator5_pro'
-                ? [0, 1, 2, 3].map((zoneIdx) => {
-                  const mappedSlot = partExtruderMap[`zone_${zoneIdx}`] ?? zoneIdx;
-                  return (
-                    extrudersConfig[mappedSlot]?.color_hex ??
-                    extrudersConfig[zoneIdx]?.color_hex ??
-                    '#ffffff'
-                  );
-                })
+                ? [0, 1, 2, 3].map(
+                  (slotIdx) => extrudersConfig[slotIdx]?.color_hex ?? '#ffffff',
+                )
                 : undefined
             }
             multimaterialParts={analysis?.multimaterial_parts}

@@ -597,11 +597,12 @@ function SceneObjectItemPreview({
   const multiMaterials = useMemo(() => {
     if (!hasPaintGroups) return null;
     return [0, 1, 2, 3].map((s) => {
+      const mappedSlot = partExtruderMap?.[`zone_${s}`] ?? s;
       const hex = ghostMode
         ? '#22c55e'
         : !fitsInVolume
           ? '#f87171'
-          : extruderColors?.[s] || paintedPalette[s] || fallbackPalette[s];
+          : extruderColors?.[mappedSlot] || extruderColors?.[s] || paintedPalette[s] || fallbackPalette[s];
       return new THREE.MeshStandardMaterial({
         color: hex,
         roughness: ghostMode ? 0.6 : 0.42,
@@ -610,7 +611,7 @@ function SceneObjectItemPreview({
         opacity: ghostMode ? 0.25 : 1,
       });
     });
-  }, [hasPaintGroups, ghostMode, fitsInVolume, extruderColors, paintedPalette]);
+  }, [hasPaintGroups, ghostMode, fitsInVolume, extruderColors, partExtruderMap, paintedPalette]);
 
   useEffect(() => {
     return () => {
@@ -1295,9 +1296,10 @@ function SingleInstancePreview({
         const paintedPalette = (m.userData.paintedPalette as string[] | undefined) || [];
         const fallbackPalette = ['#EC8B20', '#1C1A18', '#E1DDDC', '#DB3B25'];
         m.material = [0, 1, 2, 3].map((slotIdx) => {
+          const mappedSlot = partExtruderMap?.[`zone_${slotIdx}`] ?? slotIdx;
           const hex = !fitsInVolume
             ? '#f87171'
-            : extruderColors?.[slotIdx] || paintedPalette[slotIdx] || fallbackPalette[slotIdx];
+            : extruderColors?.[mappedSlot] || extruderColors?.[slotIdx] || paintedPalette[slotIdx] || fallbackPalette[slotIdx];
           return new THREE.MeshStandardMaterial({
             color: hex,
             roughness: 0.42,

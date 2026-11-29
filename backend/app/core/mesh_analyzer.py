@@ -4214,9 +4214,10 @@ def assemble_scene_objects_for_slicer(
             t_lines = "\n".join(t_rows)
             obj_open = f'    <object id="{part_oid}" type="model" name="{obj.name}">'
         else:
+            fallback_ext = zone_map.get(obj.extruder, obj.extruder) if zone_map else obj.extruder
             part_ext_num = max(
                 1,
-                min(4, int(explicit_part_ext) if explicit_part_ext and explicit_part_ext > 0 else obj.extruder),
+                min(4, int(explicit_part_ext) if explicit_part_ext and explicit_part_ext > 0 else fallback_ext),
             )
             t_rows_single: list[str] = []
             for f_idx, f in enumerate(faces):

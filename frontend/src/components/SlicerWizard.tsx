@@ -3084,12 +3084,22 @@ export function SlicerWizard({
                                   <select
                                     value={mappedSlot}
                                     aria-label={`Cabezal para ${col.name}`}
-                                    onChange={(e) =>
-                                      onChangePartExtruderMap({
+                                    onChange={(e) => {
+                                      const nextSlot = Number(e.target.value);
+                                      const nextMap: Record<string, number> = {
                                         ...partExtruderMap,
-                                        [col.zone_key]: Number(e.target.value),
-                                      })
-                                    }
+                                        [col.zone_key]: nextSlot,
+                                      };
+                                      const zIdx = Number(col.zone_key.replace('zone_', ''));
+                                      if (Number.isFinite(zIdx) && analysis?.multimaterial_parts) {
+                                        for (const p of analysis.multimaterial_parts) {
+                                          if (p.extruder - 1 === zIdx) {
+                                            nextMap[p.part_id] = nextSlot + 1;
+                                          }
+                                        }
+                                      }
+                                      onChangePartExtruderMap(nextMap);
+                                    }}
                                     className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200"
                                   >
                                     {[0, 1, 2, 3].map((t) => {
@@ -3180,6 +3190,20 @@ export function SlicerWizard({
                                 delete nextMap[part.part_id];
                               } else {
                                 nextMap[part.part_id] = nextVal;
+                                if (nextVal >= 1 && nextVal <= 4 && analysis.multimaterial_parts) {
+                                  const origZoneIdx = Math.max(0, Math.min(3, part.extruder - 1));
+                                  const peersSameOrig = analysis.multimaterial_parts.filter(
+                                    (p) => p.extruder === part.extruder,
+                                  );
+                                  const allMatch = peersSameOrig.every((p) =>
+                                    p.part_id === part.part_id
+                                      ? true
+                                      : (nextMap[p.part_id] ?? p.extruder) === nextVal,
+                                  );
+                                  if (allMatch) {
+                                    nextMap[`zone_${origZoneIdx}`] = nextVal - 1;
+                                  }
+                                }
                               }
                               onChangePartExtruderMap(nextMap);
                             }}
@@ -3188,11 +3212,19 @@ export function SlicerWizard({
                             {analysis.is_multicolor && (
                               <option value={0}>Pintura original del .3MF (Multicolor)</option>
                             )}
-                            {[1, 2, 3, 4].map((extNum) => (
-                              <option key={extNum} value={extNum}>
-                                Slot {extNum} (T{extNum - 1})
-                              </option>
-                            ))}
+                            {[1, 2, 3, 4].map((extNum) => {
+                              const sc = extrudersConfig[extNum - 1];
+                              const presetName =
+                                COLOR_PRESETS.find(
+                                  (p) =>
+                                    p.hex.toUpperCase() === sc?.color_hex?.toUpperCase(),
+                                )?.name || sc?.color_hex;
+                              return (
+                                <option key={extNum} value={extNum}>
+                                  Slot {extNum} (T{extNum - 1}) · {presetName}
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
                       );

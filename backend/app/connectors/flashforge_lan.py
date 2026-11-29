@@ -644,7 +644,12 @@ async def upload_and_start_flashforge(
         message="Conectando con FlashForge LAN (:8898)...",
         percent=15.0,
     )
-    async with httpx.AsyncClient(timeout=upload_timeout, trust_env=False) as client:
+    no_keepalive = httpx.Limits(max_keepalive_connections=0, max_connections=4)
+    async with httpx.AsyncClient(
+        timeout=upload_timeout,
+        limits=no_keepalive,
+        trust_env=False,
+    ) as client:
         ip, eff_sn, access_code, detail = await _resolve_flashforge_target(cfg, client)
         use_station, tool_cnt, mappings = _build_material_mappings_from_gcode(
             gcode_path, detail if isinstance(detail, dict) else {}
@@ -652,15 +657,8 @@ async def upload_and_start_flashforge(
         mappings_b64 = base64.b64encode(
             json.dumps(mappings, separators=(",", ":")).encode("utf-8")
         ).decode("ascii")
-        stream, content_type, content_length = build_multipart_upload_stream(
-            field_name="gcodeFile",
-            filename=filename,
-            file_path=gcode_path,
-            upload_id=upload_id,
-            uploading_message=f"Transfiriendo .3mf por LAN a {ip}:8898...",
-            after_upload_message=f"Archivo recibido por {ip}:8898; verificando en /gcodeList...",
-        )
-        headers = {
+
+        base_headers = {
             "serialNumber": eff_sn,
             "checkCode": access_code,
             "fileSize": str(gcode_path.stat().st_size),
@@ -672,59 +670,101 @@ async def upload_and_start_flashforge(
             "useMatlStation": "true" if use_station else "false",
             "gcodeToolCnt": str(tool_cnt),
             "materialMappings": mappings_b64,
-            "Content-Type": content_type,
-            "Content-Length": str(content_length),
+            "Connection": "close",
         }
-        try:
-            resp = await client.post(
-                f"http://{ip}:8898/uploadGcode",
-                headers=headers,
-                content=stream,
-            )
-            if resp.status_code == 200:
-                body = resp.json()
-                if body.get("code") == 0:
-                    update_upload_progress(
-                        upload_id,
-                        stage="verifying",
-                        stage_index=3,
-                        message="Confirmando archivo en /gcodeList...",
-                        percent=96.0,
-                    )
-                    _unmark_deleted_file(eff_sn or ip, filename)
-                    list_resp = await client.post(
-                        f"http://{ip}:8898/gcodeList",
-                        json={"serialNumber": eff_sn, "checkCode": access_code},
-                    )
-                    in_list = (
-                        filename in (list_resp.json().get("gcodeList") or [])
-                        if list_resp.status_code == 200
-                        else False
-                    )
-                    action_txt = (
-                        "e impresión iniciada"
-                        if start_immediately
-                        else "a memoria sin iniciar impresión"
-                    )
-                    ver_txt = " [verificado en /gcodeList]" if in_list else ""
-                    update_upload_progress(
-                        upload_id,
-                        stage="done",
-                        stage_index=3,
-                        message="Transferencia confirmada en /gcodeList.",
-                        percent=100.0,
-                    )
-                    return f"FlashForge LAN ({ip}:8898): '{filename}' subido {action_txt}{ver_txt}."
-                raise RuntimeError(
-                    f"FlashForge LAN ({ip}:8898) rechazó la subida: {body.get('message', body)}"
+
+        last_exc: Exception | None = None
+        all_connect_failed = True
+        for attempt in range(3):
+            if attempt > 0:
+                await asyncio.sleep(1.0 * attempt)
+                update_upload_progress(
+                    upload_id,
+                    stage="uploading",
+                    stage_index=2,
+                    message=f"Reintentando transferencia ({attempt + 1}/3) a {ip}:8898...",
+                    percent=20.0,
                 )
-            raise RuntimeError(
-                f"FlashForge LAN ({ip}:8898) devolvió HTTP {resp.status_code} al subir '{filename}'."
-            )
-        except httpx.ConnectError:
-            pass
-        except httpx.HTTPError as exc:
-            err_detail = str(exc).strip() or type(exc).__name__
+            try:
+                if attempt < 2:
+                    stream, content_type, content_length = build_multipart_upload_stream(
+                        field_name="gcodeFile",
+                        filename=filename,
+                        file_path=gcode_path,
+                        upload_id=upload_id,
+                        uploading_message=f"Transfiriendo .3mf por LAN a {ip}:8898...",
+                        after_upload_message=f"Archivo recibido por {ip}:8898; verificando en /gcodeList...",
+                    )
+                    req_headers = {
+                        **base_headers,
+                        "Content-Type": content_type,
+                        "Content-Length": str(content_length),
+                    }
+                    resp = await client.post(
+                        f"http://{ip}:8898/uploadGcode",
+                        headers=req_headers,
+                        content=stream,
+                    )
+                else:
+                    # Fallback final al multipart estándar (idéntico al modo clásico estable)
+                    with gcode_path.open("rb") as fh:
+                        resp = await client.post(
+                            f"http://{ip}:8898/uploadGcode",
+                            headers=base_headers,
+                            files={"gcodeFile": (filename, fh, "application/octet-stream")},
+                        )
+                all_connect_failed = False
+
+                if resp.status_code == 200:
+                    body = resp.json()
+                    if body.get("code") == 0:
+                        update_upload_progress(
+                            upload_id,
+                            stage="verifying",
+                            stage_index=3,
+                            message="Confirmando archivo en /gcodeList...",
+                            percent=96.0,
+                        )
+                        _unmark_deleted_file(eff_sn or ip, filename)
+                        list_resp = await client.post(
+                            f"http://{ip}:8898/gcodeList",
+                            json={"serialNumber": eff_sn, "checkCode": access_code},
+                        )
+                        in_list = (
+                            filename in (list_resp.json().get("gcodeList") or [])
+                            if list_resp.status_code == 200
+                            else False
+                        )
+                        action_txt = (
+                            "e impresión iniciada"
+                            if start_immediately
+                            else "a memoria sin iniciar impresión"
+                        )
+                        ver_txt = " [verificado en /gcodeList]" if in_list else ""
+                        update_upload_progress(
+                            upload_id,
+                            stage="done",
+                            stage_index=3,
+                            message="Transferencia confirmada en /gcodeList.",
+                            percent=100.0,
+                        )
+                        return f"FlashForge LAN ({ip}:8898): '{filename}' subido {action_txt}{ver_txt}."
+                    raise RuntimeError(
+                        f"FlashForge LAN ({ip}:8898) rechazó la subida: {body.get('message', body)}"
+                    )
+                raise RuntimeError(
+                    f"FlashForge LAN ({ip}:8898) devolvió HTTP {resp.status_code} al subir '{filename}'."
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                last_exc = exc
+                continue
+            except httpx.HTTPError as exc:
+                all_connect_failed = False
+                last_exc = exc
+                continue
+
+        if not all_connect_failed and last_exc is not None:
+            err_detail = str(last_exc).strip() or type(last_exc).__name__
             printer_status = (
                 str(detail.get("status") or "").strip().lower()
                 if isinstance(detail, dict)
@@ -735,10 +775,10 @@ async def upload_and_start_flashforge(
                     f"Error transfiriendo '{filename}' a FlashForge LAN ({ip}:8898): "
                     f"la impresora está en estado '{printer_status}' (ocupada o con aviso pendiente en pantalla; "
                     f"confirma o cierra el diálogo en la pantalla táctil e intenta de nuevo). [{err_detail}]"
-                ) from exc
+                ) from last_exc
             raise RuntimeError(
                 f"Error transfiriendo '{filename}' a FlashForge LAN ({ip}:8898): {err_detail}"
-            ) from exc
+            ) from last_exc
 
     return await asyncio.to_thread(
         _tcp_upload_sync,
