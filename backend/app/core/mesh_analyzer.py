@@ -7,9 +7,11 @@ import json
 import math
 import os
 import re
+import threading
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
@@ -32,6 +34,36 @@ from app.models.schemas import (
 )
 
 CRITICAL_OVERHANG_COS = math.cos(math.radians(50.0))  # ~0.6428 -> nz < -0.6428 implica >50°
+
+_THREEMF_CACHE_LOCK = threading.Lock()
+_THREEMF_CACHE_MAX = 6
+_THREEMF_INSPECT_CACHE: OrderedDict[tuple[str, int, int], dict[str, object]] = OrderedDict()
+_THREEMF_PARTS_CACHE: OrderedDict[
+    tuple[str, int, int], list[tuple[MultimaterialPartInfo, trimesh.Trimesh]]
+] = OrderedDict()
+_THREEMF_SCENE_OBJS_CACHE: OrderedDict[
+    tuple[str, tuple[str, int, int] | None], list[SceneObjectInfo]
+] = OrderedDict()
+_THREEMF_COLOR_VERTS_CACHE: OrderedDict[
+    tuple[str, int, int], dict[int, np.ndarray]
+] = OrderedDict()
+
+
+def _threemf_cache_key(threemf_path: Path) -> tuple[str, int, int] | None:
+    try:
+        st = threemf_path.stat()
+        return (str(threemf_path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        return None
+
+
+def _clone_inspect_info(info: dict[str, object]) -> dict[str, object]:
+    cloned = dict(info)
+    if isinstance(cloned.get("extruder_triangle_percentages"), dict):
+        cloned["extruder_triangle_percentages"] = dict(cloned["extruder_triangle_percentages"])  # type: ignore[arg-type]
+    if isinstance(cloned.get("detected_filament_colors"), list):
+        cloned["detected_filament_colors"] = list(cloned["detected_filament_colors"])  # type: ignore[arg-type]
+    return cloned
 
 
 def sanitize_euler_rotation(
@@ -165,6 +197,14 @@ def decode_paint_color_extruder(paint_hex: str | None) -> int:
 
 def inspect_3mf_multicolor_info(threemf_path: Path) -> dict[str, object]:
     """Inspecciona pintado por triángulo (`paint_color` o `pid`/`p1`) y paleta embebida en `.3mf` (1..N colores)."""
+    cache_key = _threemf_cache_key(threemf_path)
+    if cache_key is not None:
+        with _THREEMF_CACHE_LOCK:
+            cached = _THREEMF_INSPECT_CACHE.get(cache_key)
+            if cached is not None:
+                _THREEMF_INSPECT_CACHE.move_to_end(cache_key)
+                return _clone_inspect_info(cached)
+
     counts: dict[int, int] = {}  # 0..N-1 (T0..T(N-1))
     total_paint_tris = 0
     has_paint_color_attr = False
@@ -284,7 +324,7 @@ def inspect_3mf_multicolor_info(threemf_path: Path) -> dict[str, object]:
             if c > 0:
                 percentages[f"T{i}"] = round((c / total_paint_tris) * 100.0, 1)
 
-    return {
+    result: dict[str, object] = {
         "has_triangle_painting": bool(
             total_paint_tris > 0 and (has_paint_color_attr or (has_tri_pid_attr and active_slots > 1))
         ),
@@ -292,12 +332,27 @@ def inspect_3mf_multicolor_info(threemf_path: Path) -> dict[str, object]:
         "extruder_triangle_percentages": percentages,
         "detected_filament_colors": project_palette,
     }
+    if cache_key is not None:
+        with _THREEMF_CACHE_LOCK:
+            _THREEMF_INSPECT_CACHE[cache_key] = _clone_inspect_info(result)
+            _THREEMF_INSPECT_CACHE.move_to_end(cache_key)
+            while len(_THREEMF_INSPECT_CACHE) > _THREEMF_CACHE_MAX:
+                _THREEMF_INSPECT_CACHE.popitem(last=False)
+    return result
 
 
 def extract_3mf_parts_and_meshes(
     threemf_path: Path,
 ) -> list[tuple[MultimaterialPartInfo, trimesh.Trimesh]]:
     """Extrae sub-mallas, nombres, colores y extrusores (`1..4`) de archivos `.3mf`."""
+    cache_key = _threemf_cache_key(threemf_path)
+    if cache_key is not None:
+        with _THREEMF_CACHE_LOCK:
+            cached = _THREEMF_PARTS_CACHE.get(cache_key)
+            if cached is not None:
+                _THREEMF_PARTS_CACHE.move_to_end(cache_key)
+                return [(p.model_copy(), m.copy()) for p, m in cached]
+
     with zipfile.ZipFile(threemf_path, "r") as zf:
         names = zf.namelist()
         names_lower = {n.lower(): n for n in names}
@@ -511,6 +566,12 @@ def extract_3mf_parts_and_meshes(
 
         if not extracted:
             raise ValueError("El archivo .3mf no contiene mallas triangulares válidas.")
+        if cache_key is not None:
+            with _THREEMF_CACHE_LOCK:
+                _THREEMF_PARTS_CACHE[cache_key] = [(p.model_copy(), m.copy()) for p, m in extracted]
+                _THREEMF_PARTS_CACHE.move_to_end(cache_key)
+                while len(_THREEMF_PARTS_CACHE) > _THREEMF_CACHE_MAX:
+                    _THREEMF_PARTS_CACHE.popitem(last=False)
         return extracted
 
 
@@ -1255,14 +1316,17 @@ def analyze_mesh_object(
     )
 
 
-def _compute_3mf_color_z_ranges(
-    threemf_path: Path,
-    rot_mat: np.ndarray,
-    s_vec: np.ndarray,
-) -> dict[int, tuple[float, float]]:
-    """Calcula `(z_min_mm, z_max_mm)` relativo a la cama por cada zona de color `0..N-1` en `.3mf`."""
-    z_bounds: dict[int, list[float]] = {}
-    global_z_min = float("inf")
+def _extract_3mf_color_verts_cached(threemf_path: Path) -> dict[int, np.ndarray]:
+    """Extrae y cachea por `cache_key` los vértices únicos en coordenadas mundo por cada zona de color."""
+    cache_key = _threemf_cache_key(threemf_path)
+    if cache_key is not None:
+        with _THREEMF_CACHE_LOCK:
+            cached = _THREEMF_COLOR_VERTS_CACHE.get(cache_key)
+            if cached is not None:
+                _THREEMF_COLOR_VERTS_CACHE.move_to_end(cache_key)
+                return cached
+
+    color_chunks: dict[int, list[np.ndarray]] = {}
 
     with zipfile.ZipFile(threemf_path, "r") as zf:
         names = zf.namelist()
@@ -1287,7 +1351,6 @@ def _compute_3mf_color_z_ranges(
             return {}
 
         def walk_z(model_path: str, obj_id: str, cur_mat: np.ndarray) -> None:
-            nonlocal global_z_min
             obj_el = objects_by_key.get((model_path, obj_id))
             if obj_el is None:
                 return
@@ -1314,11 +1377,7 @@ def _compute_3mf_color_z_ranges(
                     v_arr = np.asarray(verts_raw, dtype=np.float64)
                     ones = np.ones((len(v_arr), 1), dtype=np.float64)
                     v_world = (np.hstack([v_arr, ones]) @ cur_mat.T)[:, :3]
-                    z_vals = ((v_world * s_vec) @ rot_mat[2, :].T)
-                    if len(z_vals) > 0:
-                        g_min = float(z_vals.min())
-                        if g_min < global_z_min:
-                            global_z_min = g_min
+                    v_idx_by_color: dict[int, list[int]] = {}
                     for tri in tris_el:
                         v1 = int(tri.attrib["v1"])
                         v2 = int(tri.attrib["v2"])
@@ -1333,15 +1392,14 @@ def _compute_3mf_color_z_ranges(
                                 c_idx = 0
                         else:
                             c_idx = 0
-                        t_z0 = float(min(z_vals[v1], z_vals[v2], z_vals[v3]))
-                        t_z1 = float(max(z_vals[v1], z_vals[v2], z_vals[v3]))
-                        if c_idx not in z_bounds:
-                            z_bounds[c_idx] = [t_z0, t_z1]
+                        lst = v_idx_by_color.get(c_idx)
+                        if lst is None:
+                            v_idx_by_color[c_idx] = [v1, v2, v3]
                         else:
-                            if t_z0 < z_bounds[c_idx][0]:
-                                z_bounds[c_idx][0] = t_z0
-                            if t_z1 > z_bounds[c_idx][1]:
-                                z_bounds[c_idx][1] = t_z1
+                            lst.extend((v1, v2, v3))
+                    for c_idx, idxs in v_idx_by_color.items():
+                        uniq = np.unique(np.asarray(idxs, dtype=np.int64))
+                        color_chunks.setdefault(c_idx, []).append(v_world[uniq])
                 elif tn == "components":
                     for comp in ch:
                         c_id = comp.attrib.get("objectid")
@@ -1362,14 +1420,51 @@ def _compute_3mf_color_z_ranges(
                         item_mat = _parse_3mf_transform(item.attrib.get("transform"))
                         walk_z(root_model_path, item.attrib["objectid"], item_mat)
 
+    merged: dict[int, np.ndarray] = {
+        c_idx: (chunks[0] if len(chunks) == 1 else np.vstack(chunks))
+        for c_idx, chunks in color_chunks.items()
+        if chunks
+    }
+    if cache_key is not None:
+        with _THREEMF_CACHE_LOCK:
+            _THREEMF_COLOR_VERTS_CACHE[cache_key] = merged
+            _THREEMF_COLOR_VERTS_CACHE.move_to_end(cache_key)
+            while len(_THREEMF_COLOR_VERTS_CACHE) > _THREEMF_CACHE_MAX:
+                _THREEMF_COLOR_VERTS_CACHE.popitem(last=False)
+    return merged
+
+
+def _compute_3mf_color_z_ranges(
+    threemf_path: Path,
+    rot_mat: np.ndarray,
+    s_vec: np.ndarray,
+) -> dict[int, tuple[float, float]]:
+    """Calcula `(z_min_mm, z_max_mm)` relativo a la cama por cada zona de color `0..N-1` en `.3mf`."""
+    color_verts = _extract_3mf_color_verts_cached(threemf_path)
+    if not color_verts:
+        return {}
+
+    z_proj = rot_mat[2, :] * s_vec
+    z_bounds: dict[int, tuple[float, float]] = {}
+    global_z_min = float("inf")
+    for c_idx, pts in color_verts.items():
+        if len(pts) == 0:
+            continue
+        z_vals = pts @ z_proj
+        z0 = float(z_vals.min())
+        z1 = float(z_vals.max())
+        z_bounds[c_idx] = (z0, z1)
+        if z0 < global_z_min:
+            global_z_min = z0
+
     if not math.isfinite(global_z_min):
         global_z_min = 0.0
     return {
         c_idx: (
-            round(max(0.0, b[0] - global_z_min), 2),
-            round(max(0.0, b[1] - global_z_min), 2),
+            round(max(0.0, z0 - global_z_min), 2),
+            round(max(0.0, z1 - global_z_min), 2),
         )
-        for c_idx, b in z_bounds.items()
+        for c_idx, (z0, z1) in z_bounds.items()
     }
 
 
@@ -1537,19 +1632,37 @@ def analyze_model_file(
                     )
 
         if len(extracted) > 1 and mesh_id:
-            paint_map_init: dict[str, list[str | None]] = {}
-            palette_init: list[str] = []
-            if has_tri_paint:
-                raw_p_init, palette_init = _extract_raw_3mf_parts_with_paint(model_path)
-                for idx_r, (_, _, _, t_rows) in enumerate(raw_p_init):
-                    if idx_r < len(extracted):
-                        paint_map_init[extracted[idx_r][0].part_id] = [r[3] for r in t_rows]
-            scene_objects_list = _export_scene_objects_to_cache(
-                mesh_id,
-                extracted,
-                paint_colors_by_id=paint_map_init or None,
-                palette=palette_init or None,
-            )
+            scene_cache_key = (mesh_id, _threemf_cache_key(model_path))
+            cached_scene_objs: list[SceneObjectInfo] | None = None
+            with _THREEMF_CACHE_LOCK:
+                found = _THREEMF_SCENE_OBJS_CACHE.get(scene_cache_key)
+                if found is not None:
+                    _THREEMF_SCENE_OBJS_CACHE.move_to_end(scene_cache_key)
+                    cached_scene_objs = [s.model_copy() for s in found]
+
+            if cached_scene_objs is not None:
+                scene_objects_list = cached_scene_objs
+            else:
+                paint_map_init: dict[str, list[str | None]] = {}
+                palette_init: list[str] = []
+                if has_tri_paint:
+                    raw_p_init, palette_init = _extract_raw_3mf_parts_with_paint(model_path)
+                    for idx_r, (_, _, _, t_rows) in enumerate(raw_p_init):
+                        if idx_r < len(extracted):
+                            paint_map_init[extracted[idx_r][0].part_id] = [r[3] for r in t_rows]
+                scene_objects_list = _export_scene_objects_to_cache(
+                    mesh_id,
+                    extracted,
+                    paint_colors_by_id=paint_map_init or None,
+                    palette=palette_init or None,
+                )
+                with _THREEMF_CACHE_LOCK:
+                    _THREEMF_SCENE_OBJS_CACHE[scene_cache_key] = [
+                        s.model_copy() for s in scene_objects_list
+                    ]
+                    _THREEMF_SCENE_OBJS_CACHE.move_to_end(scene_cache_key)
+                    while len(_THREEMF_SCENE_OBJS_CACHE) > _THREEMF_CACHE_MAX:
+                        _THREEMF_SCENE_OBJS_CACHE.popitem(last=False)
     else:
         raw = load_raw_mesh(model_path)
 
@@ -1589,7 +1702,7 @@ def analyze_model_file(
             offset_y=offset_y,
             offset_z=offset_z,
             drop_to_bed=drop_to_bed,
-            copy=False,
+            copy=is_3mf,
         )
 
     return analyze_mesh_object(

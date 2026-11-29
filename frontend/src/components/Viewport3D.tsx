@@ -129,6 +129,7 @@ interface Viewport3DProps {
   multimaterialParts?: MultimaterialPartInfo[];
   partExtruderMap?: Record<string, number>;
   gcodeText: string | null;
+  slicedEstimatedTimeSec?: number | null;
   isAnalyzing?: boolean;
   layerPauses?: LayerPauseItem[];
   onAddLayerPause?: (layer: number, zMm: number, note: string) => void;
@@ -1363,6 +1364,21 @@ function SingleInstancePreview({
 
   useEffect(() => {
     return () => {
+      if (!threeMfBaseResult) return;
+      threeMfBaseResult.traverse((child) => {
+        const m = child as THREE.Mesh;
+        if (!m.isMesh || !m.material) return;
+        if (Array.isArray(m.material)) {
+          m.material.forEach((mat) => mat.dispose());
+        } else {
+          m.material.dispose();
+        }
+      });
+    };
+  }, [threeMfBaseResult]);
+
+  useEffect(() => {
+    return () => {
       stlBaseResult?.geo.dispose();
     };
   }, [stlBaseResult]);
@@ -2421,6 +2437,7 @@ export function Viewport3D({
   multimaterialParts,
   partExtruderMap,
   gcodeText,
+  slicedEstimatedTimeSec = null,
   isAnalyzing = false,
   layerPauses = [],
   onAddLayerPause,
@@ -5241,26 +5258,37 @@ export function Viewport3D({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 text-center text-[11px]">
-              <div className="rounded-lg bg-slate-950/80 px-1.5 py-1">
-                <span className="block text-[9px] uppercase text-slate-500">Tiempo</span>
-                <span className="font-mono font-bold text-slate-100">
-                  {formatDurationCompact(parsedGcode.stats.totalTimeSec)}
-                </span>
-              </div>
-              <div className="rounded-lg bg-slate-950/80 px-1.5 py-1">
-                <span className="block text-[9px] uppercase text-slate-500">Metros</span>
-                <span className="font-mono font-bold text-cyan-300">
-                  {parsedGcode.stats.totalMeters.toFixed(2)} m
-                </span>
-              </div>
-              <div className="rounded-lg bg-slate-950/80 px-1.5 py-1">
-                <span className="block text-[9px] uppercase text-slate-500">Gramos</span>
-                <span className="font-mono font-bold text-orange-300">
-                  {parsedGcode.stats.totalGrams.toFixed(1)} g
-                </span>
-              </div>
-            </div>
+            {(() => {
+              const realTimeSec =
+                slicedEstimatedTimeSec && slicedEstimatedTimeSec > 0
+                  ? slicedEstimatedTimeSec
+                  : parsedGcode.stats.headerEstimatedTimeSec;
+              const hasRealTime = typeof realTimeSec === 'number' && realTimeSec > 0;
+              return (
+                <div className={`grid ${hasRealTime ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 text-center text-[11px]`}>
+                  {hasRealTime && (
+                    <div className="rounded-lg bg-slate-950/80 px-1.5 py-1">
+                      <span className="block text-[9px] uppercase text-slate-500">Tiempo</span>
+                      <span className="font-mono font-bold text-slate-100">
+                        {formatDurationCompact(realTimeSec)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="rounded-lg bg-slate-950/80 px-1.5 py-1">
+                    <span className="block text-[9px] uppercase text-slate-500">Metros</span>
+                    <span className="font-mono font-bold text-cyan-300">
+                      {parsedGcode.stats.totalMeters.toFixed(2)} m
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-slate-950/80 px-1.5 py-1">
+                    <span className="block text-[9px] uppercase text-slate-500">Gramos</span>
+                    <span className="font-mono font-bold text-orange-300">
+                      {parsedGcode.stats.totalGrams.toFixed(1)} g
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div>
               <label className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-slate-400">

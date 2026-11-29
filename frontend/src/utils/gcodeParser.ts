@@ -41,6 +41,7 @@ export interface ParsedLayer {
 
 export interface ParsedGcodeStats {
   totalTimeSec: number;
+  headerEstimatedTimeSec: number | null;
   totalMeters: number;
   totalGrams: number;
   minSpeed: number;
@@ -205,6 +206,33 @@ export function formatDurationCompact(totalSec: number): string {
   return `${s}s`;
 }
 
+function parseOrcaDurationToSeconds(text: string): number | null {
+  let total = 0;
+  let matched = false;
+  const regex = /(\d+(?:\.\d+)?)\s*([dhms])/gi;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    const val = parseFloat(m[1]);
+    if (!Number.isFinite(val)) continue;
+    matched = true;
+    switch (m[2].toLowerCase()) {
+      case 'd':
+        total += val * 86400;
+        break;
+      case 'h':
+        total += val * 3600;
+        break;
+      case 'm':
+        total += val * 60;
+        break;
+      case 's':
+        total += val;
+        break;
+    }
+  }
+  return matched && total > 0 ? Math.round(total) : null;
+}
+
 function resolvePrinterKinematicsCalibration(cal?: GcodePrinterCalibration): {
   nominalSpeedMmS: number;
   accelFactor: number;
@@ -259,6 +287,7 @@ export function parseGcodeLayers(
   let pendingToolChangeSec = 0;
 
   const headerColors = [...DEFAULT_EXTRUDER_COLORS];
+  let headerEstimatedTimeSec: number | null = null;
 
   const segCoords: number[] = [];
   const segDims: number[] = [];
@@ -494,6 +523,14 @@ export function parseGcodeLayers(
             .filter(Boolean);
           for (let i = 0; i < Math.min(4, cols.length); i++) {
             headerColors[i] = cols[i];
+          }
+        }
+      } else if (raw.startsWith('; estimated printing time')) {
+        const eq = raw.indexOf('=');
+        if (eq !== -1) {
+          const parsedSec = parseOrcaDurationToSeconds(raw.slice(eq + 1));
+          if (parsedSec !== null && (headerEstimatedTimeSec === null || raw.includes('normal mode'))) {
+            headerEstimatedTimeSec = parsedSec;
           }
         }
       } else if (raw.startsWith(';LAYER_CHANGE')) {
@@ -1036,6 +1073,7 @@ export function parseGcodeLayers(
     extruderColors,
     stats: {
       totalTimeSec,
+      headerEstimatedTimeSec,
       totalMeters,
       totalGrams,
       minSpeed: Math.round(minSpeed * 10) / 10,

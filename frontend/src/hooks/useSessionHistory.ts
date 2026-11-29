@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 interface UseSessionHistoryOptions<T> {
   currentSnapshot: T;
@@ -16,7 +16,10 @@ export function useSessionHistory<T>({
   const [past, setPast] = useState<string[]>([]);
   const [future, setFuture] = useState<string[]>([]);
 
-  const serializedCurrent = JSON.stringify(currentSnapshot);
+  const serializedCurrent = useMemo(
+    () => JSON.stringify(currentSnapshot),
+    [currentSnapshot],
+  );
   const lastCommittedRef = useRef<string>(serializedCurrent);
   const isApplyingRef = useRef<boolean>(false);
   const applyTimerRef = useRef<number | null>(null);

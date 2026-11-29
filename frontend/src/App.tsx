@@ -1089,11 +1089,23 @@ export function App() {
     void runAnalysis(selectedPrinterId, DEFAULT_TRANSFORM, { file });
   };
 
+  const transformAnalyzeTimerRef = useRef<number | null>(null);
+
   const handleChangeTransform = (nextTransform: ModelTransform) => {
     setTransform(nextTransform);
     setAutoOrientMsg(null);
+    if (transformAnalyzeTimerRef.current !== null) {
+      window.clearTimeout(transformAnalyzeTimerRef.current);
+      transformAnalyzeTimerRef.current = null;
+    }
     if (meshId) {
-      void runAnalysis(selectedPrinterId, nextTransform, { cachedMeshId: meshId });
+      transformAnalyzeTimerRef.current = window.setTimeout(() => {
+        transformAnalyzeTimerRef.current = null;
+        void runAnalysis(selectedPrinterId, nextTransform, {
+          cachedMeshId: meshId,
+          preserveUserSettings: true,
+        });
+      }, 220);
     } else if (stlFile) {
       void runAnalysis(selectedPrinterId, nextTransform, { file: stlFile });
     }
@@ -4693,6 +4705,7 @@ export function App() {
             multimaterialParts={analysis?.multimaterial_parts}
             partExtruderMap={partExtruderMap}
             gcodeText={gcodeText}
+            slicedEstimatedTimeSec={sliceResult?.estimated_time_seconds ?? null}
             isAnalyzing={isAnalyzing}
             onExportSelection={handleExportSelection}
             isExporting={isExportingSelection}
