@@ -1127,6 +1127,7 @@ def _execute_slice_job_sync(
             offset_z=req.offset_z,
             drop_to_bed=req.drop_to_bed,
             instances=req.instances,
+            scene_objects=req.scene_objects or None,
         )
     except ValueError as exc:
         shutil.rmtree(job_dir, ignore_errors=True)
@@ -1211,6 +1212,7 @@ def _execute_slice_job_sync(
             offset_z=req.offset_z,
             drop_to_bed=req.drop_to_bed,
             instances=req.instances,
+            scene_objects=req.scene_objects or None,
         )
         patched = patch_profiles_for_job(
             req,
