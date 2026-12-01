@@ -505,7 +505,7 @@ function SceneObjectItemPreview({
         loadedGeo = g;
         setRawGeo(g);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
       loadedGeo?.dispose();
@@ -703,24 +703,24 @@ function SceneObjectItemPreview({
     const nextMap =
       supportPaintConfig.tool === 'smart_fill' && e.faceIndex != null
         ? smartFillOnGeometry(
-            targetGeo,
-            e.faceIndex,
-            supportPaintConfig.smartFillAngle,
-            effAction,
-            supportPaintConfig.overhangsOnly,
-            supportPaintConfig.overhangThresholdDeg,
-            curMap,
-          )
+          targetGeo,
+          e.faceIndex,
+          supportPaintConfig.smartFillAngle,
+          effAction,
+          supportPaintConfig.overhangsOnly,
+          supportPaintConfig.overhangThresholdDeg,
+          curMap,
+        )
         : paintSphereWorldOnMesh(
-            hitMesh,
-            e.point,
-            supportPaintConfig.radiusMm,
-            effAction,
-            supportPaintConfig.overhangsOnly,
-            supportPaintConfig.overhangThresholdDeg,
-            curMap,
-            e.faceIndex,
-          );
+          hitMesh,
+          e.point,
+          supportPaintConfig.radiusMm,
+          effAction,
+          supportPaintConfig.overhangsOnly,
+          supportPaintConfig.overhangThresholdDeg,
+          curMap,
+          e.faceIndex,
+        );
     if (nextMap) {
       latestMapRef.current = nextMap;
       supportPaintConfig.onUpdatePaintMap(nextMap);
@@ -1485,24 +1485,24 @@ function SingleInstancePreview({
     const nextMap =
       supportPaintConfig.tool === 'smart_fill' && e.faceIndex != null
         ? smartFillOnGeometry(
-            stlBaseResult.geo,
-            e.faceIndex,
-            supportPaintConfig.smartFillAngle,
-            effAction,
-            supportPaintConfig.overhangsOnly,
-            supportPaintConfig.overhangThresholdDeg,
-            curMap,
-          )
+          stlBaseResult.geo,
+          e.faceIndex,
+          supportPaintConfig.smartFillAngle,
+          effAction,
+          supportPaintConfig.overhangsOnly,
+          supportPaintConfig.overhangThresholdDeg,
+          curMap,
+        )
         : paintSphereWorldOnMesh(
-            hitMesh,
-            e.point,
-            supportPaintConfig.radiusMm,
-            effAction,
-            supportPaintConfig.overhangsOnly,
-            supportPaintConfig.overhangThresholdDeg,
-            curMap,
-            e.faceIndex,
-          );
+          hitMesh,
+          e.point,
+          supportPaintConfig.radiusMm,
+          effAction,
+          supportPaintConfig.overhangsOnly,
+          supportPaintConfig.overhangThresholdDeg,
+          curMap,
+          e.faceIndex,
+        );
     if (nextMap) {
       latestInstMapRef.current = nextMap;
       supportPaintConfig.onUpdatePaintMap(nextMap);
@@ -1594,8 +1594,8 @@ function SingleInstancePreview({
     const pMap = inst.support_paint_map ?? {};
     const showOverhangs = Boolean(
       supportPaintConfig?.active &&
-        supportPaintConfig?.isTarget &&
-        supportPaintConfig?.highlightOverhangs,
+      supportPaintConfig?.isTarget &&
+      supportPaintConfig?.highlightOverhangs,
     );
     if (Object.keys(pMap).length === 0 && !showOverhangs) return null;
     return buildSupportPaintOverlayGeometry(
@@ -1878,33 +1878,33 @@ function SupportPreviewOverlay({
   const hybridFlatBlocks =
     previewMode === 'tree' && effectiveStyle === 'tree_hybrid'
       ? pieces.flatMap((piece, pIdx) =>
-          (piece.contact_clusters || [])
-            .map((cl, cIdx) => ({ cl, cIdx }))
-            .filter(({ cl }) => cl.is_flat)
-            .map(({ cl, cIdx }) => {
-              const [cx, cy, cz] = cl.position;
-              const [bx, by, bz] = cl.base_position;
-              const h = Math.max(0.8, cz - Math.max(0, bz));
-              const w = Math.max(2.0, Math.min(11.0, (cl.radius_mm || 2.4) * 1.25));
-              return (
-                <mesh
-                  key={`hyb-${pIdx}-${cIdx}`}
-                  position={[(cx + bx) * 0.5, Math.max(0, bz) + h * 0.5, -((cy + by) * 0.5)]}
-                  raycast={() => null}
-                >
-                  <boxGeometry args={[w, h, w]} />
-                  <meshStandardMaterial
-                    color="#38bdf8"
-                    emissive="#0369a1"
-                    emissiveIntensity={0.22}
-                    transparent
-                    opacity={0.4}
-                    depthWrite={false}
-                  />
-                </mesh>
-              );
-            }),
-        )
+        (piece.contact_clusters || [])
+          .map((cl, cIdx) => ({ cl, cIdx }))
+          .filter(({ cl }) => cl.is_flat)
+          .map(({ cl, cIdx }) => {
+            const [cx, cy, cz] = cl.position;
+            const [bx, by, bz] = cl.base_position;
+            const h = Math.max(0.8, cz - Math.max(0, bz));
+            const w = Math.max(2.0, Math.min(11.0, (cl.radius_mm || 2.4) * 1.25));
+            return (
+              <mesh
+                key={`hyb-${pIdx}-${cIdx}`}
+                position={[(cx + bx) * 0.5, Math.max(0, bz) + h * 0.5, -((cy + by) * 0.5)]}
+                raycast={() => null}
+              >
+                <boxGeometry args={[w, h, w]} />
+                <meshStandardMaterial
+                  color="#38bdf8"
+                  emissive="#0369a1"
+                  emissiveIntensity={0.22}
+                  transparent
+                  opacity={0.4}
+                  depthWrite={false}
+                />
+              </mesh>
+            );
+          }),
+      )
       : null;
 
   if (previewMode === 'tree') {
@@ -2609,19 +2609,19 @@ export function Viewport3D({
     selectedSceneObjs.length === 1 ? selectedSceneObjs[0] : null;
   const activeInstance: ModelInstanceTransform = selectedSceneObj
     ? {
-        instance_id: selectedSceneObj.object_id,
-        offset_x: selectedSceneObj.offset_x,
-        offset_y: selectedSceneObj.offset_y,
-        offset_z: selectedSceneObj.offset_z,
-        scale_percent: selectedSceneObj.scale_percent,
-        scale_x: selectedSceneObj.scale_x ?? null,
-        scale_y: selectedSceneObj.scale_y ?? null,
-        scale_z: selectedSceneObj.scale_z ?? null,
-        rot_x: selectedSceneObj.rot_x,
-        rot_y: selectedSceneObj.rot_y,
-        rot_z: selectedSceneObj.rot_z,
-        drop_to_bed: selectedSceneObj.drop_to_bed,
-      }
+      instance_id: selectedSceneObj.object_id,
+      offset_x: selectedSceneObj.offset_x,
+      offset_y: selectedSceneObj.offset_y,
+      offset_z: selectedSceneObj.offset_z,
+      scale_percent: selectedSceneObj.scale_percent,
+      scale_x: selectedSceneObj.scale_x ?? null,
+      scale_y: selectedSceneObj.scale_y ?? null,
+      scale_z: selectedSceneObj.scale_z ?? null,
+      rot_x: selectedSceneObj.rot_x,
+      rot_y: selectedSceneObj.rot_y,
+      rot_z: selectedSceneObj.rot_z,
+      drop_to_bed: selectedSceneObj.drop_to_bed,
+    }
     : instances[safeIdx];
   const uniformScale = transform.uniformScale ?? true;
 
@@ -2652,9 +2652,9 @@ export function Viewport3D({
 
     const bufferPromise = isHeavyFile && meshId
       ? fetch(`${API_BASE_URL}/models/${encodeURIComponent(meshId)}/preview.stl`).then((r) => {
-          if (!r.ok) throw new Error(`Preview STL HTTP ${r.status}`);
-          return r.arrayBuffer();
-        })
+        if (!r.ok) throw new Error(`Preview STL HTTP ${r.status}`);
+        return r.arrayBuffer();
+      })
       : stlFile.arrayBuffer();
 
     bufferPromise
@@ -3543,294 +3543,286 @@ export function Viewport3D({
       <div className="pointer-events-none absolute inset-x-4 top-4 z-20 flex flex-col items-start gap-2.5">
         {/* Barra superior HUD */}
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-800/90 bg-slate-900/90 px-3 py-1.5 backdrop-blur">
-          <span className="h-2 w-2 rounded-full bg-cyan-400" />
-          <span className="text-xs font-medium text-slate-200">
-            {printer ? printer.display_name : 'Cargando impresora...'}
-            {printer?.ip ? (
-              <span className="ml-1.5 font-mono text-[11px] text-emerald-300">
-                · {printer.ip}
-              </span>
-            ) : null}
-          </span>
-          {printer && (
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-400">
-              {printer.kinematics === 'delta'
-                ? `Ø${printer.diameter_mm}×${printer.height_mm} mm`
-                : `${printer.bed_mm?.join('×')} mm`}
+          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-slate-800/90 bg-slate-900/90 px-3 py-1.5 backdrop-blur">
+            <span className="h-2 w-2 rounded-full bg-cyan-400" />
+            <span className="text-xs font-medium text-slate-200">
+              {printer ? printer.display_name : 'Cargando impresora...'}
+              {printer?.ip ? (
+                <span className="ml-1.5 font-mono text-[11px] text-emerald-300">
+                  · {printer.ip}
+                </span>
+              ) : null}
             </span>
-          )}
-        </div>
+            {printer && (
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-400">
+                {printer.kinematics === 'delta'
+                  ? `Ø${printer.diameter_mm}×${printer.height_mm} mm`
+                  : `${printer.bed_mm?.join('×')} mm`}
+              </span>
+            )}
+          </div>
 
-        {/* Barra de Herramientas CAD 3D (activa en Vista STL / 3MF cuando hay archivo) */}
-        {stlFile && viewMode === 'stl' && (
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-slate-800/95 bg-slate-900/90 p-1 backdrop-blur">
-            {(
-              [
-                ['select', t.step2.select, MousePointerClick],
-                ['move', t.step2.move, Move],
-                ['rotate', t.step2.rotate, RotateCw],
-                ['scale', t.step2.scale, Scaling],
-                ['lay_on_face', t.step2.place, FlipVertical2],
-                ['cut', t.step2.cut, Scissors],
-                ['support_blocker', 'No Soportes', Ban],
-                ...(extruderColors && extruderColors.length > 0
-                  ? [['color_paint', 'Pintar Color', Paintbrush] as const]
-                  : []),
-                ['measure', t.step2.measure, Ruler],
-              ] as const
-            ).map(([toolId, label, Icon]) => {
-              const active = activeCadTool === toolId;
-              return (
-                <button
-                  key={toolId}
-                  type="button"
-                  title={label}
-                  onClick={() =>
-                    setActiveCadTool((cur) => (cur === toolId ? null : toolId))
-                  }
-                  className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                    active
+          {/* Barra de Herramientas CAD 3D (activa en Vista STL / 3MF cuando hay archivo) */}
+          {stlFile && viewMode === 'stl' && (
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-slate-800/95 bg-slate-900/90 p-1 backdrop-blur">
+              {(
+                [
+                  ['select', t.step2.select, MousePointerClick],
+                  ['move', t.step2.move, Move],
+                  ['rotate', t.step2.rotate, RotateCw],
+                  ['scale', t.step2.scale, Scaling],
+                  ['lay_on_face', t.step2.place, FlipVertical2],
+                  ['cut', t.step2.cut, Scissors],
+                  ['support_blocker', 'No Soportes', Ban],
+                  ...(extruderColors && extruderColors.length > 0
+                    ? [['color_paint', 'Pintar Color', Paintbrush] as const]
+                    : []),
+                  ['measure', t.step2.measure, Ruler],
+                ] as const
+              ).map(([toolId, label, Icon]) => {
+                const active = activeCadTool === toolId;
+                return (
+                  <button
+                    key={toolId}
+                    type="button"
+                    title={label}
+                    onClick={() =>
+                      setActiveCadTool((cur) => (cur === toolId ? null : toolId))
+                    }
+                    className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${active
                       ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-500/50'
                       : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">{label.split(' ')[0]}</span>
-                </button>
-              );
-            })}
+                      }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span className="hidden xl:inline">{label.split(' ')[0]}</span>
+                  </button>
+                );
+              })}
 
-            <div className="mx-0.5 h-4 w-px bg-slate-700" />
+              <div className="mx-0.5 h-4 w-px bg-slate-700" />
 
-            <button
-              type="button"
-              onClick={handleToggleGravity}
-              title="Gravedad: caer automáticamente sobre Z = 0.0 mm"
-              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
-                isAllDropToBed
+              <button
+                type="button"
+                onClick={handleToggleGravity}
+                title="Gravedad: caer automáticamente sobre Z = 0.0 mm"
+                className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${isAllDropToBed
                   ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
                   : 'bg-slate-800 text-slate-300 ring-1 ring-slate-600/60'
-              }`}
-            >
-              <ArrowDownToLine className="h-3.5 w-3.5" />
-              <span>Z=0 {isAllDropToBed ? 'ON' : 'OFF'}</span>
-            </button>
-
-            {onImportModels && (
-              <button
-                type="button"
-                disabled={isImportingModels}
-                onClick={onImportModels}
-                title="Importar / agregar pieza(s) al plato actual (Cmd+I / Ctrl+I)"
-                className="flex items-center gap-1 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                  }`}
               >
-                {isImportingModels ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Plus className="h-3.5 w-3.5" />
-                )}
-                <span>Importar</span>
+                <ArrowDownToLine className="h-3.5 w-3.5" />
+                <span>Z=0 {isAllDropToBed ? 'ON' : 'OFF'}</span>
               </button>
-            )}
 
-            {sceneObjects.length > 0 && !sceneObjects.some((o) => o.object_id.startsWith('imp_')) && onMergeObjects ? (
-              <button
-                type="button"
-                onClick={onMergeObjects}
-                title="Unir objetos divididos en el modelo armado original"
-                className="flex items-center gap-1 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
-              >
-                <Box className="h-3.5 w-3.5" />
-                <span>Unir Objetos</span>
-              </button>
-            ) : sceneObjects.length === 0 && onSplitObjects ? (
-              <button
-                type="button"
-                disabled={isSplittingObjects}
-                onClick={() => void onSplitObjects()}
-                title="Dividir malla en objetos independientes"
-                className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-purple-200 hover:border-purple-500/60 disabled:opacity-50"
-              >
-                {isSplittingObjects ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Layers className="h-3.5 w-3.5" />
-                )}
-                <span>{t.step2.splitObjects}</span>
-              </button>
-            ) : null}
-
-            {(onAutoArrange || sceneObjects.length > 1) && (
-              <button
-                type="button"
-                disabled={isAutoArranging}
-                onClick={() => {
-                  if (sceneObjects.length > 1 && onChangeSceneObjects) {
-                    const useSelection =
-                      selectedObjectIds.length >= 2 &&
-                      selectedObjectIds.length < sceneObjects.length;
-                    const targetSetIds = useSelection
-                      ? new Set(selectedObjectIds)
-                      : new Set(sceneObjects.map((o) => o.object_id));
-                    onChangeSceneObjects(
-                      arrangeSceneObjectsOnBed(sceneObjects, targetSetIds, printer),
-                    );
-                  } else if (onAutoArrange) {
-                    void onAutoArrange(instances);
-                  }
-                }}
-                title="Auto-Ordenar piezas en la cama"
-                className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:border-cyan-500/60 disabled:opacity-50"
-              >
-                {isAutoArranging ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                )}
-                <span>Ordenar</span>
-              </button>
-            )}
-
-            {onExportSelection && (
-              <div className="relative">
+              {onImportModels && (
                 <button
                   type="button"
-                  disabled={isExporting}
-                  onClick={() => setExportMenuOpen((v) => !v)}
-                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${
-                    exportMenuOpen
-                      ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
-                      : 'border-slate-700 bg-slate-950/70 text-emerald-200 hover:border-emerald-500/60'
-                  }`}
+                  disabled={isImportingModels}
+                  onClick={onImportModels}
+                  title="Importar / agregar pieza(s) al plato actual (Cmd+I / Ctrl+I)"
+                  className="flex items-center gap-1 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
                 >
-                  {isExporting ? (
+                  {isImportingModels ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <Download className="h-3.5 w-3.5" />
+                    <Plus className="h-3.5 w-3.5" />
                   )}
-                  <span>{isExporting ? t.exportMenu.exporting : t.exportMenu.exportSelection}</span>
+                  <span>Importar</span>
                 </button>
-                {exportMenuOpen && (
-                  <div className="absolute right-0 top-full z-40 mt-1.5 w-64 space-y-2 rounded-xl border border-slate-700 bg-slate-900/95 p-2.5 text-[11px] shadow-2xl backdrop-blur">
-                    <label className="flex cursor-pointer items-center justify-between gap-2 text-slate-200">
-                      <span>{t.exportMenu.applyTransforms}</span>
-                      <input
-                        type="checkbox"
-                        checked={exportApplyTransforms}
-                        onChange={(e) => setExportApplyTransforms(e.target.checked)}
-                        className="accent-emerald-400"
-                      />
-                    </label>
-                    <div className="grid grid-cols-2 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setExportCenterOnBed(true)}
-                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-medium transition ${
-                          exportCenterOnBed
-                            ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                            : 'border-slate-800 bg-slate-950 text-slate-400'
-                        }`}
-                      >
-                        {t.exportMenu.centerOnZ0}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setExportCenterOnBed(false)}
-                        className={`rounded-lg border px-1.5 py-1 text-[10px] font-medium transition ${
-                          !exportCenterOnBed
-                            ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                            : 'border-slate-800 bg-slate-950 text-slate-400'
-                        }`}
-                      >
-                        {t.exportMenu.keepBedPosition}
-                      </button>
-                    </div>
-                    <div className="space-y-1 border-t border-slate-800 pt-1.5">
-                      {(
-                        [
-                          ['3mf', false, t.exportMenu.export3mf],
-                          ['stl', false, t.exportMenu.exportStl],
-                          ['obj', false, t.exportMenu.exportObj],
-                          ['3mf', true, t.exportMenu.exportFullPlate3mf],
-                        ] as const
-                      ).map(([fmt, allPlate, label]) => (
-                        <button
-                          key={`${fmt}-${allPlate ? 'all' : 'sel'}`}
-                          type="button"
-                          disabled={isExporting}
-                          onClick={() => {
-                            setExportMenuOpen(false);
-                            void onExportSelection({
-                              format: fmt,
-                              applyTransforms: exportApplyTransforms,
-                              centerOnBed: exportCenterOnBed,
-                              exportAllPlate: allPlate,
-                            });
-                          }}
-                          className="flex w-full items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-1.5 text-left text-[10px] font-medium text-slate-200 hover:border-emerald-500/50 hover:text-emerald-200"
-                        >
-                          <Download className="h-3 w-3 shrink-0 text-emerald-400" />
-                          <span>{label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+              )}
 
-        {parsedGcode && totalLayers > 0 && (
-          <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-slate-800/90 bg-slate-900/90 p-1 backdrop-blur">
-            <button
-              type="button"
-              onClick={() => setViewMode('stl')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                viewMode === 'stl'
+              {sceneObjects.length > 0 && !sceneObjects.some((o) => o.object_id.startsWith('imp_')) && onMergeObjects ? (
+                <button
+                  type="button"
+                  onClick={onMergeObjects}
+                  title="Unir objetos divididos en el modelo armado original"
+                  className="flex items-center gap-1 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                >
+                  <Box className="h-3.5 w-3.5" />
+                  <span>Unir Objetos</span>
+                </button>
+              ) : sceneObjects.length === 0 && onSplitObjects ? (
+                <button
+                  type="button"
+                  disabled={isSplittingObjects}
+                  onClick={() => void onSplitObjects()}
+                  title="Dividir malla en objetos independientes"
+                  className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-purple-200 hover:border-purple-500/60 disabled:opacity-50"
+                >
+                  {isSplittingObjects ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Layers className="h-3.5 w-3.5" />
+                  )}
+                  <span>{t.step2.splitObjects}</span>
+                </button>
+              ) : null}
+
+              {(onAutoArrange || sceneObjects.length > 1) && (
+                <button
+                  type="button"
+                  disabled={isAutoArranging}
+                  onClick={() => {
+                    if (sceneObjects.length > 1 && onChangeSceneObjects) {
+                      const useSelection =
+                        selectedObjectIds.length >= 2 &&
+                        selectedObjectIds.length < sceneObjects.length;
+                      const targetSetIds = useSelection
+                        ? new Set(selectedObjectIds)
+                        : new Set(sceneObjects.map((o) => o.object_id));
+                      onChangeSceneObjects(
+                        arrangeSceneObjectsOnBed(sceneObjects, targetSetIds, printer),
+                      );
+                    } else if (onAutoArrange) {
+                      void onAutoArrange(instances);
+                    }
+                  }}
+                  title="Auto-Ordenar piezas en la cama"
+                  className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:border-cyan-500/60 disabled:opacity-50"
+                >
+                  {isAutoArranging ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                  )}
+                  <span>Ordenar</span>
+                </button>
+              )}
+
+              {onExportSelection && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => setExportMenuOpen((v) => !v)}
+                    className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition disabled:opacity-50 ${exportMenuOpen
+                      ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
+                      : 'border-slate-700 bg-slate-950/70 text-emerald-200 hover:border-emerald-500/60'
+                      }`}
+                  >
+                    {isExporting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span>{isExporting ? t.exportMenu.exporting : t.exportMenu.exportSelection}</span>
+                  </button>
+                  {exportMenuOpen && (
+                    <div className="absolute right-0 top-full z-40 mt-1.5 w-64 space-y-2 rounded-xl border border-slate-700 bg-slate-900/95 p-2.5 text-[11px] shadow-2xl backdrop-blur">
+                      <label className="flex cursor-pointer items-center justify-between gap-2 text-slate-200">
+                        <span>{t.exportMenu.applyTransforms}</span>
+                        <input
+                          type="checkbox"
+                          checked={exportApplyTransforms}
+                          onChange={(e) => setExportApplyTransforms(e.target.checked)}
+                          className="accent-emerald-400"
+                        />
+                      </label>
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setExportCenterOnBed(true)}
+                          className={`rounded-lg border px-1.5 py-1 text-[10px] font-medium transition ${exportCenterOnBed
+                            ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-400'
+                            }`}
+                        >
+                          {t.exportMenu.centerOnZ0}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExportCenterOnBed(false)}
+                          className={`rounded-lg border px-1.5 py-1 text-[10px] font-medium transition ${!exportCenterOnBed
+                            ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-400'
+                            }`}
+                        >
+                          {t.exportMenu.keepBedPosition}
+                        </button>
+                      </div>
+                      <div className="space-y-1 border-t border-slate-800 pt-1.5">
+                        {(
+                          [
+                            ['3mf', false, t.exportMenu.export3mf],
+                            ['stl', false, t.exportMenu.exportStl],
+                            ['obj', false, t.exportMenu.exportObj],
+                            ['3mf', true, t.exportMenu.exportFullPlate3mf],
+                          ] as const
+                        ).map(([fmt, allPlate, label]) => (
+                          <button
+                            key={`${fmt}-${allPlate ? 'all' : 'sel'}`}
+                            type="button"
+                            disabled={isExporting}
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              void onExportSelection({
+                                format: fmt,
+                                applyTransforms: exportApplyTransforms,
+                                centerOnBed: exportCenterOnBed,
+                                exportAllPlate: allPlate,
+                              });
+                            }}
+                            className="flex w-full items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-1.5 text-left text-[10px] font-medium text-slate-200 hover:border-emerald-500/50 hover:text-emerald-200"
+                          >
+                            <Download className="h-3 w-3 shrink-0 text-emerald-400" />
+                            <span>{label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {parsedGcode && totalLayers > 0 && (
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-slate-800/90 bg-slate-900/90 p-1 backdrop-blur">
+              <button
+                type="button"
+                onClick={() => setViewMode('stl')}
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${viewMode === 'stl'
                   ? 'bg-cyan-500/20 text-cyan-300'
                   : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Box className="h-3.5 w-3.5" />
-              Vista STL / 3MF
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('gcode')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                viewMode === 'gcode'
+                  }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                Vista STL / 3MF
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('gcode')}
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${viewMode === 'gcode'
                   ? 'bg-orange-500/20 text-orange-300'
                   : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" />
-              Vista de laminado ({totalLayers})
-            </button>
-            <button
-              type="button"
-              disabled={!hasSlicedProfile}
-              onClick={() => {
-                if (hasSlicedProfile) onOpenProfileInspector?.();
-              }}
-              title={
-                hasSlicedProfile
-                  ? t.profileInspector.savedBadge
-                  : t.profileInspector.disabledTooltip
-              }
-              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                hasSlicedProfile
+                  }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Vista de laminado ({totalLayers})
+              </button>
+              <button
+                type="button"
+                disabled={!hasSlicedProfile}
+                onClick={() => {
+                  if (hasSlicedProfile) onOpenProfileInspector?.();
+                }}
+                title={
+                  hasSlicedProfile
+                    ? t.profileInspector.savedBadge
+                    : t.profileInspector.disabledTooltip
+                }
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${hasSlicedProfile
                   ? 'text-cyan-200 hover:bg-cyan-500/20'
                   : 'cursor-not-allowed text-slate-500 opacity-50'
-              }`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>{t.profileInspector.buttonLabel}</span>
-            </button>
-          </div>
-        )}
-      </div>
+                  }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>{t.profileInspector.buttonLabel}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Submenú flotante CAD activo (Vista STL / 3MF) */}
         {stlFile && viewMode === 'stl' && activeCadTool && (
@@ -3850,1328 +3842,1316 @@ export function Viewport3D({
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-          {activeCadTool === 'select' && (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-100">
-                  Instancias en Plato ({instances.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleCloneCopies(1)}
-                  className="flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
-                >
-                  <CopyPlus className="h-3 w-3" />
-                  +1
-                </button>
-              </div>
+            {activeCadTool === 'select' && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-100">
+                    Instancias en Plato ({instances.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCloneCopies(1)}
+                    className="flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                  >
+                    <CopyPlus className="h-3 w-3" />
+                    +1
+                  </button>
+                </div>
 
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-slate-400">Clonar</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={cloneCount}
-                  onChange={(e) => setCloneCount(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-12 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-center font-mono text-xs text-slate-100"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleCloneCopies(cloneCount)}
-                  className="flex-1 rounded-lg bg-cyan-500/20 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/30"
-                >
-                  Multiplicar + Ordenar
-                </button>
-              </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-slate-400">Clonar</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={cloneCount}
+                    onChange={(e) => setCloneCount(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-12 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-center font-mono text-xs text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleCloneCopies(cloneCount)}
+                    className="flex-1 rounded-lg bg-cyan-500/20 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/30"
+                  >
+                    Multiplicar + Ordenar
+                  </button>
+                </div>
 
-              <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
-                {sceneObjects.length > 0 ? (
-                  <>
-                    <div className="mb-1 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onSelectObjects?.(sceneObjects.map((o) => o.object_id))}
-                        className="flex-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
-                      >
-                        Seleccionar Todo ({sceneObjects.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSelectObjects?.([])}
-                        className="rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[10px] text-slate-300 hover:border-slate-500"
-                      >
-                        Deseleccionar
-                      </button>
-                      {selectedObjectIds.length > 0 && sceneObjects.length > 1 && (
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                  {sceneObjects.length > 0 ? (
+                    <>
+                      <div className="mb-1 flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={handleDeleteSelectedObjects}
-                          title="Eliminar piezas seleccionadas (Supr)"
-                          className="rounded-lg border border-rose-500/45 bg-rose-500/15 px-1.5 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                          onClick={() => onSelectObjects?.(sceneObjects.map((o) => o.object_id))}
+                          className="flex-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          Seleccionar Todo ({sceneObjects.length})
                         </button>
-                      )}
-                    </div>
-                    {sceneObjects.map((obj) => {
-                      const isSel = selectedSet.has(obj.object_id);
-                      return (
-                        <div
-                          key={obj.object_id}
-                          onClick={(e) => {
-                            if (e.shiftKey || e.metaKey || e.ctrlKey) {
-                              onSelectObjects?.(
-                                isSel
-                                  ? selectedObjectIds.filter((id) => id !== obj.object_id)
-                                  : [...selectedObjectIds, obj.object_id],
-                              );
-                            } else {
-                              onSelectObjects?.([obj.object_id]);
-                            }
-                          }}
-                          className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
-                            isSel
+                        <button
+                          type="button"
+                          onClick={() => onSelectObjects?.([])}
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[10px] text-slate-300 hover:border-slate-500"
+                        >
+                          Deseleccionar
+                        </button>
+                        {selectedObjectIds.length > 0 && sceneObjects.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={handleDeleteSelectedObjects}
+                            title="Eliminar piezas seleccionadas (Supr)"
+                            className="rounded-lg border border-rose-500/45 bg-rose-500/15 px-1.5 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                      {sceneObjects.map((obj) => {
+                        const isSel = selectedSet.has(obj.object_id);
+                        return (
+                          <div
+                            key={obj.object_id}
+                            onClick={(e) => {
+                              if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                                onSelectObjects?.(
+                                  isSel
+                                    ? selectedObjectIds.filter((id) => id !== obj.object_id)
+                                    : [...selectedObjectIds, obj.object_id],
+                                );
+                              } else {
+                                onSelectObjects?.([obj.object_id]);
+                              }
+                            }}
+                            className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${isSel
                               ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-100'
                               : 'border-slate-800 bg-slate-950/70 text-slate-300'
+                              }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSel}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                onSelectObjects?.(
+                                  isSel
+                                    ? selectedObjectIds.filter((id) => id !== obj.object_id)
+                                    : [...selectedObjectIds, obj.object_id],
+                                );
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="accent-cyan-400"
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {obj.name} · ({obj.offset_x}, {obj.offset_y})
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    instances.map((it, idx) => (
+                      <div
+                        key={it.instance_id}
+                        onClick={() => setActiveInstanceIdx(idx)}
+                        className={`flex cursor-pointer items-center justify-between rounded-lg border px-2 py-1 text-[11px] ${idx === safeIdx
+                          ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-100'
+                          : 'border-slate-800 bg-slate-950/70 text-slate-300'
                           }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isSel}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              onSelectObjects?.(
-                                isSel
-                                  ? selectedObjectIds.filter((id) => id !== obj.object_id)
-                                  : [...selectedObjectIds, obj.object_id],
-                              );
-                            }}
-                            onClick={(e) => e.stopPropagation()}
-                            className="accent-cyan-400"
-                          />
-                          <span className="min-w-0 flex-1 truncate">
-                            {obj.name} · ({obj.offset_x}, {obj.offset_y})
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </>
-                ) : (
-                  instances.map((it, idx) => (
-                  <div
-                    key={it.instance_id}
-                    onClick={() => setActiveInstanceIdx(idx)}
-                    className={`flex cursor-pointer items-center justify-between rounded-lg border px-2 py-1 text-[11px] ${
-                      idx === safeIdx
-                        ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-100'
-                        : 'border-slate-800 bg-slate-950/70 text-slate-300'
-                    }`}
-                  >
-                    <span>
-                      Pieza #{idx + 1} · ({it.offset_x}, {it.offset_y}) mm
-                    </span>
-                    {instances.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRemoveInstance(idx);
-                        }}
-                        className="text-slate-500 hover:text-rose-400"
-                        title="Eliminar copia"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))
-                )}
-              </div>
-            </>
-          )}
+                        <span>
+                          Pieza #{idx + 1} · ({it.offset_x}, {it.offset_y}) mm
+                        </span>
+                        {instances.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveInstance(idx);
+                            }}
+                            className="text-slate-500 hover:text-rose-400"
+                            title="Eliminar copia"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
 
-          {activeCadTool === 'move' && (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-100">
-                  {selectedSceneObjs.length >= 2
-                    ? `Mover ${selectedSceneObjs.length} piezas seleccionadas`
-                    : `Mover Pieza (mm)`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectedSceneObjs.length >= 2) {
-                      applyGroupMoveDelta(-groupCentroid.x, -groupCentroid.y);
-                    } else {
-                      updateActiveInstance({ offset_x: 0, offset_y: 0, offset_z: 0 });
-                    }
-                  }}
-                  className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
-                >
-                  {selectedSceneObjs.length >= 2 ? 'Centrar grupo' : 'Centrar'}
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                <div>
-                  <label className="mb-0.5 block text-[10px] text-slate-400">
-                    {selectedSceneObjs.length >= 2 ? 'Cx (mm)' : 'X (mm)'}
-                  </label>
-                  <input
-                    type="number"
-                    step={1}
-                    value={selectedSceneObjs.length >= 2 ? groupCentroid.x : activeInstance.offset_x}
-                    onChange={(e) => {
-                      const val = Number(e.target.value) || 0;
-                      if (selectedSceneObjs.length >= 2) {
-                        applyGroupMoveDelta(val - groupCentroid.x, 0);
-                      } else {
-                        updateActiveInstance({ offset_x: val });
-                      }
-                    }}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-xs text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-0.5 block text-[10px] text-slate-400">
-                    {selectedSceneObjs.length >= 2 ? 'Cy (mm)' : 'Y (mm)'}
-                  </label>
-                  <input
-                    type="number"
-                    step={1}
-                    value={selectedSceneObjs.length >= 2 ? groupCentroid.y : activeInstance.offset_y}
-                    onChange={(e) => {
-                      const val = Number(e.target.value) || 0;
-                      if (selectedSceneObjs.length >= 2) {
-                        applyGroupMoveDelta(0, val - groupCentroid.y);
-                      } else {
-                        updateActiveInstance({ offset_y: val });
-                      }
-                    }}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-xs text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-0.5 block text-[10px] text-slate-400">
+            {activeCadTool === 'move' && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-100">
                     {selectedSceneObjs.length >= 2
-                      ? isAllDropToBed
-                        ? 'Cz (Fija)'
-                        : 'Cz (mm)'
-                      : `Z ${isAllDropToBed ? '(Fija)' : '(mm)'}`}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={1}
-                    disabled={isAllDropToBed}
-                    value={
-                      isAllDropToBed
-                        ? 0
-                        : selectedSceneObjs.length >= 2
-                          ? groupCentroid.z
-                          : activeInstance.offset_z
-                    }
-                    onChange={(e) => {
-                      const val = Math.max(0, Number(e.target.value) || 0);
+                      ? `Mover ${selectedSceneObjs.length} piezas seleccionadas`
+                      : `Mover Pieza (mm)`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
                       if (selectedSceneObjs.length >= 2) {
-                        applyGroupMoveDelta(0, 0, val - groupCentroid.z);
+                        applyGroupMoveDelta(-groupCentroid.x, -groupCentroid.y);
                       } else {
-                        updateActiveInstance({ offset_z: val });
+                        updateActiveInstance({ offset_x: 0, offset_y: 0, offset_z: 0 });
                       }
                     }}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-xs text-slate-100 disabled:opacity-45"
-                  />
-                </div>
-              </div>
-              <p className="text-[10px] text-slate-400">
-                Usa el gizmo 3D sobre la pieza o ajusta coordenadas exactas.
-              </p>
-            </>
-          )}
-
-          {activeCadTool === 'rotate' && (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-100">Rotar (°)</span>
-                <button
-                  type="button"
-                  onClick={() => updateActiveInstance({ rot_x: 0, rot_y: 0, rot_z: 0 })}
-                  className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
-                >
-                  Reset 0°
-                </button>
-              </div>
-              {(
-                [
-                  ['rot_x', 'Eje X'],
-                  ['rot_y', 'Eje Y'],
-                  ['rot_z', 'Eje Z'],
-                ] as const
-              ).map(([axisKey, label]) => (
-                <div key={axisKey} className="flex items-center justify-between gap-1.5">
-                  <span className="w-10 text-[11px] text-slate-400">{label}</span>
-                  <button
-                    type="button"
-                    onClick={() => rotateAxis(axisKey, -90)}
-                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
+                    className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
                   >
-                    -90°
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => rotateAxis(axisKey, -45)}
-                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
-                  >
-                    -45°
-                  </button>
-                  <input
-                    type="number"
-                    step={5}
-                    value={Math.round(activeInstance[axisKey] * 10) / 10}
-                    onChange={(e) =>
-                      updateActiveInstance({
-                        [axisKey]: (((Number(e.target.value) || 0) % 360) + 360) % 360,
-                      })
-                    }
-                    className="w-14 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-center font-mono text-xs text-cyan-300"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => rotateAxis(axisKey, 45)}
-                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
-                  >
-                    +45°
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => rotateAxis(axisKey, 90)}
-                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
-                  >
-                    +90°
+                    {selectedSceneObjs.length >= 2 ? 'Centrar grupo' : 'Centrar'}
                   </button>
                 </div>
-              ))}
-              <button
-                type="button"
-                disabled={isAutoOrienting}
-                onClick={onAutoOrient}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-              >
-                {isAutoOrienting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Compass className="h-3.5 w-3.5" />
-                )}
-                Auto-Orientar sin Escalar
-              </button>
-            </>
-          )}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-400">
+                      {selectedSceneObjs.length >= 2 ? 'Cx (mm)' : 'X (mm)'}
+                    </label>
+                    <input
+                      type="number"
+                      step={1}
+                      value={selectedSceneObjs.length >= 2 ? groupCentroid.x : activeInstance.offset_x}
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 0;
+                        if (selectedSceneObjs.length >= 2) {
+                          applyGroupMoveDelta(val - groupCentroid.x, 0);
+                        } else {
+                          updateActiveInstance({ offset_x: val });
+                        }
+                      }}
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-xs text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-400">
+                      {selectedSceneObjs.length >= 2 ? 'Cy (mm)' : 'Y (mm)'}
+                    </label>
+                    <input
+                      type="number"
+                      step={1}
+                      value={selectedSceneObjs.length >= 2 ? groupCentroid.y : activeInstance.offset_y}
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 0;
+                        if (selectedSceneObjs.length >= 2) {
+                          applyGroupMoveDelta(0, val - groupCentroid.y);
+                        } else {
+                          updateActiveInstance({ offset_y: val });
+                        }
+                      }}
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-xs text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-400">
+                      {selectedSceneObjs.length >= 2
+                        ? isAllDropToBed
+                          ? 'Cz (Fija)'
+                          : 'Cz (mm)'
+                        : `Z ${isAllDropToBed ? '(Fija)' : '(mm)'}`}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      disabled={isAllDropToBed}
+                      value={
+                        isAllDropToBed
+                          ? 0
+                          : selectedSceneObjs.length >= 2
+                            ? groupCentroid.z
+                            : activeInstance.offset_z
+                      }
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value) || 0);
+                        if (selectedSceneObjs.length >= 2) {
+                          applyGroupMoveDelta(0, 0, val - groupCentroid.z);
+                        } else {
+                          updateActiveInstance({ offset_z: val });
+                        }
+                      }}
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-xs text-slate-100 disabled:opacity-45"
+                    />
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Usa el gizmo 3D sobre la pieza o ajusta coordenadas exactas.
+                </p>
+              </>
+            )}
 
-          {activeCadTool === 'scale' && selectedSceneObjs.length >= 2 && (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-100">
-                  Redimensionar {selectedSceneObjs.length} piezas
-                </span>
-                <span className="font-mono text-[10px] text-cyan-300">
-                  {groupScalePct}%
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
+            {activeCadTool === 'rotate' && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-100">Rotar (°)</span>
+                  <button
+                    type="button"
+                    onClick={() => updateActiveInstance({ rot_x: 0, rot_y: 0, rot_z: 0 })}
+                    className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
+                  >
+                    Reset 0°
+                  </button>
+                </div>
+                {(
+                  [
+                    ['rot_x', 'Eje X'],
+                    ['rot_y', 'Eje Y'],
+                    ['rot_z', 'Eje Z'],
+                  ] as const
+                ).map(([axisKey, label]) => (
+                  <div key={axisKey} className="flex items-center justify-between gap-1.5">
+                    <span className="w-10 text-[11px] text-slate-400">{label}</span>
+                    <button
+                      type="button"
+                      onClick={() => rotateAxis(axisKey, -90)}
+                      className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
+                    >
+                      -90°
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => rotateAxis(axisKey, -45)}
+                      className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
+                    >
+                      -45°
+                    </button>
+                    <input
+                      type="number"
+                      step={5}
+                      value={Math.round(activeInstance[axisKey] * 10) / 10}
+                      onChange={(e) =>
+                        updateActiveInstance({
+                          [axisKey]: (((Number(e.target.value) || 0) % 360) + 360) % 360,
+                        })
+                      }
+                      className="w-14 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-center font-mono text-xs text-cyan-300"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => rotateAxis(axisKey, 45)}
+                      className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
+                    >
+                      +45°
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => rotateAxis(axisKey, 90)}
+                      className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
+                    >
+                      +90°
+                    </button>
+                  </div>
+                ))}
                 <button
                   type="button"
-                  onClick={() => {
-                    const nextPct = Math.max(10, groupScalePct - 10);
-                    applyGroupScaleFactor(nextPct / groupScalePct, nextPct);
-                  }}
-                  className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300 hover:border-cyan-500/60"
+                  disabled={isAutoOrienting}
+                  onClick={onAutoOrient}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 py-1.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
                 >
-                  -10%
+                  {isAutoOrienting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Compass className="h-3.5 w-3.5" />
+                  )}
+                  Auto-Orientar sin Escalar
                 </button>
-                <input
-                  type="number"
-                  min={10}
-                  max={500}
-                  step={5}
-                  value={groupScalePct}
-                  onChange={(e) => {
-                    const nextPct = Math.max(10, Math.min(500, Number(e.target.value) || 100));
-                    applyGroupScaleFactor(nextPct / groupScalePct, nextPct);
-                  }}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-center font-mono text-xs text-cyan-300"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextPct = Math.min(500, groupScalePct + 10);
-                    applyGroupScaleFactor(nextPct / groupScalePct, nextPct);
-                  }}
-                  className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300 hover:border-cyan-500/60"
-                >
-                  +10%
-                </button>
-              </div>
-              <p className="text-[10px] text-slate-400">
-                Escala proporcionalmente alrededor del centroide manteniendo separación.
-              </p>
-            </>
-          )}
+              </>
+            )}
 
-          {activeCadTool === 'scale' && selectedSceneObjs.length < 2 && (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-100">Redimensionar</span>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={uniformScale}
-                    onChange={(e) => {
-                      const uni = e.target.checked;
-                      updateActiveInstance(
-                        uni
-                          ? { scale_x: null, scale_y: null, scale_z: null }
-                          : {
-                              scale_x: activeInstance.scale_percent,
-                              scale_y: activeInstance.scale_percent,
-                              scale_z: activeInstance.scale_percent,
-                            },
-                        { uniformScale: uni },
-                      );
-                    }}
-                    className="accent-cyan-500"
-                  />
-                  Escala uniforme
-                </label>
-              </div>
-
-              {uniformScale ? (
+            {activeCadTool === 'scale' && selectedSceneObjs.length >= 2 && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-100">
+                    Redimensionar {selectedSceneObjs.length} piezas
+                  </span>
+                  <span className="font-mono text-[10px] text-cyan-300">
+                    {groupScalePct}%
+                  </span>
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => adjustUniformScale(activeInstance.scale_percent - 10)}
+                    onClick={() => {
+                      const nextPct = Math.max(10, groupScalePct - 10);
+                      applyGroupScaleFactor(nextPct / groupScalePct, nextPct);
+                    }}
                     className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300 hover:border-cyan-500/60"
                   >
                     -10%
                   </button>
-                  <div className="flex flex-1 items-center rounded border border-slate-700 bg-slate-950 px-2 py-1 focus-within:border-cyan-400">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      aria-label="Escala global (%)"
-                      value={draftGlobalPct}
-                      onChange={(e) => handleEditGlobalPct(e.target.value)}
-                      onBlur={() => commitDraftScale({ kind: 'global' })}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          commitDraftScale({ kind: 'global' });
-                        } else if (e.key === 'Escape') {
-                          syncScaleDraftsFromState();
-                        }
-                      }}
-                      className="w-full bg-transparent text-right font-mono text-xs text-slate-100 focus:outline-none"
-                    />
-                    <span className="ml-1 text-[11px] text-slate-400">%</span>
-                  </div>
+                  <input
+                    type="number"
+                    min={10}
+                    max={500}
+                    step={5}
+                    value={groupScalePct}
+                    onChange={(e) => {
+                      const nextPct = Math.max(10, Math.min(500, Number(e.target.value) || 100));
+                      applyGroupScaleFactor(nextPct / groupScalePct, nextPct);
+                    }}
+                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-center font-mono text-xs text-cyan-300"
+                  />
                   <button
                     type="button"
-                    onClick={() => adjustUniformScale(activeInstance.scale_percent + 10)}
+                    onClick={() => {
+                      const nextPct = Math.min(500, groupScalePct + 10);
+                      applyGroupScaleFactor(nextPct / groupScalePct, nextPct);
+                    }}
                     className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300 hover:border-cyan-500/60"
                   >
                     +10%
                   </button>
                 </div>
-              ) : null}
+                <p className="text-[10px] text-slate-400">
+                  Escala proporcionalmente alrededor del centroide manteniendo separación.
+                </p>
+              </>
+            )}
 
-              <div className="space-y-1.5">
-                {(['X', 'Y', 'Z'] as const).map((label, rawIdx) => {
-                  const idx = rawIdx as 0 | 1 | 2;
-                  return (
-                    <div key={label} className="grid grid-cols-[20px_1fr_1fr] items-center gap-1.5">
-                      <span className="font-mono text-[11px] text-slate-400">{label}</span>
-                      <div className="flex items-center rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 focus-within:border-cyan-400">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          aria-label={`Escala ${label} (%)`}
-                          value={draftAxisPct[idx]}
-                          onChange={(e) => handleEditAxisPct(idx, e.target.value)}
-                          onBlur={() => commitDraftScale({ kind: 'axisPct', idx })}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              commitDraftScale({ kind: 'axisPct', idx });
-                            } else if (e.key === 'Escape') {
-                              syncScaleDraftsFromState();
-                            }
-                          }}
-                          className="w-full bg-transparent text-right font-mono text-[11px] text-slate-100 focus:outline-none"
-                        />
-                        <span className="ml-0.5 text-[10px] text-slate-500">%</span>
-                      </div>
-                      <div className="flex items-center rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 focus-within:border-cyan-400">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          aria-label={`Tamaño ${label} (mm)`}
-                          value={draftAxisMm[idx]}
-                          onChange={(e) => handleEditAxisMm(idx, e.target.value)}
-                          onBlur={() => commitDraftScale({ kind: 'axisMm', idx })}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              commitDraftScale({ kind: 'axisMm', idx });
-                            } else if (e.key === 'Escape') {
-                              syncScaleDraftsFromState();
-                            }
-                          }}
-                          className="w-full bg-transparent text-right font-mono text-[11px] text-cyan-300 focus:outline-none"
-                        />
-                        <span className="ml-0.5 text-[10px] text-slate-500">mm</span>
-                      </div>
+            {activeCadTool === 'scale' && selectedSceneObjs.length < 2 && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-100">Redimensionar</span>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={uniformScale}
+                      onChange={(e) => {
+                        const uni = e.target.checked;
+                        updateActiveInstance(
+                          uni
+                            ? { scale_x: null, scale_y: null, scale_z: null }
+                            : {
+                              scale_x: activeInstance.scale_percent,
+                              scale_y: activeInstance.scale_percent,
+                              scale_z: activeInstance.scale_percent,
+                            },
+                          { uniformScale: uni },
+                        );
+                      }}
+                      className="accent-cyan-500"
+                    />
+                    Escala uniforme
+                  </label>
+                </div>
+
+                {uniformScale ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => adjustUniformScale(activeInstance.scale_percent - 10)}
+                      className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300 hover:border-cyan-500/60"
+                    >
+                      -10%
+                    </button>
+                    <div className="flex flex-1 items-center rounded border border-slate-700 bg-slate-950 px-2 py-1 focus-within:border-cyan-400">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label="Escala global (%)"
+                        value={draftGlobalPct}
+                        onChange={(e) => handleEditGlobalPct(e.target.value)}
+                        onBlur={() => commitDraftScale({ kind: 'global' })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            commitDraftScale({ kind: 'global' });
+                          } else if (e.key === 'Escape') {
+                            syncScaleDraftsFromState();
+                          }
+                        }}
+                        className="w-full bg-transparent text-right font-mono text-xs text-slate-100 focus:outline-none"
+                      />
+                      <span className="ml-1 text-[11px] text-slate-400">%</span>
                     </div>
-                  );
-                })}
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => adjustUniformScale(activeInstance.scale_percent + 10)}
+                      className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300 hover:border-cyan-500/60"
+                    >
+                      +10%
+                    </button>
+                  </div>
+                ) : null}
 
-              <div className="grid grid-cols-[auto_1fr] gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => commitDraftScale({ kind: 'apply' })}
-                  className="rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30"
-                >
-                  Aplicar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => adjustUniformScale(recommendedScalePercent)}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/45 bg-cyan-500/15 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                  Auto-Ajustar ({recommendedScalePercent}%)
-                </button>
-              </div>
-            </>
-          )}
+                <div className="space-y-1.5">
+                  {(['X', 'Y', 'Z'] as const).map((label, rawIdx) => {
+                    const idx = rawIdx as 0 | 1 | 2;
+                    return (
+                      <div key={label} className="grid grid-cols-[20px_1fr_1fr] items-center gap-1.5">
+                        <span className="font-mono text-[11px] text-slate-400">{label}</span>
+                        <div className="flex items-center rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 focus-within:border-cyan-400">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`Escala ${label} (%)`}
+                            value={draftAxisPct[idx]}
+                            onChange={(e) => handleEditAxisPct(idx, e.target.value)}
+                            onBlur={() => commitDraftScale({ kind: 'axisPct', idx })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitDraftScale({ kind: 'axisPct', idx });
+                              } else if (e.key === 'Escape') {
+                                syncScaleDraftsFromState();
+                              }
+                            }}
+                            className="w-full bg-transparent text-right font-mono text-[11px] text-slate-100 focus:outline-none"
+                          />
+                          <span className="ml-0.5 text-[10px] text-slate-500">%</span>
+                        </div>
+                        <div className="flex items-center rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 focus-within:border-cyan-400">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`Tamaño ${label} (mm)`}
+                            value={draftAxisMm[idx]}
+                            onChange={(e) => handleEditAxisMm(idx, e.target.value)}
+                            onBlur={() => commitDraftScale({ kind: 'axisMm', idx })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitDraftScale({ kind: 'axisMm', idx });
+                              } else if (e.key === 'Escape') {
+                                syncScaleDraftsFromState();
+                              }
+                            }}
+                            className="w-full bg-transparent text-right font-mono text-[11px] text-cyan-300 focus:outline-none"
+                          />
+                          <span className="ml-0.5 text-[10px] text-slate-500">mm</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
 
-          {activeCadTool === 'lay_on_face' && (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-100">
-                  Colocar en Cara (Casco Convexo)
-                </span>
-                {isLoadingFaces && <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />}
-              </div>
-              <p className="text-[10px] text-slate-400">
-                Haz clic en una faceta iluminada en el 3D o en la lista para apoyarla plana sobre Z = 0.
-              </p>
-              <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
-                {layCandidates.slice(0, 8).map((cand) => (
+                <div className="grid grid-cols-[auto_1fr] gap-1.5">
                   <button
-                    key={cand.face_id}
                     type="button"
-                    onClick={() =>
-                      updateActiveInstance({
-                        rot_x: cand.rot_x,
-                        rot_y: cand.rot_y,
-                        rot_z: cand.rot_z,
-                        drop_to_bed: true,
-                        offset_z: 0,
-                      })
-                    }
-                    className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-left text-[11px] text-slate-200 hover:border-emerald-500/60"
+                    onClick={() => commitDraftScale({ kind: 'apply' })}
+                    className="rounded-lg border border-emerald-500/50 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/30"
                   >
-                    <span>Cara #{cand.face_id + 1}</span>
-                    <span className="font-mono text-[10px] text-emerald-300">
-                      {cand.area_mm2.toFixed(0)} mm²
-                    </span>
+                    Aplicar
                   </button>
-                ))}
-              </div>
-            </>
-          )}
-
-          {activeCadTool === 'cut' && (
-            <>
-              <span className="block font-semibold text-slate-100">
-                Cortar Modelo por Plano
-              </span>
-              <div>
-                <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-400">Altura Z (mm)</span>
-                  <span className="font-mono text-cyan-300">
-                    {cutZMm.toFixed(1)} / {activeSizeMm[2].toFixed(1)} mm
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.5}
-                  max={Math.max(1, activeSizeMm[2] - 0.5)}
-                  step={0.5}
-                  value={cutZMm}
-                  onChange={(e) => setCutZMm(Number(e.target.value))}
-                  className="w-full cursor-pointer accent-cyan-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                <div>
-                  <label className="mb-0.5 block text-[10px] text-slate-400">Inclin. X (°)</label>
-                  <input
-                    type="number"
-                    min={-45}
-                    max={45}
-                    value={cutTiltX}
-                    onChange={(e) => setCutTiltX(Number(e.target.value) || 0)}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-xs text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-0.5 block text-[10px] text-slate-400">Inclin. Y (°)</label>
-                  <input
-                    type="number"
-                    min={-45}
-                    max={45}
-                    value={cutTiltY}
-                    onChange={(e) => setCutTiltY(Number(e.target.value) || 0)}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-xs text-slate-100"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1">
-                {(
-                  [
-                    ['upper', 'Superior'],
-                    ['lower', 'Inferior'],
-                    ['both', 'Ambas'],
-                  ] as const
-                ).map(([m, lbl]) => (
                   <button
-                    key={m}
                     type="button"
-                    onClick={() => setCutKeepMode(m)}
-                    className={`rounded-md border py-1 text-[10px] font-semibold ${
-                      cutKeepMode === m
+                    onClick={() => adjustUniformScale(recommendedScalePercent)}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/45 bg-cyan-500/15 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    Auto-Ajustar ({recommendedScalePercent}%)
+                  </button>
+                </div>
+              </>
+            )}
+
+            {activeCadTool === 'lay_on_face' && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-100">
+                    Colocar en Cara (Casco Convexo)
+                  </span>
+                  {isLoadingFaces && <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />}
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Haz clic en una faceta iluminada en el 3D o en la lista para apoyarla plana sobre Z = 0.
+                </p>
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                  {layCandidates.slice(0, 8).map((cand) => (
+                    <button
+                      key={cand.face_id}
+                      type="button"
+                      onClick={() =>
+                        updateActiveInstance({
+                          rot_x: cand.rot_x,
+                          rot_y: cand.rot_y,
+                          rot_z: cand.rot_z,
+                          drop_to_bed: true,
+                          offset_z: 0,
+                        })
+                      }
+                      className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 text-left text-[11px] text-slate-200 hover:border-emerald-500/60"
+                    >
+                      <span>Cara #{cand.face_id + 1}</span>
+                      <span className="font-mono text-[10px] text-emerald-300">
+                        {cand.area_mm2.toFixed(0)} mm²
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {activeCadTool === 'cut' && (
+              <>
+                <span className="block font-semibold text-slate-100">
+                  Cortar Modelo por Plano
+                </span>
+                <div>
+                  <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">Altura Z (mm)</span>
+                    <span className="font-mono text-cyan-300">
+                      {cutZMm.toFixed(1)} / {activeSizeMm[2].toFixed(1)} mm
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={Math.max(1, activeSizeMm[2] - 0.5)}
+                    step={0.5}
+                    value={cutZMm}
+                    onChange={(e) => setCutZMm(Number(e.target.value))}
+                    className="w-full cursor-pointer accent-cyan-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-400">Inclin. X (°)</label>
+                    <input
+                      type="number"
+                      min={-45}
+                      max={45}
+                      value={cutTiltX}
+                      onChange={(e) => setCutTiltX(Number(e.target.value) || 0)}
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-xs text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-400">Inclin. Y (°)</label>
+                    <input
+                      type="number"
+                      min={-45}
+                      max={45}
+                      value={cutTiltY}
+                      onChange={(e) => setCutTiltY(Number(e.target.value) || 0)}
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-xs text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ['upper', 'Superior'],
+                      ['lower', 'Inferior'],
+                      ['both', 'Ambas'],
+                    ] as const
+                  ).map(([m, lbl]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setCutKeepMode(m)}
+                      className={`rounded-md border py-1 text-[10px] font-semibold ${cutKeepMode === m
                         ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
                         : 'border-slate-800 bg-slate-950 text-slate-400'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-
-              {onCutMesh && (
-                <button
-                  type="button"
-                  disabled={isCuttingMesh}
-                  onClick={() =>
-                    void onCutMesh({
-                      cutZMm,
-                      tiltXDeg: cutTiltX,
-                      tiltYDeg: cutTiltY,
-                      keepMode: cutKeepMode,
-                    })
-                  }
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-cyan-500/25 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-50"
-                >
-                  {isCuttingMesh ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Scissors className="h-3.5 w-3.5" />
-                  )}
-                  Ejecutar Corte Cerrado
-                </button>
-              )}
-            </>
-          )}
-
-          {activeCadTool === 'color_paint' && (() => {
-            const isMultiScene = sceneObjects.length > 1;
-            const targetSceneObj =
-              sceneObjects.length === 1
-                ? sceneObjects[0]
-                : selectedSceneObjs.length === 1
-                  ? selectedSceneObjs[0]
-                  : null;
-            const targetInst = sceneObjects.length === 0 ? activeInstance : null;
-            const hasTarget = Boolean(targetSceneObj || targetInst);
-            const targetName = targetSceneObj
-              ? targetSceneObj.name
-              : targetInst
-                ? `Pieza #${safeIdx + 1}`
-                : '';
-            const curMap: ColorPaintMap =
-              (targetSceneObj ? targetSceneObj.color_paint_map : targetInst?.color_paint_map) ?? {};
-            const totalPainted = Object.keys(curMap).length;
-            const palette = extruderColors ?? ['#F68D11', '#191919', '#DBDADA', '#EC120B'];
-
-            const updateTargetColorPaint = (nextMap: ColorPaintMap) => {
-              if (targetSceneObj && onChangeSceneObjects) {
-                onChangeSceneObjects(
-                  sceneObjects.map((o) =>
-                    o.object_id === targetSceneObj.object_id ? { ...o, color_paint_map: nextMap } : o,
-                  ),
-                );
-              } else if (targetInst) {
-                updateActiveInstance({ color_paint_map: nextMap });
-              }
-            };
-
-            return (
-              <>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-semibold text-cyan-200">Pintar Color (Orca)</span>
-                  {(totalPainted > 0 || colorPaintTriCount > 0) && (
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                      <span className="text-cyan-300">{totalPainted.toLocaleString()}</span>
-                      {colorPaintTriCount > 0 ? ` / ${colorPaintTriCount.toLocaleString()}` : ''}
-                    </span>
-                  )}
+                        }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
                 </div>
 
-                {isMultiScene && !targetSceneObj ? (
-                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-200">
-                    Selecciona 1 pieza en el plato para pintarla.
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[10px] text-cyan-100">
-                    <span className="text-slate-400">Pintando: </span>
-                    <strong className="font-semibold">{targetName}</strong>
-                  </div>
-                )}
-
-                {hasTarget && (
-                  <>
-                    <div className="grid grid-cols-5 gap-1">
-                      {[1, 2, 3, 4].map((extNum) => {
-                        const hex = palette[extNum - 1] || '#94a3b8';
-                        const active = colorBrushExtruder === extNum;
-                        return (
-                          <button
-                            key={extNum}
-                            type="button"
-                            onClick={() => setColorBrushExtruder(extNum)}
-                            title={`Filamento T${extNum - 1}`}
-                            className={`flex items-center justify-center gap-1 rounded-lg border py-1 text-[10px] font-bold transition ${
-                              active
-                                ? 'border-cyan-400 bg-cyan-500/20 text-white ring-1 ring-cyan-400/50'
-                                : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
-                            }`}
-                          >
-                            <span
-                              className="h-2.5 w-2.5 rounded-full border border-white/40"
-                              style={{ backgroundColor: hex }}
-                            />
-                            <span>T{extNum - 1}</span>
-                          </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        onClick={() => setColorBrushExtruder(0)}
-                        className={`rounded-lg border py-1 text-[10px] font-semibold transition ${
-                          colorBrushExtruder === 0
-                            ? 'border-rose-400 bg-rose-500/20 text-rose-100'
-                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        Borrar
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-1">
-                      {(
-                        [
-                          ['sphere', 'Esfera'],
-                          ['smart_fill', 'Relleno'],
-                          ['height_range', 'Altura Z'],
-                          ['triangle', 'Triángulo'],
-                        ] as const
-                      ).map(([mode, label]) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => setColorBrushTool(mode)}
-                          className={`rounded-lg border py-1 text-[10px] font-semibold transition ${
-                            colorBrushTool === mode
-                              ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                              : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {colorBrushTool === 'sphere' && (
-                      <div>
-                        <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                          <span className="text-slate-300">Radio Pincel</span>
-                          <span className="font-mono font-semibold text-cyan-300">{colorBrushRadius} mm</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={1}
-                          max={25}
-                          step={1}
-                          value={colorBrushRadius}
-                          onChange={(e) => setColorBrushRadius(Number(e.target.value))}
-                          className="h-1.5 w-full cursor-pointer accent-cyan-400"
-                        />
-                      </div>
+                {onCutMesh && (
+                  <button
+                    type="button"
+                    disabled={isCuttingMesh}
+                    onClick={() =>
+                      void onCutMesh({
+                        cutZMm,
+                        tiltXDeg: cutTiltX,
+                        tiltYDeg: cutTiltY,
+                        keepMode: cutKeepMode,
+                      })
+                    }
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-cyan-500/25 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/35 disabled:opacity-50"
+                  >
+                    {isCuttingMesh ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Scissors className="h-3.5 w-3.5" />
                     )}
-                    {colorBrushTool === 'smart_fill' && (
-                      <div>
-                        <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                          <span className="text-slate-300">Ángulo Relleno</span>
-                          <span className="font-mono font-semibold text-cyan-300">{colorSmartFillAngle}°</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={5}
-                          max={80}
-                          step={5}
-                          value={colorSmartFillAngle}
-                          onChange={(e) => setColorSmartFillAngle(Number(e.target.value))}
-                          className="h-1.5 w-full cursor-pointer accent-cyan-400"
-                        />
-                      </div>
-                    )}
-                    {colorBrushTool === 'height_range' && (
-                      <div>
-                        <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                          <span className="text-slate-300">Franja Altura Z</span>
-                          <span className="font-mono font-semibold text-cyan-300">{colorHeightBandMm} mm</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.5}
-                          max={20}
-                          step={0.5}
-                          value={colorHeightBandMm}
-                          onChange={(e) => setColorHeightBandMm(Number(e.target.value))}
-                          className="h-1.5 w-full cursor-pointer accent-cyan-400"
-                        />
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
-                      <span>Click: pintar · Shift/Click der.: borrar</span>
-                      {totalPainted > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => updateTargetColorPaint({})}
-                          className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
-                        >
-                          Limpiar
-                        </button>
-                      )}
-                    </div>
-                  </>
+                    Ejecutar Corte Cerrado
+                  </button>
                 )}
               </>
-            );
-          })()}
+            )}
 
-          {activeCadTool === 'support_blocker' && (() => {
-            const isMultiScene = sceneObjects.length > 1;
-            const targetSceneObj =
-              sceneObjects.length === 1
-                ? sceneObjects[0]
-                : selectedSceneObjs.length === 1
-                  ? selectedSceneObjs[0]
-                  : null;
-            const targetInst = sceneObjects.length === 0 ? activeInstance : null;
-            const hasTarget = Boolean(targetSceneObj || targetInst);
-            const targetName = targetSceneObj
-              ? targetSceneObj.name
-              : targetInst
-                ? `Pieza #${safeIdx + 1}`
-                : '';
-            const curMap: SupportPaintMap =
-              (targetSceneObj ? targetSceneObj.support_paint_map : targetInst?.support_paint_map) ?? {};
-            const curMode: SupportPaintMode =
-              (targetSceneObj ? targetSceneObj.support_paint_mode : targetInst?.support_paint_mode) ?? 'auto';
+            {activeCadTool === 'color_paint' && (() => {
+              const isMultiScene = sceneObjects.length > 1;
+              const targetSceneObj =
+                sceneObjects.length === 1
+                  ? sceneObjects[0]
+                  : selectedSceneObjs.length === 1
+                    ? selectedSceneObjs[0]
+                    : null;
+              const targetInst = sceneObjects.length === 0 ? activeInstance : null;
+              const hasTarget = Boolean(targetSceneObj || targetInst);
+              const targetName = targetSceneObj
+                ? targetSceneObj.name
+                : targetInst
+                  ? `Pieza #${safeIdx + 1}`
+                  : '';
+              const curMap: ColorPaintMap =
+                (targetSceneObj ? targetSceneObj.color_paint_map : targetInst?.color_paint_map) ?? {};
+              const totalPainted = Object.keys(curMap).length;
+              const palette = extruderColors ?? ['#F68D11', '#191919', '#DBDADA', '#EC120B'];
 
-            let enforcerCount = 0;
-            let blockerCount = 0;
-            for (const v of Object.values(curMap)) {
-              if (v === 1) enforcerCount += 1;
-              else if (v === 2) blockerCount += 1;
-            }
-            const totalPainted = enforcerCount + blockerCount;
+              const updateTargetColorPaint = (nextMap: ColorPaintMap) => {
+                if (targetSceneObj && onChangeSceneObjects) {
+                  onChangeSceneObjects(
+                    sceneObjects.map((o) =>
+                      o.object_id === targetSceneObj.object_id ? { ...o, color_paint_map: nextMap } : o,
+                    ),
+                  );
+                } else if (targetInst) {
+                  updateActiveInstance({ color_paint_map: nextMap });
+                }
+              };
 
-            const updateTargetPaint = (patch: {
-              support_paint_map?: SupportPaintMap;
-              support_paint_mode?: SupportPaintMode;
-            }) => {
-              if (targetSceneObj && onChangeSceneObjects) {
-                onChangeSceneObjects(
-                  sceneObjects.map((o) =>
-                    o.object_id === targetSceneObj.object_id ? { ...o, ...patch } : o,
-                  ),
-                );
-              } else if (targetInst) {
-                updateActiveInstance(patch);
-              }
-            };
-
-            return (
-              <>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-semibold text-cyan-200">{t.supportPainting.title}</span>
-                  {(totalPainted > 0 || targetPaintTriCount > 0) && (
-                    <span
-                      title={`${enforcerCount} forzados · ${blockerCount} bloqueados`}
-                      className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
-                    >
-                      <span className={blockerCount >= enforcerCount ? 'text-rose-400' : 'text-emerald-400'}>
-                        {totalPainted.toLocaleString()}
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-cyan-200">Pintar Color (Orca)</span>
+                    {(totalPainted > 0 || colorPaintTriCount > 0) && (
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                        <span className="text-cyan-300">{totalPainted.toLocaleString()}</span>
+                        {colorPaintTriCount > 0 ? ` / ${colorPaintTriCount.toLocaleString()}` : ''}
                       </span>
-                      {targetPaintTriCount > 0 ? ` / ${targetPaintTriCount.toLocaleString()}` : ''}
-                    </span>
+                    )}
+                  </div>
+
+                  {isMultiScene && !targetSceneObj ? (
+                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                      Selecciona 1 pieza en el plato para pintarla.
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[10px] text-cyan-100">
+                      <span className="text-slate-400">Pintando: </span>
+                      <strong className="font-semibold">{targetName}</strong>
+                    </div>
                   )}
-                </div>
 
-                {isMultiScene && !targetSceneObj ? (
-                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-200">
-                    {t.supportPainting.selectObjectFirst}
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[10px] text-cyan-100">
-                    <span className="text-slate-400">{t.supportPainting.editingObject} </span>
-                    <strong className="font-semibold">{targetName}</strong>
-                  </div>
-                )}
-
-                {hasTarget && (
-                  <>
-                    {/* Acción: Forzar (Verde) / Bloquear (Rojo) / Borrar */}
-                    <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          [1, t.supportPainting.brushActionEnforce, 'emerald'],
-                          [2, t.supportPainting.brushActionBlock, 'rose'],
-                          [0, t.supportPainting.brushActionErase, 'slate'],
-                        ] as const
-                      ).map(([act, label, tone]) => {
-                        const active = supportBrushAction === act;
-                        const activeCls =
-                          tone === 'emerald'
-                            ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
-                            : tone === 'rose'
-                              ? 'border-rose-500 bg-rose-500/20 text-rose-200'
-                              : 'border-cyan-500 bg-cyan-500/20 text-cyan-200';
-                        return (
-                          <button
-                            key={act}
-                            type="button"
-                            onClick={() => setSupportBrushAction(act)}
-                            className={`rounded-lg border py-1 text-[10px] font-semibold transition ${
-                              active ? activeCls : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                  {hasTarget && (
+                    <>
+                      <div className="grid grid-cols-5 gap-1">
+                        {[1, 2, 3, 4].map((extNum) => {
+                          const hex = palette[extNum - 1] || '#94a3b8';
+                          const active = colorBrushExtruder === extNum;
+                          return (
+                            <button
+                              key={extNum}
+                              type="button"
+                              onClick={() => setColorBrushExtruder(extNum)}
+                              title={`Filamento T${extNum - 1}`}
+                              className={`flex items-center justify-center gap-1 rounded-lg border py-1 text-[10px] font-bold transition ${active
+                                ? 'border-cyan-400 bg-cyan-500/20 text-white ring-1 ring-cyan-400/50'
+                                : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
+                                }`}
+                            >
+                              <span
+                                className="h-2.5 w-2.5 rounded-full border border-white/40"
+                                style={{ backgroundColor: hex }}
+                              />
+                              <span>T{extNum - 1}</span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => setColorBrushExtruder(0)}
+                          className={`rounded-lg border py-1 text-[10px] font-semibold transition ${colorBrushExtruder === 0
+                            ? 'border-rose-400 bg-rose-500/20 text-rose-100'
+                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
                             }`}
+                        >
+                          Borrar
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1">
+                        {(
+                          [
+                            ['sphere', 'Esfera'],
+                            ['smart_fill', 'Relleno'],
+                            ['height_range', 'Altura Z'],
+                            ['triangle', 'Triángulo'],
+                          ] as const
+                        ).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setColorBrushTool(mode)}
+                            className={`rounded-lg border py-1 text-[10px] font-semibold transition ${colorBrushTool === mode
+                              ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                              : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                              }`}
                           >
                             {label}
                           </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Herramienta: Pincel Esférico vs Relleno Inteligente */}
-                    <div className="grid grid-cols-2 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setSupportBrushTool('sphere')}
-                        className={`rounded-lg border py-1 text-[10px] font-semibold transition ${
-                          supportBrushTool === 'sphere'
-                            ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {t.supportPainting.toolSphere}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSupportBrushTool('smart_fill')}
-                        className={`rounded-lg border py-1 text-[10px] font-semibold transition ${
-                          supportBrushTool === 'smart_fill'
-                            ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {t.supportPainting.toolSmartFill}
-                      </button>
-                    </div>
-
-                    {supportBrushTool === 'sphere' ? (
-                      <div>
-                        <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                          <span className="text-slate-300">{t.supportPainting.brushSizeLabel}</span>
-                          <span className="font-mono font-semibold text-cyan-300">{blockerRadius} mm</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={1}
-                          max={25}
-                          step={1}
-                          value={Math.min(25, Math.max(1, blockerRadius))}
-                          onChange={(e) => setBlockerRadius(Number(e.target.value))}
-                          className="h-1.5 w-full cursor-pointer accent-cyan-400"
-                        />
+                        ))}
                       </div>
-                    ) : (
-                      <div>
-                        <div className="mb-0.5 flex items-center justify-between text-[11px]">
-                          <span className="text-slate-300">{t.supportPainting.smartFillAngleLabel}</span>
-                          <span className="font-mono font-semibold text-cyan-300">{supportSmartFillAngle}°</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={5}
-                          max={80}
-                          step={5}
-                          value={supportSmartFillAngle}
-                          onChange={(e) => setSupportSmartFillAngle(Number(e.target.value))}
-                          className="h-1.5 w-full cursor-pointer accent-cyan-400"
-                        />
-                      </div>
-                    )}
 
-                    {/* Filtros de voladizo (> umbral°) */}
-                    <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-950/70 p-2">
-                      <label className="flex cursor-pointer items-center justify-between gap-2 text-[10px] text-slate-300">
-                        <span>{t.supportPainting.highlightOverhangsLabel}</span>
-                        <input
-                          type="checkbox"
-                          checked={supportHighlightOverhangs}
-                          onChange={(e) => setSupportHighlightOverhangs(e.target.checked)}
-                          className="accent-amber-400"
-                        />
-                      </label>
-                      <label className="flex cursor-pointer items-center justify-between gap-2 text-[10px] text-slate-300">
-                        <span>{t.supportPainting.overhangsOnlyLabel}</span>
-                        <input
-                          type="checkbox"
-                          checked={supportOverhangsOnly}
-                          onChange={(e) => setSupportOverhangsOnly(e.target.checked)}
-                          className="accent-amber-400"
-                        />
-                      </label>
-                      {(supportHighlightOverhangs || supportOverhangsOnly) && (
+                      {colorBrushTool === 'sphere' && (
                         <div>
-                          <div className="flex items-center justify-between text-[10px]">
-                            <span className="text-slate-400">{t.supportPainting.overhangThresholdLabel}</span>
-                            <span className="font-mono text-amber-300">{supportOverhangThresholdDeg}°</span>
+                          <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                            <span className="text-slate-300">Radio Pincel</span>
+                            <span className="font-mono font-semibold text-cyan-300">{colorBrushRadius} mm</span>
                           </div>
                           <input
                             type="range"
-                            min={15}
-                            max={75}
-                            step={5}
-                            value={supportOverhangThresholdDeg}
-                            onChange={(e) => setSupportOverhangThresholdDeg(Number(e.target.value))}
-                            className="h-1 w-full cursor-pointer accent-amber-400"
+                            min={1}
+                            max={25}
+                            step={1}
+                            value={colorBrushRadius}
+                            onChange={(e) => setColorBrushRadius(Number(e.target.value))}
+                            className="h-1.5 w-full cursor-pointer accent-cyan-400"
                           />
                         </div>
                       )}
-                    </div>
+                      {colorBrushTool === 'smart_fill' && (
+                        <div>
+                          <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                            <span className="text-slate-300">Ángulo Relleno</span>
+                            <span className="font-mono font-semibold text-cyan-300">{colorSmartFillAngle}°</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={80}
+                            step={5}
+                            value={colorSmartFillAngle}
+                            onChange={(e) => setColorSmartFillAngle(Number(e.target.value))}
+                            className="h-1.5 w-full cursor-pointer accent-cyan-400"
+                          />
+                        </div>
+                      )}
+                      {colorBrushTool === 'height_range' && (
+                        <div>
+                          <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                            <span className="text-slate-300">Franja Altura Z</span>
+                            <span className="font-mono font-semibold text-cyan-300">{colorHeightBandMm} mm</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.5}
+                            max={20}
+                            step={0.5}
+                            value={colorHeightBandMm}
+                            onChange={(e) => setColorHeightBandMm(Number(e.target.value))}
+                            className="h-1.5 w-full cursor-pointer accent-cyan-400"
+                          />
+                        </div>
+                      )}
 
-                    {/* Modo: Auto + Bloqueadores vs Solo Forzadores */}
-                    <div className="grid grid-cols-2 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => updateTargetPaint({ support_paint_mode: 'auto' })}
-                        className={`rounded-lg border py-1 text-[10px] font-semibold transition ${
-                          curMode === 'auto'
+                      <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
+                        <span>Click: pintar · Shift/Click der.: borrar</span>
+                        {totalPainted > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => updateTargetColorPaint({})}
+                            className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                          >
+                            Limpiar
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </>
+              );
+            })()}
+
+            {activeCadTool === 'support_blocker' && (() => {
+              const isMultiScene = sceneObjects.length > 1;
+              const targetSceneObj =
+                sceneObjects.length === 1
+                  ? sceneObjects[0]
+                  : selectedSceneObjs.length === 1
+                    ? selectedSceneObjs[0]
+                    : null;
+              const targetInst = sceneObjects.length === 0 ? activeInstance : null;
+              const hasTarget = Boolean(targetSceneObj || targetInst);
+              const targetName = targetSceneObj
+                ? targetSceneObj.name
+                : targetInst
+                  ? `Pieza #${safeIdx + 1}`
+                  : '';
+              const curMap: SupportPaintMap =
+                (targetSceneObj ? targetSceneObj.support_paint_map : targetInst?.support_paint_map) ?? {};
+              const curMode: SupportPaintMode =
+                (targetSceneObj ? targetSceneObj.support_paint_mode : targetInst?.support_paint_mode) ?? 'auto';
+
+              let enforcerCount = 0;
+              let blockerCount = 0;
+              for (const v of Object.values(curMap)) {
+                if (v === 1) enforcerCount += 1;
+                else if (v === 2) blockerCount += 1;
+              }
+              const totalPainted = enforcerCount + blockerCount;
+
+              const updateTargetPaint = (patch: {
+                support_paint_map?: SupportPaintMap;
+                support_paint_mode?: SupportPaintMode;
+              }) => {
+                if (targetSceneObj && onChangeSceneObjects) {
+                  onChangeSceneObjects(
+                    sceneObjects.map((o) =>
+                      o.object_id === targetSceneObj.object_id ? { ...o, ...patch } : o,
+                    ),
+                  );
+                } else if (targetInst) {
+                  updateActiveInstance(patch);
+                }
+              };
+
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-cyan-200">{t.supportPainting.title}</span>
+                    {(totalPainted > 0 || targetPaintTriCount > 0) && (
+                      <span
+                        title={`${enforcerCount} forzados · ${blockerCount} bloqueados`}
+                        className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
+                      >
+                        <span className={blockerCount >= enforcerCount ? 'text-rose-400' : 'text-emerald-400'}>
+                          {totalPainted.toLocaleString()}
+                        </span>
+                        {targetPaintTriCount > 0 ? ` / ${targetPaintTriCount.toLocaleString()}` : ''}
+                      </span>
+                    )}
+                  </div>
+
+                  {isMultiScene && !targetSceneObj ? (
+                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                      {t.supportPainting.selectObjectFirst}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[10px] text-cyan-100">
+                      <span className="text-slate-400">{t.supportPainting.editingObject} </span>
+                      <strong className="font-semibold">{targetName}</strong>
+                    </div>
+                  )}
+
+                  {hasTarget && (
+                    <>
+                      {/* Acción: Forzar (Verde) / Bloquear (Rojo) / Borrar */}
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            [1, t.supportPainting.brushActionEnforce, 'emerald'],
+                            [2, t.supportPainting.brushActionBlock, 'rose'],
+                            [0, t.supportPainting.brushActionErase, 'slate'],
+                          ] as const
+                        ).map(([act, label, tone]) => {
+                          const active = supportBrushAction === act;
+                          const activeCls =
+                            tone === 'emerald'
+                              ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
+                              : tone === 'rose'
+                                ? 'border-rose-500 bg-rose-500/20 text-rose-200'
+                                : 'border-cyan-500 bg-cyan-500/20 text-cyan-200';
+                          return (
+                            <button
+                              key={act}
+                              type="button"
+                              onClick={() => setSupportBrushAction(act)}
+                              className={`rounded-lg border py-1 text-[10px] font-semibold transition ${active ? activeCls : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                                }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Herramienta: Pincel Esférico vs Relleno Inteligente */}
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSupportBrushTool('sphere')}
+                          className={`rounded-lg border py-1 text-[10px] font-semibold transition ${supportBrushTool === 'sphere'
                             ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
                             : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {t.supportPainting.modeAutoBlockers}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateTargetPaint({ support_paint_mode: 'enforcers_only' })}
-                        className={`rounded-lg border py-1 text-[10px] font-semibold transition ${
-                          curMode === 'enforcers_only'
+                            }`}
+                        >
+                          {t.supportPainting.toolSphere}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSupportBrushTool('smart_fill')}
+                          className={`rounded-lg border py-1 text-[10px] font-semibold transition ${supportBrushTool === 'smart_fill'
+                            ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                            }`}
+                        >
+                          {t.supportPainting.toolSmartFill}
+                        </button>
+                      </div>
+
+                      {supportBrushTool === 'sphere' ? (
+                        <div>
+                          <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                            <span className="text-slate-300">{t.supportPainting.brushSizeLabel}</span>
+                            <span className="font-mono font-semibold text-cyan-300">{blockerRadius} mm</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1}
+                            max={25}
+                            step={1}
+                            value={Math.min(25, Math.max(1, blockerRadius))}
+                            onChange={(e) => setBlockerRadius(Number(e.target.value))}
+                            className="h-1.5 w-full cursor-pointer accent-cyan-400"
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                            <span className="text-slate-300">{t.supportPainting.smartFillAngleLabel}</span>
+                            <span className="font-mono font-semibold text-cyan-300">{supportSmartFillAngle}°</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={80}
+                            step={5}
+                            value={supportSmartFillAngle}
+                            onChange={(e) => setSupportSmartFillAngle(Number(e.target.value))}
+                            className="h-1.5 w-full cursor-pointer accent-cyan-400"
+                          />
+                        </div>
+                      )}
+
+                      {/* Filtros de voladizo (> umbral°) */}
+                      <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+                        <label className="flex cursor-pointer items-center justify-between gap-2 text-[10px] text-slate-300">
+                          <span>{t.supportPainting.highlightOverhangsLabel}</span>
+                          <input
+                            type="checkbox"
+                            checked={supportHighlightOverhangs}
+                            onChange={(e) => setSupportHighlightOverhangs(e.target.checked)}
+                            className="accent-amber-400"
+                          />
+                        </label>
+                        <label className="flex cursor-pointer items-center justify-between gap-2 text-[10px] text-slate-300">
+                          <span>{t.supportPainting.overhangsOnlyLabel}</span>
+                          <input
+                            type="checkbox"
+                            checked={supportOverhangsOnly}
+                            onChange={(e) => setSupportOverhangsOnly(e.target.checked)}
+                            className="accent-amber-400"
+                          />
+                        </label>
+                        {(supportHighlightOverhangs || supportOverhangsOnly) && (
+                          <div>
+                            <div className="flex items-center justify-between text-[10px]">
+                              <span className="text-slate-400">{t.supportPainting.overhangThresholdLabel}</span>
+                              <span className="font-mono text-amber-300">{supportOverhangThresholdDeg}°</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={15}
+                              max={75}
+                              step={5}
+                              value={supportOverhangThresholdDeg}
+                              onChange={(e) => setSupportOverhangThresholdDeg(Number(e.target.value))}
+                              className="h-1 w-full cursor-pointer accent-amber-400"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Modo: Auto + Bloqueadores vs Solo Forzadores */}
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => updateTargetPaint({ support_paint_mode: 'auto' })}
+                          className={`rounded-lg border py-1 text-[10px] font-semibold transition ${curMode === 'auto'
+                            ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                            }`}
+                        >
+                          {t.supportPainting.modeAutoBlockers}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateTargetPaint({ support_paint_mode: 'enforcers_only' })}
+                          className={`rounded-lg border py-1 text-[10px] font-semibold transition ${curMode === 'enforcers_only'
                             ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200'
                             : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {t.supportPainting.modeEnforcersOnly}
-                      </button>
-                    </div>
+                            }`}
+                        >
+                          {t.supportPainting.modeEnforcersOnly}
+                        </button>
+                      </div>
 
-                    {/* Acciones por objeto: Bloquear todo / Limpiar */}
-                    <div className="grid grid-cols-2 gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (targetSceneObj?.mesh_url) {
-                            new STLLoader().load(targetSceneObj.mesh_url, (geo) => {
-                              updateTargetPaint({
-                                support_paint_map: buildAllTrianglesSupportMap(geo, 2),
+                      {/* Acciones por objeto: Bloquear todo / Limpiar */}
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (targetSceneObj?.mesh_url) {
+                              new STLLoader().load(targetSceneObj.mesh_url, (geo) => {
+                                updateTargetPaint({
+                                  support_paint_map: buildAllTrianglesSupportMap(geo, 2),
+                                });
+                                geo.dispose();
                               });
-                              geo.dispose();
+                            } else if (loadedModel?.stlGeo) {
+                              updateTargetPaint({
+                                support_paint_map: buildAllTrianglesSupportMap(loadedModel.stlGeo, 2),
+                              });
+                            }
+                          }}
+                          className="rounded-lg border border-rose-500/40 bg-rose-500/15 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                        >
+                          {t.supportPainting.blockAllObject}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateTargetPaint({ support_paint_map: {} });
+                            onChangeSupportBlockers?.([]);
+                          }}
+                          className="rounded-lg border border-slate-700 bg-slate-900 py-1 text-[10px] font-semibold text-slate-300 hover:border-slate-500"
+                        >
+                          {t.supportPainting.clearObjectPaint}
+                        </button>
+                      </div>
+
+                      <p className="text-[9px] text-slate-400">{t.supportPainting.mouseHint}</p>
+                    </>
+                  )}
+                </>
+              );
+            })()}
+
+            {activeCadTool === 'measure' && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-100">Medir (Regla 3D)</span>
+                  <button
+                    type="button"
+                    onClick={() => setMeasurePoints([])}
+                    className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
+                  >
+                    Limpiar
+                  </button>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Haz clic en 2 puntos de la superficie del modelo ({measurePoints.length}/2).
+                </p>
+                {measureMetrics && (
+                  <div className="space-y-1 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 font-mono text-[11px] text-amber-100">
+                    <div className="flex justify-between font-bold text-amber-300">
+                      <span>Distancia:</span>
+                      <span>{measureMetrics.dist} mm</span>
+                    </div>
+                    <div className="flex justify-between text-[10px] text-slate-300">
+                      <span>ΔX {measureMetrics.dx}</span>
+                      <span>ΔY {measureMetrics.dy}</span>
+                      <span>ΔZ {measureMetrics.dz}</span>
+                    </div>
+                    <div className="flex justify-between text-[10px] text-cyan-300">
+                      <span>Ángulo plano XY:</span>
+                      <span>{measureMetrics.angle}°</span>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Acceso rápido por pieza: Soportes y Balsa/Brim en Herramienta CAD */}
+            {(selectedSceneObjs.length === 1 || (sceneObjects.length === 0 && Boolean(activeInstance))) && (() => {
+              const targetSceneObj = selectedSceneObjs.length === 1 ? selectedSceneObjs[0] : null;
+              const currentOv: ObjectPrintOverrides =
+                (targetSceneObj ? targetSceneObj.overrides : activeInstance?.overrides) ?? {};
+              const supportModeVal =
+                currentOv.enable_support === false
+                  ? 'none'
+                  : currentOv.support_type === 'tree(auto)'
+                    ? 'tree'
+                    : currentOv.support_type === 'normal(auto)'
+                      ? 'normal'
+                      : currentOv.enable_support === true
+                        ? 'tree'
+                        : 'inherit';
+              const adhesionModeVal = currentOv.brim_type ?? 'inherit';
+              const applyCadOverrides = (patch: Partial<ObjectPrintOverrides>) => {
+                const merged: ObjectPrintOverrides = { ...currentOv, ...patch };
+                if (targetSceneObj && onChangeSceneObjects) {
+                  onChangeSceneObjects(
+                    sceneObjects.map((o) =>
+                      o.object_id === targetSceneObj.object_id ? { ...o, overrides: merged } : o,
+                    ),
+                  );
+                } else if (activeInstance) {
+                  updateActiveInstance({ overrides: merged });
+                }
+              };
+              return (
+                <div className="space-y-1.5 border-t border-slate-800/90 pt-2">
+                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
+                    <span className="truncate">
+                      {targetSceneObj ? targetSceneObj.name : `Pieza #${safeIdx + 1}`}
+                    </span>
+                    <span className="text-[9px] text-slate-400">Por Pieza</span>
+                  </div>
+                  {targetSceneObj && extruderColors && extruderColors.length > 0 && onChangeSceneObjects && (
+                    <div className="space-y-1">
+                      <span className="block text-[10px] text-slate-400">
+                        Color / Cabezal de esta pieza
+                      </span>
+                      <div className="grid grid-cols-4 gap-1">
+                        {extruderColors.slice(0, 4).map((hex, slotIdx) => {
+                          const extNum = slotIdx + 1;
+                          const active = targetSceneObj.extruder === extNum;
+                          return (
+                            <button
+                              key={extNum}
+                              type="button"
+                              onClick={() => {
+                                onChangeSceneObjects(
+                                  sceneObjects.map((o) =>
+                                    o.object_id === targetSceneObj.object_id
+                                      ? { ...o, extruder: extNum, color_hex: hex }
+                                      : o,
+                                  ),
+                                );
+                              }}
+                              className={`flex items-center justify-center gap-1 rounded-lg border py-1 text-[10px] font-bold transition ${active
+                                ? 'border-cyan-400 bg-cyan-500/20 text-white ring-1 ring-cyan-400/50'
+                                : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
+                                }`}
+                            >
+                              <span
+                                className="h-2.5 w-2.5 rounded-full border border-white/40"
+                                style={{ backgroundColor: hex }}
+                              />
+                              <span>T{slotIdx}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <label className="space-y-0.5">
+                      <span className="block text-[10px] text-slate-400">
+                        Soportes de esta pieza
+                      </span>
+                      <select
+                        value={supportModeVal}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (v === 'inherit') {
+                            applyCadOverrides({
+                              enable_support: 'inherit',
+                              support_type: 'inherit',
+                              support_style: 'inherit',
                             });
-                          } else if (loadedModel?.stlGeo) {
-                            updateTargetPaint({
-                              support_paint_map: buildAllTrianglesSupportMap(loadedModel.stlGeo, 2),
+                          } else if (v === 'none') {
+                            applyCadOverrides({
+                              enable_support: false,
+                              support_type: 'inherit',
+                              support_style: 'inherit',
+                            });
+                          } else if (v === 'tree') {
+                            const curStyle = currentOv.support_style ?? 'inherit';
+                            const resetStyle =
+                              curStyle === 'grid' || curStyle === 'snug' ? 'inherit' : curStyle;
+                            applyCadOverrides({
+                              enable_support: true,
+                              support_type: 'tree(auto)',
+                              support_style: resetStyle,
+                            });
+                          } else if (v === 'normal') {
+                            const curStyle = currentOv.support_style ?? 'inherit';
+                            const resetStyle =
+                              curStyle === 'tree_slim' ||
+                                curStyle === 'tree_strong' ||
+                                curStyle === 'tree_hybrid' ||
+                                curStyle === 'organic'
+                                ? 'inherit'
+                                : curStyle;
+                            applyCadOverrides({
+                              enable_support: true,
+                              support_type: 'normal(auto)',
+                              support_style: resetStyle,
                             });
                           }
                         }}
-                        className="rounded-lg border border-rose-500/40 bg-rose-500/15 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
                       >
-                        {t.supportPainting.blockAllObject}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          updateTargetPaint({ support_paint_map: {} });
-                          onChangeSupportBlockers?.([]);
-                        }}
-                        className="rounded-lg border border-slate-700 bg-slate-900 py-1 text-[10px] font-semibold text-slate-300 hover:border-slate-500"
-                      >
-                        {t.supportPainting.clearObjectPaint}
-                      </button>
-                    </div>
-
-                    <p className="text-[9px] text-slate-400">{t.supportPainting.mouseHint}</p>
-                  </>
-                )}
-              </>
-            );
-          })()}
-
-          {activeCadTool === 'measure' && (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-100">Medir (Regla 3D)</span>
-                <button
-                  type="button"
-                  onClick={() => setMeasurePoints([])}
-                  className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
-                >
-                  Limpiar
-                </button>
-              </div>
-              <p className="text-[10px] text-slate-400">
-                Haz clic en 2 puntos de la superficie del modelo ({measurePoints.length}/2).
-              </p>
-              {measureMetrics && (
-                <div className="space-y-1 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 font-mono text-[11px] text-amber-100">
-                  <div className="flex justify-between font-bold text-amber-300">
-                    <span>Distancia:</span>
-                    <span>{measureMetrics.dist} mm</span>
-                  </div>
-                  <div className="flex justify-between text-[10px] text-slate-300">
-                    <span>ΔX {measureMetrics.dx}</span>
-                    <span>ΔY {measureMetrics.dy}</span>
-                    <span>ΔZ {measureMetrics.dz}</span>
-                  </div>
-                  <div className="flex justify-between text-[10px] text-cyan-300">
-                    <span>Ángulo plano XY:</span>
-                    <span>{measureMetrics.angle}°</span>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* Acceso rápido por pieza: Soportes y Balsa/Brim en Herramienta CAD */}
-          {(selectedSceneObjs.length === 1 || (sceneObjects.length === 0 && Boolean(activeInstance))) && (() => {
-            const targetSceneObj = selectedSceneObjs.length === 1 ? selectedSceneObjs[0] : null;
-            const currentOv: ObjectPrintOverrides =
-              (targetSceneObj ? targetSceneObj.overrides : activeInstance?.overrides) ?? {};
-            const supportModeVal =
-              currentOv.enable_support === false
-                ? 'none'
-                : currentOv.support_type === 'tree(auto)'
-                  ? 'tree'
-                  : currentOv.support_type === 'normal(auto)'
-                    ? 'normal'
-                    : currentOv.enable_support === true
-                      ? 'tree'
-                      : 'inherit';
-            const adhesionModeVal = currentOv.brim_type ?? 'inherit';
-            const applyCadOverrides = (patch: Partial<ObjectPrintOverrides>) => {
-              const merged: ObjectPrintOverrides = { ...currentOv, ...patch };
-              if (targetSceneObj && onChangeSceneObjects) {
-                onChangeSceneObjects(
-                  sceneObjects.map((o) =>
-                    o.object_id === targetSceneObj.object_id ? { ...o, overrides: merged } : o,
-                  ),
-                );
-              } else if (activeInstance) {
-                updateActiveInstance({ overrides: merged });
-              }
-            };
-            return (
-              <div className="space-y-1.5 border-t border-slate-800/90 pt-2">
-                <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
-                  <span className="truncate">
-                    {targetSceneObj ? targetSceneObj.name : `Pieza #${safeIdx + 1}`}
-                  </span>
-                  <span className="text-[9px] text-slate-400">Por Pieza</span>
-                </div>
-                {targetSceneObj && extruderColors && extruderColors.length > 0 && onChangeSceneObjects && (
-                  <div className="space-y-1">
-                    <span className="block text-[10px] text-slate-400">
-                      Color / Cabezal de esta pieza
-                    </span>
-                    <div className="grid grid-cols-4 gap-1">
-                      {extruderColors.slice(0, 4).map((hex, slotIdx) => {
-                        const extNum = slotIdx + 1;
-                        const active = targetSceneObj.extruder === extNum;
-                        return (
-                          <button
-                            key={extNum}
-                            type="button"
-                            onClick={() => {
-                              onChangeSceneObjects(
-                                sceneObjects.map((o) =>
-                                  o.object_id === targetSceneObj.object_id
-                                    ? { ...o, extruder: extNum, color_hex: hex }
-                                    : o,
-                                ),
-                              );
-                            }}
-                            className={`flex items-center justify-center gap-1 rounded-lg border py-1 text-[10px] font-bold transition ${
-                              active
-                                ? 'border-cyan-400 bg-cyan-500/20 text-white ring-1 ring-cyan-400/50'
-                                : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
-                            }`}
-                          >
-                            <span
-                              className="h-2.5 w-2.5 rounded-full border border-white/40"
-                              style={{ backgroundColor: hex }}
-                            />
-                            <span>T{slotIdx}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label className="space-y-0.5">
-                    <span className="block text-[10px] text-slate-400">
-                      Soportes de esta pieza
-                    </span>
-                    <select
-                      value={supportModeVal}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v === 'inherit') {
-                          applyCadOverrides({
-                            enable_support: 'inherit',
-                            support_type: 'inherit',
-                            support_style: 'inherit',
-                          });
-                        } else if (v === 'none') {
-                          applyCadOverrides({
-                            enable_support: false,
-                            support_type: 'inherit',
-                            support_style: 'inherit',
-                          });
-                        } else if (v === 'tree') {
-                          const curStyle = currentOv.support_style ?? 'inherit';
-                          const resetStyle =
-                            curStyle === 'grid' || curStyle === 'snug' ? 'inherit' : curStyle;
-                          applyCadOverrides({
-                            enable_support: true,
-                            support_type: 'tree(auto)',
-                            support_style: resetStyle,
-                          });
-                        } else if (v === 'normal') {
-                          const curStyle = currentOv.support_style ?? 'inherit';
-                          const resetStyle =
-                            curStyle === 'tree_slim' ||
-                            curStyle === 'tree_strong' ||
-                            curStyle === 'tree_hybrid' ||
-                            curStyle === 'organic'
-                              ? 'inherit'
-                              : curStyle;
-                          applyCadOverrides({
-                            enable_support: true,
-                            support_type: 'normal(auto)',
-                            support_style: resetStyle,
-                          });
-                        }
-                      }}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
-                    >
-                      <option value="inherit">Global</option>
-                      <option value="tree">Árbol</option>
-                      <option value="normal">Normal</option>
-                      <option value="none">No</option>
-                    </select>
-                  </label>
-                  {supportModeVal !== 'none' && (
+                        <option value="inherit">Global</option>
+                        <option value="tree">Árbol</option>
+                        <option value="normal">Normal</option>
+                        <option value="none">No</option>
+                      </select>
+                    </label>
+                    {supportModeVal !== 'none' && (
+                      <label className="space-y-0.5">
+                        <span className="block text-[10px] text-slate-400">
+                          {t.step2.supportStyleLabel}
+                        </span>
+                        <select
+                          value={currentOv.support_style ?? 'inherit'}
+                          onChange={(e) => {
+                            applyCadOverrides({
+                              support_style: e.target.value as NonNullable<
+                                ObjectPrintOverrides['support_style']
+                              >,
+                            });
+                          }}
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
+                        >
+                          <option value="inherit">Global</option>
+                          <option value="default">{t.step2.styleDefault}</option>
+                          {supportModeVal === 'normal' ? (
+                            <>
+                              <option value="grid">{t.step2.styleGrid}</option>
+                              <option value="snug">{t.step2.styleSnug}</option>
+                            </>
+                          ) : (
+                            <>
+                              <option value="tree_slim">{t.step2.styleTreeSlim}</option>
+                              <option value="tree_strong">{t.step2.styleTreeStrong}</option>
+                              <option value="tree_hybrid">{t.step2.styleTreeHybrid}</option>
+                              <option value="organic">{t.step2.styleOrganic}</option>
+                            </>
+                          )}
+                        </select>
+                      </label>
+                    )}
                     <label className="space-y-0.5">
                       <span className="block text-[10px] text-slate-400">
-                        {t.step2.supportStyleLabel}
+                        Balsa/Brim de esta pieza
                       </span>
                       <select
-                        value={currentOv.support_style ?? 'inherit'}
+                        value={adhesionModeVal}
                         onChange={(e) => {
+                          const v = e.target.value as NonNullable<ObjectPrintOverrides['brim_type']>;
                           applyCadOverrides({
-                            support_style: e.target.value as NonNullable<
-                              ObjectPrintOverrides['support_style']
-                            >,
+                            brim_type: v,
+                            brim_width: v === 'outer_only' || v === 'brim_and_skirt' ? 5 : 0,
+                            raft_layers: v === 'raft' ? 2 : 0,
                           });
                         }}
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
                       >
                         <option value="inherit">Global</option>
-                        <option value="default">{t.step2.styleDefault}</option>
-                        {supportModeVal === 'normal' ? (
-                          <>
-                            <option value="grid">{t.step2.styleGrid}</option>
-                            <option value="snug">{t.step2.styleSnug}</option>
-                          </>
-                        ) : (
-                          <>
-                            <option value="tree_slim">{t.step2.styleTreeSlim}</option>
-                            <option value="tree_strong">{t.step2.styleTreeStrong}</option>
-                            <option value="tree_hybrid">{t.step2.styleTreeHybrid}</option>
-                            <option value="organic">{t.step2.styleOrganic}</option>
-                          </>
-                        )}
+                        <option value="no_brim">Sin Balsa</option>
+                        <option value="outer_only">Brim (5 mm)</option>
+                        <option value="raft">Balsa (Raft 2)</option>
                       </select>
                     </label>
-                  )}
-                  <label className="space-y-0.5">
-                    <span className="block text-[10px] text-slate-400">
-                      Balsa/Brim de esta pieza
-                    </span>
-                    <select
-                      value={adhesionModeVal}
-                      onChange={(e) => {
-                        const v = e.target.value as NonNullable<ObjectPrintOverrides['brim_type']>;
-                        applyCadOverrides({
-                          brim_type: v,
-                          brim_width: v === 'outer_only' || v === 'brim_and_skirt' ? 5 : 0,
-                          raft_layers: v === 'raft' ? 2 : 0,
-                        });
-                      }}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
-                    >
-                      <option value="inherit">Global</option>
-                      <option value="no_brim">Sin Balsa</option>
-                      <option value="outer_only">Brim (5 mm)</option>
-                      <option value="raft">Balsa (Raft 2)</option>
-                    </select>
-                  </label>
+                  </div>
                 </div>
-              </div>
-            );
-          })()}
-        </div>
-      )}
+              );
+            })()}
+          </div>
+        )}
       </div>
 
       {/* Barra inferior compacta cuando está en Vista STL */}
@@ -5191,11 +5171,10 @@ export function Viewport3D({
             <button
               type="button"
               onClick={() => adjustUniformScale(recommendedScalePercent)}
-              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                !fitsInVolume
-                  ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                  : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
-              }`}
+              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${!fitsInVolume
+                ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
+                }`}
             >
               <Maximize2 className="h-3.5 w-3.5" />
               Auto-Ajustar a Cama
@@ -5262,11 +5241,10 @@ export function Viewport3D({
               <button
                 type="button"
                 onClick={() => setShowGhostMesh((v) => !v)}
-                className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
-                  showGhostMesh
-                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-700 bg-slate-950 text-slate-400'
-                }`}
+                className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${showGhostMesh
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-700 bg-slate-950 text-slate-400'
+                  }`}
               >
                 Silueta {showGhostMesh ? 'ON' : 'OFF'}
               </button>
@@ -5566,11 +5544,10 @@ export function Viewport3D({
               type="button"
               onClick={() => setShowTravel((prev) => !prev)}
               title="Mostrar/ocultar viajes en vacío"
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
-                showTravel
-                  ? 'border-slate-600 bg-slate-800 text-slate-100'
-                  : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
-              }`}
+              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${showTravel
+                ? 'border-slate-600 bg-slate-800 text-slate-100'
+                : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+                }`}
             >
               {showTravel ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
               Viajes
@@ -5608,7 +5585,7 @@ export function Viewport3D({
 
         {/* Objetos independientes de .3MF / Dividir Objetos o Instancias STL normales */}
         {sceneObjects.length > 0 &&
-        (viewMode === 'stl' || (viewMode === 'gcode' && showGhostMesh)) ? (
+          (viewMode === 'stl' || (viewMode === 'gcode' && showGhostMesh)) ? (
           <>
             {sceneObjects.map((obj) => {
               const isSel = selectedSet.has(obj.object_id);
@@ -5633,28 +5610,28 @@ export function Viewport3D({
                   colorPaintConfig={
                     viewMode === 'stl' && activeCadTool === 'color_paint'
                       ? {
-                          active: true,
-                          isTarget: isPaintTarget,
-                          tool: colorBrushTool,
-                          extruder: colorBrushExtruder,
-                          radiusMm: colorBrushRadius,
-                          smartFillAngle: colorSmartFillAngle,
-                          heightBandMm: colorHeightBandMm,
-                          extruderColors: extruderColors ?? ['#F68D11', '#191919', '#DBDADA', '#EC120B'],
-                          onUpdateColorMap: (nextMap) => {
-                            onChangeSceneObjects?.(
-                              sceneObjects.map((o) =>
-                                o.object_id === obj.object_id
-                                  ? { ...o, color_paint_map: nextMap }
-                                  : o,
-                              ),
-                            );
-                          },
-                          onHoverCursor: setHoveredBrushCursor,
-                          onPaintingChange: setIsPaintingSupport,
-                          onHoverMeshChange: setIsHoveringPaintMesh,
-                          onReportTriCount: setColorPaintTriCount,
-                        }
+                        active: true,
+                        isTarget: isPaintTarget,
+                        tool: colorBrushTool,
+                        extruder: colorBrushExtruder,
+                        radiusMm: colorBrushRadius,
+                        smartFillAngle: colorSmartFillAngle,
+                        heightBandMm: colorHeightBandMm,
+                        extruderColors: extruderColors ?? ['#F68D11', '#191919', '#DBDADA', '#EC120B'],
+                        onUpdateColorMap: (nextMap) => {
+                          onChangeSceneObjects?.(
+                            sceneObjects.map((o) =>
+                              o.object_id === obj.object_id
+                                ? { ...o, color_paint_map: nextMap }
+                                : o,
+                            ),
+                          );
+                        },
+                        onHoverCursor: setHoveredBrushCursor,
+                        onPaintingChange: setIsPaintingSupport,
+                        onHoverMeshChange: setIsHoveringPaintMesh,
+                        onReportTriCount: setColorPaintTriCount,
+                      }
                       : undefined
                   }
                   onObjectContextMenu={(ev) => {
@@ -5674,29 +5651,29 @@ export function Viewport3D({
                   supportPaintConfig={
                     viewMode === 'stl' && activeCadTool === 'support_blocker'
                       ? {
-                          active: true,
-                          isTarget: isPaintTarget,
-                          tool: supportBrushTool,
-                          action: supportBrushAction,
-                          radiusMm: blockerRadius,
-                          smartFillAngle: supportSmartFillAngle,
-                          overhangsOnly: supportOverhangsOnly,
-                          highlightOverhangs: supportHighlightOverhangs,
-                          overhangThresholdDeg: supportOverhangThresholdDeg,
-                          onUpdatePaintMap: (nextMap) => {
-                            onChangeSceneObjects?.(
-                              sceneObjects.map((o) =>
-                                o.object_id === obj.object_id
-                                  ? { ...o, support_paint_map: nextMap }
-                                  : o,
-                              ),
-                            );
-                          },
-                          onHoverCursor: setHoveredBrushCursor,
-                          onPaintingChange: setIsPaintingSupport,
-                          onHoverMeshChange: setIsHoveringPaintMesh,
-                          onReportTriCount: setTargetPaintTriCount,
-                        }
+                        active: true,
+                        isTarget: isPaintTarget,
+                        tool: supportBrushTool,
+                        action: supportBrushAction,
+                        radiusMm: blockerRadius,
+                        smartFillAngle: supportSmartFillAngle,
+                        overhangsOnly: supportOverhangsOnly,
+                        highlightOverhangs: supportHighlightOverhangs,
+                        overhangThresholdDeg: supportOverhangThresholdDeg,
+                        onUpdatePaintMap: (nextMap) => {
+                          onChangeSceneObjects?.(
+                            sceneObjects.map((o) =>
+                              o.object_id === obj.object_id
+                                ? { ...o, support_paint_map: nextMap }
+                                : o,
+                            ),
+                          );
+                        },
+                        onHoverCursor: setHoveredBrushCursor,
+                        onPaintingChange: setIsPaintingSupport,
+                        onHoverMeshChange: setIsHoveringPaintMesh,
+                        onReportTriCount: setTargetPaintTriCount,
+                      }
                       : undefined
                   }
                   onSelect={(ev) => {
@@ -5752,50 +5729,50 @@ export function Viewport3D({
               colorPaintConfig={
                 viewMode === 'stl' && activeCadTool === 'color_paint'
                   ? {
-                      active: true,
-                      isTarget: idx === safeIdx,
-                      tool: colorBrushTool,
-                      extruder: colorBrushExtruder,
-                      radiusMm: colorBrushRadius,
-                      smartFillAngle: colorSmartFillAngle,
-                      heightBandMm: colorHeightBandMm,
-                      extruderColors: extruderColors ?? ['#F68D11', '#191919', '#DBDADA', '#EC120B'],
-                      onUpdateColorMap: (nextMap) => {
-                        const nextInstances = instances.map((it, i) =>
-                          i === idx ? { ...it, color_paint_map: nextMap } : it,
-                        );
-                        onChangeTransform({ ...transform, instances: nextInstances });
-                      },
-                      onHoverCursor: setHoveredBrushCursor,
-                      onPaintingChange: setIsPaintingSupport,
-                      onHoverMeshChange: setIsHoveringPaintMesh,
-                      onReportTriCount: setColorPaintTriCount,
-                    }
+                    active: true,
+                    isTarget: idx === safeIdx,
+                    tool: colorBrushTool,
+                    extruder: colorBrushExtruder,
+                    radiusMm: colorBrushRadius,
+                    smartFillAngle: colorSmartFillAngle,
+                    heightBandMm: colorHeightBandMm,
+                    extruderColors: extruderColors ?? ['#F68D11', '#191919', '#DBDADA', '#EC120B'],
+                    onUpdateColorMap: (nextMap) => {
+                      const nextInstances = instances.map((it, i) =>
+                        i === idx ? { ...it, color_paint_map: nextMap } : it,
+                      );
+                      onChangeTransform({ ...transform, instances: nextInstances });
+                    },
+                    onHoverCursor: setHoveredBrushCursor,
+                    onPaintingChange: setIsPaintingSupport,
+                    onHoverMeshChange: setIsHoveringPaintMesh,
+                    onReportTriCount: setColorPaintTriCount,
+                  }
                   : undefined
               }
               supportPaintConfig={
                 viewMode === 'stl' && activeCadTool === 'support_blocker'
                   ? {
-                      active: true,
-                      isTarget: idx === safeIdx,
-                      tool: supportBrushTool,
-                      action: supportBrushAction,
-                      radiusMm: blockerRadius,
-                      smartFillAngle: supportSmartFillAngle,
-                      overhangsOnly: supportOverhangsOnly,
-                      highlightOverhangs: supportHighlightOverhangs,
-                      overhangThresholdDeg: supportOverhangThresholdDeg,
-                      onUpdatePaintMap: (nextMap) => {
-                        const nextInstances = instances.map((it, i) =>
-                          i === idx ? { ...it, support_paint_map: nextMap } : it,
-                        );
-                        onChangeTransform({ ...transform, instances: nextInstances });
-                      },
-                      onHoverCursor: setHoveredBrushCursor,
-                      onPaintingChange: setIsPaintingSupport,
-                      onHoverMeshChange: setIsHoveringPaintMesh,
-                      onReportTriCount: setTargetPaintTriCount,
-                    }
+                    active: true,
+                    isTarget: idx === safeIdx,
+                    tool: supportBrushTool,
+                    action: supportBrushAction,
+                    radiusMm: blockerRadius,
+                    smartFillAngle: supportSmartFillAngle,
+                    overhangsOnly: supportOverhangsOnly,
+                    highlightOverhangs: supportHighlightOverhangs,
+                    overhangThresholdDeg: supportOverhangThresholdDeg,
+                    onUpdatePaintMap: (nextMap) => {
+                      const nextInstances = instances.map((it, i) =>
+                        i === idx ? { ...it, support_paint_map: nextMap } : it,
+                      );
+                      onChangeTransform({ ...transform, instances: nextInstances });
+                    },
+                    onHoverCursor: setHoveredBrushCursor,
+                    onPaintingChange: setIsPaintingSupport,
+                    onHoverMeshChange: setIsHoveringPaintMesh,
+                    onReportTriCount: setTargetPaintTriCount,
+                  }
                   : undefined
               }
               onSelectInstance={() => setActiveInstanceIdx(idx)}
@@ -5842,13 +5819,13 @@ export function Viewport3D({
               : (supportBrushTool === 'sphere' ? blockerRadius : 2.5);
             const ringColor = isColorMode
               ? (colorBrushExtruder === 0
-                  ? '#f43f5e'
-                  : (extruderColors?.[colorBrushExtruder - 1] || '#38bdf8'))
+                ? '#f43f5e'
+                : (extruderColors?.[colorBrushExtruder - 1] || '#38bdf8'))
               : (supportBrushAction === 1
-                  ? '#10b981'
-                  : supportBrushAction === 2
-                    ? '#ef4444'
-                    : '#38bdf8');
+                ? '#10b981'
+                : supportBrushAction === 2
+                  ? '#ef4444'
+                  : '#38bdf8');
             return (
               <mesh position={[p.x, p.y, p.z]} quaternion={q} raycast={() => null}>
                 <ringGeometry args={[Math.max(0.5, ringR * 0.85), ringR, 40]} />
@@ -6013,11 +5990,10 @@ export function Viewport3D({
                 type="button"
                 onClick={() => setSimSpeed(spd)}
                 title={spd === 1 ? t.simulator.realTimeTooltip : `${t.simulator.speed}: ${spd}x`}
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
-                  simSpeed === spd
-                    ? 'bg-cyan-500/25 text-cyan-200'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${simSpeed === spd
+                  ? 'bg-cyan-500/25 text-cyan-200'
+                  : 'text-slate-400 hover:text-slate-200'
+                  }`}
               >
                 {spd}x
               </button>
@@ -6149,11 +6125,10 @@ export function Viewport3D({
                     key={opt.id}
                     type="button"
                     onClick={() => onSelectOrientation?.(opt)}
-                    className={`flex flex-col justify-between rounded-xl border p-2.5 text-left transition ${
-                      isSelected
-                        ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/50'
-                        : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
-                    }`}
+                    className={`flex flex-col justify-between rounded-xl border p-2.5 text-left transition ${isSelected
+                      ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/50'
+                      : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
+                      }`}
                   >
                     <div className="space-y-1">
                       <div className="flex items-start justify-between gap-1">
@@ -6161,11 +6136,10 @@ export function Viewport3D({
                           {opt.title}
                         </span>
                         <span
-                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-semibold ${
-                            opt.is_recommended
-                              ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
-                              : 'bg-slate-800 text-slate-300'
-                          }`}
+                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-semibold ${opt.is_recommended
+                            ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                            : 'bg-slate-800 text-slate-300'
+                            }`}
                         >
                           {opt.is_recommended ? (
                             <span className="inline-flex items-center gap-0.5">
@@ -6198,13 +6172,12 @@ export function Viewport3D({
                         <span>Voladizos: {opt.overhang_ratio_pct}%</span>
                       </div>
                       <div
-                        className={`text-[10px] font-semibold ${
-                          opt.estimated_time_delta_pct.startsWith('-')
-                            ? 'text-emerald-300'
-                            : opt.estimated_time_delta_pct.startsWith('+')
-                              ? 'text-amber-300'
-                              : 'text-slate-400'
-                        }`}
+                        className={`text-[10px] font-semibold ${opt.estimated_time_delta_pct.startsWith('-')
+                          ? 'text-emerald-300'
+                          : opt.estimated_time_delta_pct.startsWith('+')
+                            ? 'text-amber-300'
+                            : 'text-slate-400'
+                          }`}
                       >
                         {opt.estimated_time_delta_pct}
                       </div>
@@ -6268,11 +6241,10 @@ export function Viewport3D({
                   <button
                     type="button"
                     onClick={onToggleSupportsPreviewVisible}
-                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                      supportsPreviewVisible
-                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                        : 'border-slate-700 bg-slate-950 text-slate-400'
-                    }`}
+                    className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${supportsPreviewVisible
+                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-slate-700 bg-slate-950 text-slate-400'
+                      }`}
                   >
                     {supportsPreviewVisible ? (
                       <Eye className="h-3.5 w-3.5" />
@@ -6287,11 +6259,10 @@ export function Viewport3D({
                     <button
                       type="button"
                       onClick={() => onChangeSupportsPreviewMode('tree')}
-                      className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
-                        supportsPreviewMode === 'tree'
-                          ? 'bg-emerald-500/25 text-emerald-200'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
+                      className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${supportsPreviewMode === 'tree'
+                        ? 'bg-emerald-500/25 text-emerald-200'
+                        : 'text-slate-400 hover:text-slate-200'
+                        }`}
                     >
                       <TreePine className="h-3 w-3" />
                       {t.step2.supportsTree}
@@ -6299,11 +6270,10 @@ export function Viewport3D({
                     <button
                       type="button"
                       onClick={() => onChangeSupportsPreviewMode('normal')}
-                      className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
-                        supportsPreviewMode === 'normal'
-                          ? 'bg-sky-500/25 text-sky-200'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
+                      className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${supportsPreviewMode === 'normal'
+                        ? 'bg-sky-500/25 text-sky-200'
+                        : 'text-slate-400 hover:text-slate-200'
+                        }`}
                     >
                       <Columns3 className="h-3 w-3" />
                       {t.step2.supportsNormal}

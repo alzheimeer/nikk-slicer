@@ -712,8 +712,8 @@ def load_raw_mesh(model_path: Path) -> trimesh.Trimesh:
 
 
 def get_or_build_preview_stl(mesh_id: str, max_faces: int = 180000) -> Path:
-    """Genera y cachea un STL binario ligero (<=180k caras) para el visor 3D del frontend."""
-    preview_path = MESH_CACHE_DIR / f"{mesh_id}_preview.stl"
+    """Genera y cachea un STL binario sólido ligero (<=180k caras) por vertex-clustering."""
+    preview_path = MESH_CACHE_DIR / f"{mesh_id}_preview_v2.stl"
     if preview_path.is_file() and preview_path.stat().st_size > 84:
         return preview_path
 
@@ -729,8 +729,34 @@ def get_or_build_preview_stl(mesh_id: str, max_faces: int = 180000) -> Path:
     raw = load_raw_mesh(cached_path)
     n_faces = len(raw.faces)
     if n_faces > max_faces:
-        idx = np.linspace(0, n_faces - 1, max_faces, dtype=np.int64)
-        preview_mesh = raw.submesh([idx], append=True)
+        verts = np.asarray(raw.vertices, dtype=np.float64)
+        faces = np.asarray(raw.faces, dtype=np.int64)
+        b_min = verts.min(axis=0)
+        span = float(np.max(verts.max(axis=0) - b_min)) or 1.0
+        # Resolución adaptativa (~220 celdas en el eje mayor -> ~140k-200k caras sólidas)
+        cell = span / 220.0
+        q = np.floor((verts - b_min) / cell).astype(np.int64)
+        _, inv, counts = np.unique(q, axis=0, return_inverse=True, return_counts=True)
+        n_cells = len(counts)
+        new_verts = np.column_stack(
+            [
+                np.bincount(inv, weights=verts[:, 0], minlength=n_cells) / counts,
+                np.bincount(inv, weights=verts[:, 1], minlength=n_cells) / counts,
+                np.bincount(inv, weights=verts[:, 2], minlength=n_cells) / counts,
+            ]
+        )
+        new_faces = inv[faces]
+        valid = (
+            (new_faces[:, 0] != new_faces[:, 1])
+            & (new_faces[:, 1] != new_faces[:, 2])
+            & (new_faces[:, 0] != new_faces[:, 2])
+        )
+        new_faces = new_faces[valid]
+        if len(new_faces) > 0:
+            sorted_f = np.sort(new_faces, axis=1)
+            _, uniq_idx = np.unique(sorted_f, axis=0, return_index=True)
+            new_faces = new_faces[uniq_idx]
+        preview_mesh = trimesh.Trimesh(vertices=new_verts, faces=new_faces, process=False)
     else:
         preview_mesh = raw
 
