@@ -1432,6 +1432,24 @@ export function App() {
     setAutoOrientMsg(data.summary);
   };
 
+  const sceneAnalyzeTimerRef = useRef<number | null>(null);
+  const handleChangeSceneObjects = (nextObjs: SceneObjectTransform[]) => {
+    setSceneObjects(nextObjs);
+    setSliceResult(null);
+    setGcodeText(null);
+    if (!meshId) return;
+    if (sceneAnalyzeTimerRef.current !== null) {
+      window.clearTimeout(sceneAnalyzeTimerRef.current);
+    }
+    sceneAnalyzeTimerRef.current = window.setTimeout(() => {
+      void runAnalysis(selectedPrinterId, transform, {
+        cachedMeshId: meshId,
+        sceneObjectsOverride: nextObjs,
+        preserveUserSettings: true,
+      });
+    }, 220);
+  };
+
   const handleSplitObjects = async () => {
     if (!meshId && !stlFile) return;
     setIsSplittingObjects(true);
@@ -1475,6 +1493,11 @@ export function App() {
       });
       setSceneObjects(mappedObjs);
       setSelectedObjectIds(mappedObjs[0]?.object_id ? [mappedObjs[0].object_id] : []);
+      void runAnalysis(selectedPrinterId, transform, {
+        cachedMeshId: res.mesh_id,
+        sceneObjectsOverride: mappedObjs,
+        preserveUserSettings: true,
+      });
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Error dividiendo el modelo en objetos.',
@@ -4625,7 +4648,7 @@ export function App() {
             sceneObjects={sceneObjects}
             selectedObjectIds={selectedObjectIds}
             onSelectObjects={setSelectedObjectIds}
-            onChangeSceneObjects={setSceneObjects}
+            onChangeSceneObjects={handleChangeSceneObjects}
             instances={transform.instances}
             onChangeInstances={(next) =>
               handleChangeTransform({ ...transform, instances: next })
@@ -4687,7 +4710,7 @@ export function App() {
             sceneObjects={sceneObjects}
             selectedObjectIds={selectedObjectIds}
             onSelectObjects={setSelectedObjectIds}
-            onChangeSceneObjects={setSceneObjects}
+            onChangeSceneObjects={handleChangeSceneObjects}
             onSplitObjects={handleSplitObjects}
             onMergeObjects={handleMergeObjects}
             onSplitSceneObject={handleSplitSingleObject}

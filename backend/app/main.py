@@ -550,12 +550,21 @@ def analyze_mesh_endpoint(
     offset_z: float = Form(0.0),
     drop_to_bed: bool = Form(True),
     instances_json: str | None = Form(None),
+    scene_objects_json: str | None = Form(None),
     file: UploadFile | None = File(None),
 ) -> MeshAnalysisResponse:
     """Guarda/reutiliza la malla (.stl/.3mf) en caché, aplica transformaciones CAD y analiza volumen."""
     printer = _resolve_printer_or_400(printer_id)
     resolved_id, cached_path = _resolve_cached_stl(file, mesh_id)
     parsed_instances = _parse_instances_json(instances_json)
+    parsed_scene_objects: list[SceneObjectTransform] = []
+    if scene_objects_json:
+        try:
+            raw_objs = json.loads(scene_objects_json)
+            if isinstance(raw_objs, list):
+                parsed_scene_objects = [SceneObjectTransform(**item) for item in raw_objs]
+        except Exception:
+            parsed_scene_objects = []
     try:
         return analyze_model_file(
             cached_path,
@@ -573,6 +582,7 @@ def analyze_mesh_endpoint(
             offset_z=offset_z,
             drop_to_bed=drop_to_bed,
             instances=parsed_instances,
+            scene_objects=parsed_scene_objects or None,
         )
     except ValueError as exc:
         if file is not None:

@@ -1484,6 +1484,7 @@ def analyze_model_file(
     offset_z: float = 0.0,
     drop_to_bed: bool = True,
     instances: list[ModelInstanceTransform] | None = None,
+    scene_objects: list[SceneObjectTransform] | None = None,
 ) -> MeshAnalysisResponse:
     """Lee un `.stl` o `.3mf`, extrae partes multicolor, ensambla instancias y evalúa geometría."""
     is_3mf = model_path.suffix.lower() == ".3mf"
@@ -1666,7 +1667,50 @@ def analyze_model_file(
     else:
         raw = load_raw_mesh(model_path)
 
-    if instances and len(instances) > 0:
+    if scene_objects and len(scene_objects) > 0 and mesh_id:
+        obj_meshes: list[trimesh.Trimesh] = []
+        for sc_obj in scene_objects:
+            obj_stl = get_scene_object_stl_path(mesh_id, sc_obj.object_id)
+            if obj_stl is None:
+                continue
+            raw_obj = load_raw_mesh(obj_stl)
+            tx_obj = apply_transform_to_mesh(
+                raw_obj,
+                printer=printer,
+                scale_percent=sc_obj.scale_percent,
+                rot_x=sc_obj.rot_x,
+                rot_y=sc_obj.rot_y,
+                rot_z=sc_obj.rot_z,
+                scale_x=sc_obj.scale_x,
+                scale_y=sc_obj.scale_y,
+                scale_z=sc_obj.scale_z,
+                offset_x=sc_obj.offset_x,
+                offset_y=sc_obj.offset_y,
+                offset_z=sc_obj.offset_z,
+                drop_to_bed=sc_obj.drop_to_bed,
+                copy=False,
+            )
+            obj_meshes.append(tx_obj)
+        if obj_meshes:
+            mesh = obj_meshes[0] if len(obj_meshes) == 1 else trimesh.util.concatenate(obj_meshes)
+        else:
+            mesh = apply_transform_to_mesh(
+                raw,
+                printer=printer,
+                scale_percent=scale_percent,
+                rot_x=rot_x,
+                rot_y=rot_y,
+                rot_z=rot_z,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                scale_z=scale_z,
+                offset_x=offset_x,
+                offset_y=offset_y,
+                offset_z=offset_z,
+                drop_to_bed=drop_to_bed,
+                copy=is_3mf,
+            )
+    elif instances and len(instances) > 0:
         inst_meshes = [
             apply_transform_to_mesh(
                 raw,
