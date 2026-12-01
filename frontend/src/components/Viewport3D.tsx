@@ -60,6 +60,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { API_BASE_URL } from '../services/api';
 import type {
   AIOrientationsResponse,
   AnalyzeSupportsAIResponse,
@@ -2640,13 +2641,26 @@ export function Viewport3D({
     let parsedGeo: THREE.BufferGeometry | null = null;
     let parsedGroup: THREE.Group | null = null;
     const is3mf = stlFile.name.toLowerCase().endsWith('.3mf');
+    const isHeavyFile = stlFile.size > 25 * 1024 * 1024;
     setIsParsingModel(true);
 
-    stlFile
-      .arrayBuffer()
+    if (isHeavyFile && !meshId) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const bufferPromise = isHeavyFile && meshId
+      ? fetch(`${API_BASE_URL}/models/${encodeURIComponent(meshId)}/preview.stl`).then((r) => {
+          if (!r.ok) throw new Error(`Preview STL HTTP ${r.status}`);
+          return r.arrayBuffer();
+        })
+      : stlFile.arrayBuffer();
+
+    bufferPromise
       .then((buffer) => {
         if (cancelled) return;
-        if (is3mf) {
+        if (is3mf && !isHeavyFile) {
           const loader = new ThreeMFLoader();
           const grp = loader.parse(buffer);
           applyThreeMfTrianglePaintGroups(buffer, grp);
@@ -2692,7 +2706,7 @@ export function Viewport3D({
         if (m.isMesh) m.geometry?.dispose();
       });
     };
-  }, [stlFile]);
+  }, [stlFile, meshId]);
 
   // Dimensiones base (escala 100%) en la rotación actual para convertir % ↔ mm sin clonar mallas al escalar
   const baseDimensionsMm = useMemo<[number, number, number]>(() => {

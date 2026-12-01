@@ -144,6 +144,7 @@ from app.core.mesh_analyzer import (
     evaluate_plate_orientation_candidates,
     find_optimal_anti_support_orientation,
     get_scene_object_stl_path,
+    get_or_build_preview_stl,
     import_models_to_plate,
     inject_support_blockers_into_3mf,
     load_and_transform_mesh,
@@ -703,6 +704,16 @@ def download_cached_mesh(mesh_id: str) -> FileResponse:
                 filename=f"slicerhub_{mesh_id}{ext}",
             )
     raise HTTPException(status_code=404, detail="Malla no encontrada en caché.")
+
+
+@app.get("/api/models/{mesh_id}/preview.stl")
+async def get_model_preview_stl_endpoint(mesh_id: str) -> FileResponse:
+    """Sirve una malla STL binaria ligera (<=180k caras) para previsualizar modelos masivos."""
+    try:
+        preview_path = await asyncio.to_thread(get_or_build_preview_stl, mesh_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return FileResponse(path=preview_path, media_type="model/stl", filename=f"{mesh_id}_preview.stl")
 
 
 @app.get("/api/models/{mesh_id}/objects/{object_id}.stl")

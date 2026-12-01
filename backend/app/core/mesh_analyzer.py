@@ -44,6 +44,68 @@ _THREEMF_PARTS_CACHE: OrderedDict[
 _THREEMF_SCENE_OBJS_CACHE: OrderedDict[
     tuple[str, tuple[str, int, int] | None], list[SceneObjectInfo]
 ] = OrderedDict()
+_RAW_MESH_CACHE: OrderedDict[tuple[str, int, int], trimesh.Trimesh] = OrderedDict()
+_RAW_MESH_CACHE_MAX = 4
+_HEAVY_3MF_XML_BYTES = 20 * 1024 * 1024
+_HEAVY_STL_BYTES = 20 * 1024 * 1024
+
+
+def _fast_extract_3mf_geometry_only(
+    zf: zipfile.ZipFile,
+    model_name: str,
+) -> list[tuple[MultimaterialPartInfo, trimesh.Trimesh]]:
+    """Extrae solo geometría por regex sobre `.model` XMLs >20 MB sin construir árbol DOM."""
+    import re as _re
+
+    v_re = _re.compile(rb'<vertex\s+x="([^"]+)"\s+y="([^"]+)"\s+z="([^"]+)"')
+    v_re_alt = _re.compile(rb'<vertex\b[^>]*?\bx="([^"]+)"[^>]*?\by="([^"]+)"[^>]*?\bz="([^"]+)"')
+    t_re = _re.compile(rb'<triangle\b[^>]*?\bv1="(\d+)"[^>]*?\bv2="(\d+)"[^>]*?\bv3="(\d+)"')
+
+    parts: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]] = []
+    model_files = [
+        inf.filename
+        for inf in zf.infolist()
+        if inf.filename.lower().endswith(".model") and inf.file_size > 0
+    ]
+    for mf in model_files:
+        raw_bytes = zf.read(mf)
+        if b"<vertex" not in raw_bytes or b"<triangle" not in raw_bytes:
+            continue
+        v_iter = v_re.finditer(raw_bytes)
+        verts = np.fromiter(
+            (float(val) for m in v_iter for val in m.groups()),
+            dtype=np.float64,
+        )
+        if len(verts) == 0:
+            verts = np.fromiter(
+                (float(val) for m in v_re_alt.finditer(raw_bytes) for val in m.groups()),
+                dtype=np.float64,
+            )
+        if len(verts) < 9:
+            continue
+        verts = verts.reshape(-1, 3)
+        tris = np.fromiter(
+            (int(val) for m in t_re.finditer(raw_bytes) for val in m.groups()),
+            dtype=np.int64,
+        )
+        if len(tris) < 9:
+            continue
+        tris = tris.reshape(-1, 3)
+        tm = trimesh.Trimesh(vertices=verts, faces=tris, process=False)
+        idx = len(parts)
+        parts.append(
+            (
+                MultimaterialPartInfo(
+                    part_id=f"fast_{idx + 1}",
+                    name=Path(model_name or mf).stem if idx == 0 else f"Parte {idx + 1}",
+                    extruder=1,
+                    color_hex=None,
+                    triangle_count=int(len(tris)),
+                ),
+                tm,
+            )
+        )
+    return parts
 _THREEMF_COLOR_VERTS_CACHE: OrderedDict[
     tuple[str, int, int], dict[int, np.ndarray]
 ] = OrderedDict()
@@ -215,6 +277,29 @@ def inspect_3mf_multicolor_info(threemf_path: Path) -> dict[str, object]:
         names = zf.namelist()
         names_lower = {n.lower(): n for n in names}
 
+        total_model_xml = sum(
+            inf.file_size for inf in zf.infolist() if inf.filename.lower().endswith(".model")
+        )
+        if total_model_xml > _HEAVY_3MF_XML_BYTES:
+            fast_res: dict[str, object] = {
+                "is_multicolor": False,
+                "parts_count": 1,
+                "extruder_triangle_percentages": {},
+                "active_painted_extruders": 1,
+                "has_triangle_painting": False,
+                "has_paint_colors": False,
+                "detected_filament_colors": [],
+                "filament_colors": [],
+                "geometry_only_fast_mode": True,
+            }
+            if cache_key is not None:
+                with _THREEMF_CACHE_LOCK:
+                    _THREEMF_INSPECT_CACHE[cache_key] = _clone_inspect_info(fast_res)
+                    _THREEMF_INSPECT_CACHE.move_to_end(cache_key)
+                    while len(_THREEMF_INSPECT_CACHE) > _THREEMF_CACHE_MAX:
+                        _THREEMF_INSPECT_CACHE.popitem(last=False)
+            return fast_res
+
         if "metadata/project_settings.config" in names_lower:
             try:
                 proj = json.loads(
@@ -356,6 +441,22 @@ def extract_3mf_parts_and_meshes(
     with zipfile.ZipFile(threemf_path, "r") as zf:
         names = zf.namelist()
         names_lower = {n.lower(): n for n in names}
+
+        total_model_xml = sum(
+            inf.file_size for inf in zf.infolist() if inf.filename.lower().endswith(".model")
+        )
+        if total_model_xml > _HEAVY_3MF_XML_BYTES:
+            fast_parts = _fast_extract_3mf_geometry_only(zf, threemf_path.name)
+            if fast_parts:
+                if cache_key is not None:
+                    with _THREEMF_CACHE_LOCK:
+                        _THREEMF_PARTS_CACHE[cache_key] = [
+                            (p.model_copy(), m.copy()) for p, m in fast_parts
+                        ]
+                        _THREEMF_PARTS_CACHE.move_to_end(cache_key)
+                        while len(_THREEMF_PARTS_CACHE) > _THREEMF_CACHE_MAX:
+                            _THREEMF_PARTS_CACHE.popitem(last=False)
+                return fast_parts
 
         project_palette: list[str] = []
         if "metadata/project_settings.config" in names_lower:
@@ -582,11 +683,60 @@ def load_raw_mesh(model_path: Path) -> trimesh.Trimesh:
         meshes = [m for _, m in parts]
         return meshes[0] if len(meshes) == 1 else trimesh.util.concatenate(meshes)
 
-    loaded = trimesh.load(str(model_path), force="mesh")
+    cache_key: tuple[str, int, int] | None = None
+    file_size = 0
+    try:
+        st = model_path.stat()
+        file_size = int(st.st_size)
+        cache_key = (str(model_path.resolve()), file_size, int(st.st_mtime_ns))
+        with _THREEMF_CACHE_LOCK:
+            cached = _RAW_MESH_CACHE.get(cache_key)
+            if cached is not None:
+                _RAW_MESH_CACHE.move_to_end(cache_key)
+                return cached.copy()
+    except OSError:
+        pass
+
+    use_fast = file_size > _HEAVY_STL_BYTES
+    loaded = trimesh.load(str(model_path), force="mesh", process=not use_fast)
     mesh = loaded.dump(concatenate=True) if isinstance(loaded, trimesh.Scene) else loaded
     if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
         raise ValueError("El archivo STL no contiene una malla triangular válida.")
+    if cache_key is not None:
+        with _THREEMF_CACHE_LOCK:
+            _RAW_MESH_CACHE[cache_key] = mesh.copy()
+            _RAW_MESH_CACHE.move_to_end(cache_key)
+            while len(_RAW_MESH_CACHE) > _RAW_MESH_CACHE_MAX:
+                _RAW_MESH_CACHE.popitem(last=False)
     return mesh
+
+
+def get_or_build_preview_stl(mesh_id: str, max_faces: int = 180000) -> Path:
+    """Genera y cachea un STL binario ligero (<=180k caras) para el visor 3D del frontend."""
+    preview_path = MESH_CACHE_DIR / f"{mesh_id}_preview.stl"
+    if preview_path.is_file() and preview_path.stat().st_size > 84:
+        return preview_path
+
+    cached_path: Path | None = None
+    for ext in (".3mf", ".stl", ".obj", ".amf"):
+        cand = MESH_CACHE_DIR / f"{mesh_id}{ext}"
+        if cand.is_file():
+            cached_path = cand
+            break
+    if cached_path is None:
+        raise FileNotFoundError(f"Modelo '{mesh_id}' no encontrado en caché.")
+
+    raw = load_raw_mesh(cached_path)
+    n_faces = len(raw.faces)
+    if n_faces > max_faces:
+        idx = np.linspace(0, n_faces - 1, max_faces, dtype=np.int64)
+        preview_mesh = raw.submesh([idx], append=True)
+    else:
+        preview_mesh = raw
+
+    preview_path.parent.mkdir(parents=True, exist_ok=True)
+    preview_mesh.export(str(preview_path), file_type="stl")
+    return preview_path
 
 
 def _resolve_scale_vec(
@@ -1749,7 +1899,7 @@ def analyze_model_file(
             copy=is_3mf,
         )
 
-    return analyze_mesh_object(
+    analysis_res = analyze_mesh_object(
         mesh,
         printer,
         mesh_id=mesh_id,
@@ -1763,6 +1913,12 @@ def analyze_model_file(
         detected_colors=detected_colors_list,
         scene_objects=scene_objects_list,
     )
+    if is_3mf and paint_info.get("geometry_only_fast_mode"):
+        analysis_res.warnings.insert(
+            0,
+            "3MF externo / alta densidad: cargada solo geometría para respuesta rápida.",
+        )
+    return analysis_res
 
 
 def _rot_z_mat(deg: float) -> np.ndarray:
