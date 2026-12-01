@@ -29,6 +29,7 @@ from app.models.schemas import (
     MeshAnalysisResponse,
     ModelInstanceTransform,
     MultimaterialPartInfo,
+    PlateItem,
     SceneObjectInfo,
     SceneObjectTransform,
 )
@@ -1343,6 +1344,17 @@ def load_and_transform_mesh(
     )
 
 
+def is_local_offset_inside_bed(printer: PrinterConfig, lx: float, ly: float) -> bool:
+    """Indica si el centro local `(lx, ly)` respecto a la placa está dentro del área física de la cama."""
+    if printer.kinematics == "delta" and printer.diameter_mm is not None:
+        max_radius = float(printer.diameter_mm) / 2.0
+        return math.hypot(float(lx), float(ly)) <= max_radius + 0.5
+    if printer.bed_mm is not None:
+        bed_x, bed_y, _ = printer.bed_mm
+        return abs(float(lx)) <= (float(bed_x) / 2.0) + 0.5 and abs(float(ly)) <= (float(bed_y) / 2.0) + 0.5
+    return True
+
+
 def analyze_mesh_object(
     mesh: trimesh.Trimesh,
     printer: PrinterConfig,
@@ -1356,8 +1368,33 @@ def analyze_mesh_object(
     detected_filament_colors: list[str] | None = None,
     detected_colors: list[DetectedColorInfo] | None = None,
     scene_objects: list[SceneObjectInfo] | None = None,
+    plates: list[PlateItem] | None = None,
 ) -> MeshAnalysisResponse:
     """Evalúa dimensiones, encaje en cama, auto-escala 95%, área base y voladizos > 50°."""
+    if len(mesh.vertices) == 0 or len(mesh.faces) == 0:
+        return MeshAnalysisResponse(
+            mesh_id=mesh_id,
+            file_format="3mf" if file_format == "3mf" else "stl",
+            fits_in_volume=True,
+            dimensions_mm=DimensionsMM(x=0.0, y=0.0, z=0.0),
+            triangle_count=0,
+            is_watertight=True,
+            overhang_ratio=0.0,
+            suggests_supports=False,
+            base_contact_area_mm2=0.0,
+            suggests_raft=False,
+            recommended_scale_percent=round(scale_percent, 1),
+            multimaterial_parts=multimaterial_parts or [],
+            detected_extruder_count=detected_extruder_count,
+            is_multicolor=is_multicolor,
+            extruder_triangle_percentages=extruder_triangle_percentages or {},
+            detected_filament_colors=detected_filament_colors or [],
+            plates=plates or [],
+            detected_colors=detected_colors or [],
+            scene_objects=scene_objects or [],
+            warnings=["La placa seleccionada no tiene objetos dentro de la cama."],
+        )
+
     extents = mesh.extents
     dim_x = round(float(extents[0]), 2)
     dim_y = round(float(extents[1]), 2)
@@ -1488,8 +1525,152 @@ def analyze_mesh_object(
         detected_filament_colors=detected_filament_colors or [],
         detected_colors=detected_colors or [],
         scene_objects=scene_objects or [],
+        plates=plates or [],
         warnings=warnings,
     )
+
+
+def _compute_plate_grid_offsets(count: int, printer: PrinterConfig | None) -> list[list[float]]:
+    """Calcula centros XY en cuadrícula estilo OrcaSlicer (`PartPlateList::compute_shape_position`)."""
+    if count <= 1:
+        return [[0.0, 0.0]]
+    bed_w = (
+        float(printer.diameter_mm or 260.0)
+        if printer is not None and printer.kinematics == "delta"
+        else float(printer.bed_mm[0] if printer is not None and printer.bed_mm else 256.0)
+    )
+    bed_d = (
+        float(printer.diameter_mm or 260.0)
+        if printer is not None and printer.kinematics == "delta"
+        else float(printer.bed_mm[1] if printer is not None and printer.bed_mm else 256.0)
+    )
+    stride_x = bed_w * 1.25
+    stride_y = bed_d * 1.25
+    cols = max(2, math.ceil(math.sqrt(count)))
+    offsets: list[list[float]] = []
+    for idx in range(count):
+        row = idx // cols
+        col = idx % cols
+        offsets.append([round(col * stride_x, 2), round(-row * stride_y, 2)])
+    return offsets
+
+
+def _parse_3mf_plates_metadata(
+    threemf_path: Path,
+    printer: PrinterConfig | None,
+    scene_objects_list: list[SceneObjectInfo],
+) -> list[PlateItem]:
+    """Lee `<plate>` de `Metadata/model_settings.config` y `Metadata/plate_*.json` en `.3mf`."""
+    default_plates = [
+        PlateItem(id="plate_1", index=1, name="Placa 01", center_offset=[0.0, 0.0], locked=False)
+    ]
+    try:
+        with zipfile.ZipFile(threemf_path, "r") as zf:
+            names_lower = {n.lower(): n for n in zf.namelist()}
+            plate_defs: list[dict[str, Any]] = []
+            obj_to_plate_idx: dict[str, int] = {}
+
+            # 1) Metadata/model_settings.config (<plate> + <model_instance>)
+            if "metadata/model_settings.config" in names_lower:
+                try:
+                    ms_root = ET.fromstring(zf.read(names_lower["metadata/model_settings.config"]))
+                    for plate_el in ms_root.findall("plate"):
+                        p_idx = len(plate_defs) + 1
+                        p_name = ""
+                        p_locked = False
+                        for md in plate_el.findall("metadata"):
+                            k = (md.attrib.get("key") or "").strip()
+                            v = (md.attrib.get("value") or "").strip()
+                            if k == "plater_id" and v.isdigit():
+                                p_idx = max(1, int(v))
+                            elif k == "plater_name" and v:
+                                p_name = v
+                            elif k == "locked":
+                                p_locked = v.lower() in ("1", "true", "yes")
+                        for mi in plate_el.findall("model_instance"):
+                            oid = ""
+                            for md in mi.findall("metadata"):
+                                if (md.attrib.get("key") or "").strip() == "object_id":
+                                    oid = (md.attrib.get("value") or "").strip()
+                            if oid and oid not in obj_to_plate_idx:
+                                obj_to_plate_idx[oid] = p_idx
+                        plate_defs.append(
+                            {
+                                "index": p_idx,
+                                "name": p_name or f"Placa {p_idx:02d}",
+                                "locked": p_locked,
+                            }
+                        )
+                except Exception:
+                    pass
+
+            # 2) Metadata/plate_*.json (OrcaSlicer / Bambu Studio / Flashforge)
+            for low_name, orig_name in sorted(names_lower.items()):
+                if low_name.startswith("metadata/plate_") and low_name.endswith(".json"):
+                    try:
+                        p_json = json.loads(zf.read(orig_name).decode("utf-8", errors="ignore"))
+                        if not isinstance(p_json, dict):
+                            continue
+                        raw_idx = p_json.get("plate_id") or p_json.get("index")
+                        if isinstance(raw_idx, int) and raw_idx >= 1:
+                            if not any(d["index"] == raw_idx for d in plate_defs):
+                                plate_defs.append(
+                                    {
+                                        "index": raw_idx,
+                                        "name": str(p_json.get("name") or f"Placa {raw_idx:02d}"),
+                                        "locked": bool(p_json.get("locked", False)),
+                                    }
+                                )
+                    except Exception:
+                        continue
+
+            if len(plate_defs) <= 1:
+                return default_plates
+
+            plate_defs.sort(key=lambda d: int(d["index"]))
+            offsets = _compute_plate_grid_offsets(len(plate_defs), printer)
+            plates: list[PlateItem] = []
+            idx_to_plate: dict[int, PlateItem] = {}
+            for i, d in enumerate(plate_defs):
+                p_idx = int(d["index"])
+                item = PlateItem(
+                    id=f"plate_{p_idx}",
+                    index=p_idx,
+                    name=str(d["name"]),
+                    center_offset=offsets[i],
+                    locked=bool(d["locked"]),
+                )
+                plates.append(item)
+                idx_to_plate[p_idx] = item
+
+            # Asignar scene_objects a su placa correspondiente y normalizar su posición al centro de la placa
+            if scene_objects_list:
+                # Detectar centroide de cama del .3mf para ajustar offsets locales
+                bed_w = (
+                    float(printer.diameter_mm or 260.0)
+                    if printer is not None and printer.kinematics == "delta"
+                    else float(printer.bed_mm[0] if printer is not None and printer.bed_mm else 256.0)
+                )
+                for idx_obj, sc_info in enumerate(scene_objects_list):
+                    assigned_pidx = obj_to_plate_idx.get(sc_info.object_id)
+                    if assigned_pidx is None:
+                        # Fallback por índice o proximidad en X
+                        assigned_pidx = plate_defs[idx_obj % len(plate_defs)]["index"]
+                    target_plate = idx_to_plate.get(assigned_pidx) or plates[0]
+                    sc_info.plate_id = target_plate.id
+                    # Si el objeto viene desplazado por el stride del .3mf, recentrar dentro de su placa
+                    px = float(sc_info.position[0]) if len(sc_info.position) >= 1 else 0.0
+                    py = float(sc_info.position[1]) if len(sc_info.position) >= 2 else 0.0
+                    pz = float(sc_info.position[2]) if len(sc_info.position) >= 3 else 0.0
+                    local_x = ((px + bed_w * 0.5) % bed_w) - bed_w * 0.5 if abs(px) > bed_w * 0.65 else px
+                    sc_info.position = [
+                        round(local_x + target_plate.center_offset[0], 2),
+                        round(py + target_plate.center_offset[1], 2),
+                        round(pz, 2),
+                    ]
+            return plates
+    except Exception:
+        return default_plates
 
 
 def _extract_3mf_color_verts_cached(threemf_path: Path) -> dict[int, np.ndarray]:
@@ -1843,7 +2024,61 @@ def analyze_model_file(
     else:
         raw = load_raw_mesh(model_path)
 
-    if scene_objects and len(scene_objects) > 0 and mesh_id:
+    plates_list: list[PlateItem] = [
+        PlateItem(id="plate_1", index=1, name="Placa 01", center_offset=[0.0, 0.0], locked=False)
+    ]
+    if is_3mf and not paint_info.get("geometry_only_fast_mode"):
+        plates_list = _parse_3mf_plates_metadata(model_path, printer, scene_objects_list)
+
+    if (
+        not scene_objects
+        and not instances
+        and is_3mf
+        and len(plates_list) > 1
+        and scene_objects_list
+        and mesh_id
+    ):
+        first_plate = plates_list[0]
+        fcx = float(first_plate.center_offset[0]) if len(first_plate.center_offset) >= 2 else 0.0
+        fcy = float(first_plate.center_offset[1]) if len(first_plate.center_offset) >= 2 else 0.0
+        first_plate_objs: list[trimesh.Trimesh] = []
+        for so in scene_objects_list:
+            if (so.plate_id or "plate_1") != first_plate.id:
+                continue
+            ox = float(so.position[0]) - fcx if so.position and len(so.position) >= 2 else 0.0
+            oy = float(so.position[1]) - fcy if so.position and len(so.position) >= 2 else 0.0
+            if not is_local_offset_inside_bed(printer, ox, oy):
+                continue
+            obj_stl = get_scene_object_stl_path(mesh_id, so.object_id)
+            if obj_stl is None:
+                continue
+            raw_obj = load_raw_mesh(obj_stl)
+            tx_obj = apply_transform_to_mesh(
+                raw_obj,
+                printer=printer,
+                scale_percent=scale_percent,
+                rot_x=rot_x,
+                rot_y=rot_y,
+                rot_z=rot_z,
+                scale_x=scale_x,
+                scale_y=scale_y,
+                scale_z=scale_z,
+                offset_x=ox,
+                offset_y=oy,
+                offset_z=offset_z,
+                drop_to_bed=drop_to_bed,
+                copy=False,
+            )
+            first_plate_objs.append(tx_obj)
+        if first_plate_objs:
+            mesh = (
+                first_plate_objs[0]
+                if len(first_plate_objs) == 1
+                else trimesh.util.concatenate(first_plate_objs)
+            )
+        else:
+            mesh = trimesh.Trimesh()
+    elif scene_objects and len(scene_objects) > 0 and mesh_id:
         obj_meshes: list[trimesh.Trimesh] = []
         for sc_obj in scene_objects:
             obj_stl = get_scene_object_stl_path(mesh_id, sc_obj.object_id)
@@ -1938,6 +2173,7 @@ def analyze_model_file(
         detected_filament_colors=detected_filament_colors,
         detected_colors=detected_colors_list,
         scene_objects=scene_objects_list,
+        plates=plates_list,
     )
     if is_3mf and paint_info.get("geometry_only_fast_mode"):
         analysis_res.warnings.insert(

@@ -92,6 +92,23 @@ export interface TranslationSchema {
     styleOrganic: string;
     styleGrid: string;
     styleSnug: string;
+    addPlate: string;
+    slicePlate: string;
+    plateLabel: string;
+    arrangePlate: string;
+    deletePlate: string;
+    lockPlate: string;
+    unlockPlate: string;
+    moveToPlate: string;
+    emptyPlateWarning: string;
+    copyProfileToOtherPlates: string;
+    copiedProfileNotice: string;
+    noSupportsShort: string;
+    noAdhesionShort: string;
+    treeOrganicShort: string;
+    supportsShort: string;
+    raftShort: string;
+    brimShort: string;
     selectAll: string;
     plateInstances: string;
   };
@@ -313,6 +330,23 @@ export const translations: Record<Language, TranslationSchema> = {
       styleOrganic: 'Árbol orgánico',
       styleGrid: 'Rejilla',
       styleSnug: 'Ajustado (Snug)',
+      addPlate: 'Añadir placa',
+      slicePlate: 'Laminar placa',
+      plateLabel: 'Placa',
+      arrangePlate: 'Ordenar placa',
+      deletePlate: 'Eliminar placa',
+      lockPlate: 'Bloquear placa',
+      unlockPlate: 'Desbloquear placa',
+      moveToPlate: 'Mover a placa',
+      emptyPlateWarning: 'La placa seleccionada no tiene objetos para laminar',
+      copyProfileToOtherPlates: 'Copiar perfil a otras placas',
+      copiedProfileNotice: 'Perfil copiado a las demás placas',
+      noSupportsShort: 'Sin soportes',
+      noAdhesionShort: 'Sin balsa',
+      treeOrganicShort: 'Árbol orgánico',
+      supportsShort: 'Con soportes',
+      raftShort: 'Balsa',
+      brimShort: 'Brim',
       selectAll: 'Seleccionar Todo',
       plateInstances: 'Instancias en Plato',
     },
@@ -608,6 +642,23 @@ export const translations: Record<Language, TranslationSchema> = {
       styleOrganic: 'Tree organic',
       styleGrid: 'Grid',
       styleSnug: 'Snug',
+      addPlate: 'Add plate',
+      slicePlate: 'Slice plate',
+      plateLabel: 'Plate',
+      arrangePlate: 'Arrange plate',
+      deletePlate: 'Delete plate',
+      lockPlate: 'Lock plate',
+      unlockPlate: 'Unlock plate',
+      moveToPlate: 'Move to plate',
+      emptyPlateWarning: 'The selected plate has no objects to slice',
+      copyProfileToOtherPlates: 'Copy profile to other plates',
+      copiedProfileNotice: 'Profile copied to other plates',
+      noSupportsShort: 'No supports',
+      noAdhesionShort: 'No adhesion',
+      treeOrganicShort: 'Organic tree',
+      supportsShort: 'Supports',
+      raftShort: 'Raft',
+      brimShort: 'Brim',
       selectAll: 'Select All',
       plateInstances: 'Plate Instances',
     },

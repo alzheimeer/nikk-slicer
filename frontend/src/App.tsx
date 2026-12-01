@@ -62,6 +62,8 @@ import {
   type ModelInstanceTransform,
   type ModelTransform,
   type NozzleDiameter,
+  type PlateItem,
+  type PlateProfile,
   type PrinterId,
   type PrinterInfo,
   type PrintersConfigResponse,
@@ -156,6 +158,8 @@ interface LastSessionData {
   brim_width_mm?: number;
   scene_objects?: SceneObjectTransform[];
   selected_object_ids?: string[];
+  plates?: PlateItem[];
+  active_plate_id?: string;
   support_blockers?: SupportBlockerItem[];
   active_project_id?: string | null;
   active_project_title?: string | null;
@@ -266,6 +270,22 @@ export function App() {
   const [isSplittingObjects, setIsSplittingObjects] = useState(false);
   const [sceneObjects, setSceneObjects] = useState<SceneObjectTransform[]>([]);
   const [selectedObjectIds, setSelectedObjectIds] = useState<string[]>([]);
+  const [plates, setPlates] = useState<PlateItem[]>([
+    { id: 'plate_1', index: 1, name: 'Placa 01', center_offset: [0, 0], locked: false },
+  ]);
+  const [activePlateId, setActivePlateId] = useState<string>('plate_1');
+  const platesRef = useRef<PlateItem[]>(plates);
+  const activePlateIdRef = useRef<string>(activePlateId);
+  const plateGcodeCacheRef = useRef<
+    Record<string, { sliceResult: SliceResponse; gcodeText: string | null }>
+  >({});
+  const isSwitchingPlateProfileRef = useRef<boolean>(false);
+  useEffect(() => {
+    platesRef.current = plates;
+  }, [plates]);
+  useEffect(() => {
+    activePlateIdRef.current = activePlateId;
+  }, [activePlateId]);
   const [autoOrientMsg, setAutoOrientMsg] = useState<string | null>(null);
   const [orientationsData, setOrientationsData] =
     useState<AIOrientationsResponse | null>(null);
@@ -830,6 +850,8 @@ export function App() {
           brim_width_mm: brimWidthMm,
           scene_objects: sceneObjects,
           selected_object_ids: selectedObjectIds,
+          plates,
+          active_plate_id: activePlateId,
           support_blockers: supportBlockers,
           active_project_id: activeProjectId,
           active_project_title: activeProjectTitle,
@@ -854,6 +876,8 @@ export function App() {
     brimWidthMm,
     sceneObjects,
     selectedObjectIds,
+    plates,
+    activePlateId,
     supportBlockers,
   ]);
 
@@ -983,6 +1007,8 @@ export function App() {
       cachedMeshId?: string;
       preserveUserSettings?: boolean;
       sceneObjectsOverride?: SceneObjectTransform[];
+      activePlateIdOverride?: string;
+      platesOverride?: PlateItem[];
     },
   ) => {
     const seq = ++analyzeSeqRef.current;
@@ -992,6 +1018,8 @@ export function App() {
     setSendPrintMsg(null);
     setGcodeText(null);
     const effSceneObjs = options.sceneObjectsOverride ?? sceneObjects;
+    const effActivePlateId = options.activePlateIdOverride ?? activePlateIdRef.current;
+    const effPlates = options.platesOverride ?? platesRef.current;
     try {
       let res: MeshAnalysisResponse;
       try {
@@ -1001,6 +1029,8 @@ export function App() {
           meshId: options.cachedMeshId,
           transform: nextTransform,
           sceneObjects: effSceneObjs.length > 0 ? effSceneObjs : undefined,
+          activePlateId: effActivePlateId,
+          plates: effPlates,
         });
       } catch (cachedErr) {
         if (options.cachedMeshId && stlFile) {
@@ -1009,6 +1039,8 @@ export function App() {
             file: stlFile,
             transform: nextTransform,
             sceneObjects: effSceneObjs.length > 0 ? effSceneObjs : undefined,
+            activePlateId: effActivePlateId,
+            plates: effPlates,
           });
         } else {
           throw cachedErr;
@@ -1020,6 +1052,21 @@ export function App() {
       if (!options.preserveUserSettings) {
         setSupports(res.suggests_supports);
         setAdhesionType(res.suggests_raft ? 'raft' : 'none');
+      }
+
+      if (options.file && res.plates && res.plates.length > 1) {
+        platesRef.current = res.plates;
+        activePlateIdRef.current = res.plates[0].id;
+        setPlates(res.plates);
+        setActivePlateId(res.plates[0].id);
+      } else if (options.file) {
+        const initPlates: PlateItem[] = [
+          { id: 'plate_1', index: 1, name: 'Placa 01', center_offset: [0, 0], locked: false },
+        ];
+        platesRef.current = initPlates;
+        activePlateIdRef.current = 'plate_1';
+        setPlates(initPlates);
+        setActivePlateId('plate_1');
       }
 
       // Al cargar un archivo .3mf nuevo, inicializar mapeo de partes y zonas de color hacia T0..T3
@@ -1430,6 +1477,413 @@ export function App() {
     }
 
     setAutoOrientMsg(data.summary);
+  };
+
+  const computePlateGridOffsets = (count: number): [number, number][] => {
+    if (count <= 1) return [[0, 0]];
+    const pr = printers.find((p) => p.printer_id === selectedPrinterId) ?? null;
+    const bedW = pr?.kinematics === 'delta' ? (pr.diameter_mm ?? 260) : (pr?.bed_mm?.[0] ?? 256);
+    const bedD = pr?.kinematics === 'delta' ? (pr.diameter_mm ?? 260) : (pr?.bed_mm?.[1] ?? 256);
+    const strideX = bedW * 1.25;
+    const strideY = bedD * 1.25;
+    const cols = Math.max(2, Math.ceil(Math.sqrt(count)));
+    return Array.from({ length: count }, (_, idx) => {
+      const row = Math.floor(idx / cols);
+      const col = idx % cols;
+      return [Math.round(col * strideX * 100) / 100, Math.round(-row * strideY * 100) / 100];
+    });
+  };
+
+  const clonePlateProfile = (prof: PlateProfile): PlateProfile => ({
+    ...prof,
+    layer_pauses: [...(prof.layer_pauses || [])],
+    ai_quality_overrides: [...(prof.ai_quality_overrides || [])],
+  });
+
+  const buildCurrentPlateProfile = useCallback(
+    (): PlateProfile => ({
+      lithophane_mode: lithophaneMode,
+      dynamic_profile_id: qualityPreset,
+      specialized_profile_id: specializedProfileId,
+      layer_height: layerHeightOverride,
+      material,
+      nozzle_diameter: nozzleDiameter,
+      high_speed_filament: highSpeedFilament,
+      nozzle_temp_initial: nozzleTempInitial,
+      nozzle_temp: nozzleTemp,
+      bed_temp: bedTemp,
+      supports,
+      support_type: supportType,
+      support_style: supportStyle,
+      support_on_build_plate_only: supportOnBuildPlateOnly,
+      support_z_distance: supportZDistance,
+      support_xy_distance: supportXyDistance,
+      adhesion_type: adhesionType,
+      brim_width_mm: brimWidthMm,
+      infill_density: infillDensityOverride,
+      infill_pattern: 'gyroid',
+      outer_wall_speed: outerWallSpeedOverride,
+      flow_ratio: flowRatioOverride,
+      fuzzy_skin: fuzzySkin,
+      fuzzy_skin_thickness: fuzzySkinThickness,
+      fuzzy_skin_point_distance: fuzzySkinPointDistance,
+      auto_leveling: autoLeveling,
+      enable_timelapse: enableTimelapse,
+      layer_pauses: [...layerPauses],
+      ai_quality_overrides: [...aiQualityOverrides],
+      ai_strategy_label: aiStrategyLabel,
+    }),
+    [
+      lithophaneMode,
+      qualityPreset,
+      specializedProfileId,
+      layerHeightOverride,
+      material,
+      nozzleDiameter,
+      highSpeedFilament,
+      nozzleTempInitial,
+      nozzleTemp,
+      bedTemp,
+      supports,
+      supportType,
+      supportStyle,
+      supportOnBuildPlateOnly,
+      supportZDistance,
+      supportXyDistance,
+      adhesionType,
+      brimWidthMm,
+      infillDensityOverride,
+      outerWallSpeedOverride,
+      flowRatioOverride,
+      fuzzySkin,
+      fuzzySkinThickness,
+      fuzzySkinPointDistance,
+      autoLeveling,
+      enableTimelapse,
+      layerPauses,
+      aiQualityOverrides,
+      aiStrategyLabel,
+    ],
+  );
+
+  const applyPlateProfileToLeftMenu = useCallback((prof: PlateProfile) => {
+    isSwitchingPlateProfileRef.current = true;
+    setLithophaneMode(Boolean(prof.lithophane_mode));
+    if (
+      prof.dynamic_profile_id === 'fino' ||
+      prof.dynamic_profile_id === 'estandar' ||
+      prof.dynamic_profile_id === 'rapido'
+    ) {
+      setQualityPreset(prof.dynamic_profile_id as QualityPreset);
+    }
+    if (prof.specialized_profile_id) {
+      setSpecializedProfileId(prof.specialized_profile_id as typeof specializedProfileId);
+    }
+    setLayerHeightOverride(prof.layer_height ?? null);
+    if (
+      prof.material === 'pla' ||
+      prof.material === 'petg' ||
+      prof.material === 'abs' ||
+      prof.material === 'tpu' ||
+      prof.material === 'pa'
+    ) {
+      setMaterial(prof.material as MaterialType);
+    }
+    if (
+      prof.nozzle_diameter === 0.2 ||
+      prof.nozzle_diameter === 0.4 ||
+      prof.nozzle_diameter === 0.6 ||
+      prof.nozzle_diameter === 0.8
+    ) {
+      setNozzleDiameter(prof.nozzle_diameter);
+    }
+    setHighSpeedFilament(Boolean(prof.high_speed_filament));
+    if (typeof prof.nozzle_temp_initial === 'number') {
+      setNozzleTempInitial(prof.nozzle_temp_initial);
+    }
+    if (typeof prof.nozzle_temp === 'number') setNozzleTemp(prof.nozzle_temp);
+    if (typeof prof.bed_temp === 'number') setBedTemp(prof.bed_temp);
+    setSupports(Boolean(prof.supports));
+    if (prof.support_type === 'tree(auto)' || prof.support_type === 'normal(auto)') {
+      setSupportType(prof.support_type);
+    }
+    setSupportStyle(prof.support_style || 'default');
+    setSupportOnBuildPlateOnly(Boolean(prof.support_on_build_plate_only));
+    if (typeof prof.support_z_distance === 'number') {
+      setSupportZDistance(prof.support_z_distance);
+    }
+    if (typeof prof.support_xy_distance === 'number') {
+      setSupportXyDistance(prof.support_xy_distance);
+    }
+    if (
+      prof.adhesion_type === 'none' ||
+      prof.adhesion_type === 'brim' ||
+      prof.adhesion_type === 'raft'
+    ) {
+      setAdhesionType(prof.adhesion_type);
+    }
+    if (typeof prof.brim_width_mm === 'number') setBrimWidthMm(prof.brim_width_mm);
+    setInfillDensityOverride(prof.infill_density ?? null);
+    setOuterWallSpeedOverride(prof.outer_wall_speed ?? null);
+    setFlowRatioOverride(prof.flow_ratio ?? null);
+    setFuzzySkin(Boolean(prof.fuzzy_skin));
+    if (typeof prof.fuzzy_skin_thickness === 'number') {
+      setFuzzySkinThickness(prof.fuzzy_skin_thickness);
+    }
+    if (typeof prof.fuzzy_skin_point_distance === 'number') {
+      setFuzzySkinPointDistance(prof.fuzzy_skin_point_distance);
+    }
+    setAutoLeveling(Boolean(prof.auto_leveling));
+    setEnableTimelapse(Boolean(prof.enable_timelapse));
+    setLayerPauses(Array.isArray(prof.layer_pauses) ? [...prof.layer_pauses] : []);
+    setAiQualityOverrides(
+      Array.isArray(prof.ai_quality_overrides) ? [...prof.ai_quality_overrides] : [],
+    );
+    setAiStrategyLabel(prof.ai_strategy_label ?? null);
+    window.setTimeout(() => {
+      isSwitchingPlateProfileRef.current = false;
+    }, 0);
+  }, []);
+
+  // Sincronizar cambios del menú lateral izquierdo en tiempo real al perfil de la placa activa
+  useEffect(() => {
+    if (isSwitchingPlateProfileRef.current) return;
+    const curProf = buildCurrentPlateProfile();
+    const curActiveId = activePlateIdRef.current;
+    setPlates((prev) => {
+      const next = prev.map((p) =>
+        p.id === curActiveId ? { ...p, profile: curProf } : p,
+      );
+      platesRef.current = next;
+      return next;
+    });
+  }, [buildCurrentPlateProfile]);
+
+  const handleAddPlate = () => {
+    const curProf = buildCurrentPlateProfile();
+    const curActiveId = activePlateIdRef.current;
+    const nextCount = plates.length + 1;
+    const offsets = computePlateGridOffsets(nextCount);
+    const nextIdx = nextCount;
+    const newId = `plate_${nextIdx}_${Date.now().toString(36).slice(-4)}`;
+    const updated: PlateItem[] = [
+      ...plates.map((p, i) => ({
+        ...p,
+        index: i + 1,
+        center_offset: offsets[i],
+        profile: p.id === curActiveId ? curProf : (p.profile ?? clonePlateProfile(curProf)),
+      })),
+      {
+        id: newId,
+        index: nextIdx,
+        name: `${t.step2.plateLabel} ${String(nextIdx).padStart(2, '0')}`,
+        center_offset: offsets[nextCount - 1],
+        locked: false,
+        profile: clonePlateProfile(curProf),
+      },
+    ];
+    platesRef.current = updated;
+    activePlateIdRef.current = newId;
+    setPlates(updated);
+    setActivePlateId(newId);
+    setSliceResult(null);
+    setGcodeText(null);
+    if (meshId) {
+      void runAnalysis(selectedPrinterId, transform, {
+        cachedMeshId: meshId,
+        preserveUserSettings: true,
+        activePlateIdOverride: newId,
+        platesOverride: updated,
+      });
+    }
+  };
+
+  const handleSelectPlate = (plateId: string) => {
+    const prevId = activePlateIdRef.current;
+    if (prevId !== plateId) {
+      const outgoingProf = buildCurrentPlateProfile();
+      const updated = platesRef.current.map((p) =>
+        p.id === prevId ? { ...p, profile: outgoingProf } : p,
+      );
+      platesRef.current = updated;
+      setPlates(updated);
+      const targetPlate = updated.find((p) => p.id === plateId);
+      if (targetPlate?.profile) {
+        applyPlateProfileToLeftMenu(targetPlate.profile);
+      }
+      const cachedGcode = plateGcodeCacheRef.current[plateId];
+      if (cachedGcode) {
+        setSliceResult(cachedGcode.sliceResult);
+        setGcodeText(cachedGcode.gcodeText);
+      } else {
+        setSliceResult(null);
+        setGcodeText(null);
+      }
+    }
+    activePlateIdRef.current = plateId;
+    setActivePlateId(plateId);
+    if (meshId) {
+      void runAnalysis(selectedPrinterId, transform, {
+        cachedMeshId: meshId,
+        preserveUserSettings: true,
+        activePlateIdOverride: plateId,
+      });
+    }
+  };
+
+  const handleCopyProfileToOtherPlates = () => {
+    const curProf = buildCurrentPlateProfile();
+    const next = platesRef.current.map((p) => ({
+      ...p,
+      profile: clonePlateProfile(curProf),
+    }));
+    platesRef.current = next;
+    setPlates(next);
+    setSendPrintMsg(t.step2.copiedProfileNotice);
+    window.setTimeout(() => setSendPrintMsg(null), 2500);
+  };
+
+  const handleToggleLockPlate = (plateId: string) => {
+    setPlates((prev) =>
+      prev.map((p) => (p.id === plateId ? { ...p, locked: !p.locked } : p)),
+    );
+  };
+
+  const handleDeletePlate = (plateId: string) => {
+    if (plates.length <= 1) return;
+    const removedIdx = plates.findIndex((p) => p.id === plateId);
+    const prevAvailableIdx = Math.max(0, removedIdx - 1);
+    const remaining = plates.filter((p) => p.id !== plateId);
+    const fallbackPlate = remaining[prevAvailableIdx] ?? remaining[0];
+    const removedPlate = plates.find((p) => p.id === plateId);
+    const offsets = computePlateGridOffsets(remaining.length);
+    const reindexed = remaining.map((p, i) => ({
+      ...p,
+      index: i + 1,
+      center_offset: offsets[i],
+    }));
+
+    // Limpieza estricta de memoria: purgar caché de G-code, Soportes IA y selección huérfana del plato eliminado
+    delete plateGcodeCacheRef.current[plateId];
+    const validPlateIds = new Set(reindexed.map((p) => p.id));
+    for (const k of Object.keys(plateGcodeCacheRef.current)) {
+      if (!validPlateIds.has(k)) {
+        delete plateGcodeCacheRef.current[k];
+      }
+    }
+    if (activePlateId === plateId) {
+      setSupportsAIData(null);
+      setSupportsAIError(null);
+    }
+
+    const dx = fallbackPlate.center_offset[0] - (removedPlate?.center_offset[0] ?? 0);
+    const dy = fallbackPlate.center_offset[1] - (removedPlate?.center_offset[1] ?? 0);
+    platesRef.current = reindexed;
+    const nextActivePlate = reindexed[prevAvailableIdx] ?? reindexed[0];
+    if (activePlateId === plateId) {
+      activePlateIdRef.current = nextActivePlate.id;
+      setActivePlateId(nextActivePlate.id);
+      if (nextActivePlate.profile) {
+        applyPlateProfileToLeftMenu(nextActivePlate.profile);
+      }
+      const cachedGcode = plateGcodeCacheRef.current[nextActivePlate.id];
+      if (cachedGcode) {
+        setSliceResult(cachedGcode.sliceResult);
+        setGcodeText(cachedGcode.gcodeText);
+      } else {
+        setSliceResult(null);
+        setGcodeText(null);
+      }
+    }
+    setSelectedObjectIds((prevSel) =>
+      prevSel.filter((id) => sceneObjects.some((o) => o.object_id === id)),
+    );
+    if (sceneObjects.length > 0) {
+      handleChangeSceneObjects(
+        sceneObjects.map((o) =>
+          (o.plate_id || 'plate_1') === plateId
+            ? {
+                ...o,
+                plate_id: fallbackPlate.id,
+                offset_x: Math.round((o.offset_x + dx) * 100) / 100,
+                offset_y: Math.round((o.offset_y + dy) * 100) / 100,
+              }
+            : o,
+        ),
+      );
+    } else if (transform.instances && transform.instances.length > 0) {
+      handleChangeTransform({
+        ...transform,
+        instances: transform.instances.map((it) =>
+          (it.plate_id || 'plate_1') === plateId
+            ? {
+                ...it,
+                plate_id: fallbackPlate.id,
+                offset_x: Math.round((it.offset_x + dx) * 100) / 100,
+                offset_y: Math.round((it.offset_y + dy) * 100) / 100,
+              }
+            : it,
+        ),
+      });
+    }
+    setPlates(reindexed);
+  };
+
+  const handleMoveObjectToPlate = (targetId: string, destPlateId: string) => {
+    const destPlate = plates.find((p) => p.id === destPlateId);
+    if (!destPlate) return;
+    activePlateIdRef.current = destPlate.id;
+    setActivePlateId(destPlate.id);
+    if (sceneObjects.length > 0) {
+      handleChangeSceneObjects(
+        sceneObjects.map((o) => {
+          if (o.object_id !== targetId) return o;
+          const srcPlate = plates.find((p) => p.id === (o.plate_id || 'plate_1'));
+          const dx = destPlate.center_offset[0] - (srcPlate?.center_offset[0] ?? 0);
+          const dy = destPlate.center_offset[1] - (srcPlate?.center_offset[1] ?? 0);
+          return {
+            ...o,
+            plate_id: destPlate.id,
+            offset_x: Math.round((o.offset_x + dx) * 100) / 100,
+            offset_y: Math.round((o.offset_y + dy) * 100) / 100,
+            offset_z: 0,
+            drop_to_bed: true,
+          };
+        }),
+      );
+    } else if (transform.instances && transform.instances.length > 0) {
+      handleChangeTransform({
+        ...transform,
+        instances: transform.instances.map((it) => {
+          if (it.instance_id !== targetId) return it;
+          const srcPlate = plates.find((p) => p.id === (it.plate_id || 'plate_1'));
+          const dx = destPlate.center_offset[0] - (srcPlate?.center_offset[0] ?? 0);
+          const dy = destPlate.center_offset[1] - (srcPlate?.center_offset[1] ?? 0);
+          return {
+            ...it,
+            plate_id: destPlate.id,
+            offset_x: Math.round((it.offset_x + dx) * 100) / 100,
+            offset_y: Math.round((it.offset_y + dy) * 100) / 100,
+            offset_z: 0,
+            drop_to_bed: true,
+          };
+        }),
+      });
+    }
+  };
+
+  const handleSliceActivePlate = () => {
+    const hasObjsOnPlate =
+      sceneObjects.length > 0
+        ? sceneObjects.some((o) => (o.plate_id || 'plate_1') === activePlateId)
+        : (transform.instances && transform.instances.length > 0
+            ? transform.instances.some((it) => (it.plate_id || 'plate_1') === activePlateId)
+            : activePlateId === (plates[0]?.id ?? 'plate_1'));
+    if (!hasObjsOnPlate) {
+      setErrorMsg(t.step2.emptyPlateWarning);
+      return;
+    }
+    void handleSlice();
   };
 
   const sceneAnalyzeTimerRef = useRef<number | null>(null);
@@ -2052,6 +2506,8 @@ export function App() {
           : {}),
       ...(supportBlockers.length > 0 ? { support_blockers: supportBlockers } : {}),
       ...(sceneObjects.length > 0 ? { scene_objects: sceneObjects } : {}),
+      active_plate_id: activePlateId,
+      plates,
       ...(activeProfileId === 'creator5_pro'
         ? {
           extruders_config: extrudersConfig,
@@ -2067,6 +2523,10 @@ export function App() {
     if (res.applied_pauses && res.applied_pauses.length > 0) {
       setLayerPauses(res.applied_pauses);
     }
+    plateGcodeCacheRef.current[activePlateIdRef.current] = {
+      sliceResult: res,
+      gcodeText: rawGcode,
+    };
     return { res, rawGcode };
   };
 
@@ -2174,6 +2634,8 @@ export function App() {
           transform,
           scene_objects: sceneObjects,
           selected_object_ids: selectedObjectIds,
+          plates,
+          active_plate_id: activePlateId,
           support_blockers: supportBlockers,
           supports,
           support_type: supportType,
@@ -2308,6 +2770,12 @@ export function App() {
       if (typeof st.brim_width_mm === 'number') setBrimWidthMm(st.brim_width_mm);
       if (Array.isArray(st.support_blockers)) {
         setSupportBlockers(st.support_blockers as SupportBlockerItem[]);
+      }
+      if (Array.isArray(st.plates) && st.plates.length > 0) {
+        setPlates(st.plates as PlateItem[]);
+      }
+      if (typeof st.active_plate_id === 'string' && st.active_plate_id) {
+        setActivePlateId(st.active_plate_id);
       }
       setActiveProjectId(proj.project_id);
       activeProjectIdRef.current = proj.project_id;
@@ -4602,6 +5070,9 @@ export function App() {
             profileDrawerOpen={profileDrawerOpen}
             onSetProfileDrawerOpen={setProfileDrawerOpen}
             onApplyProfileAndReslice={(ov) => handleSlice(ov)}
+            plates={plates}
+            activePlateId={activePlateId}
+            onCopyProfileToOtherPlates={handleCopyProfileToOtherPlates}
             errorMsg={errorMsg}
             detectedVolumes={printersConfig?.detected_volumes ?? []}
             configuredSdVolume={configuredSdVolume}
@@ -4647,7 +5118,21 @@ export function App() {
             onChangeExternalProjectsOpen={setExternalProjectsOpen}
             sceneObjects={sceneObjects}
             selectedObjectIds={selectedObjectIds}
-            onSelectObjects={setSelectedObjectIds}
+            onSelectObjects={(ids) => {
+              setSelectedObjectIds(ids);
+              if (ids.length === 1) {
+                const targetObj = sceneObjects.find((o) => o.object_id === ids[0]);
+                const targetPid = targetObj?.plate_id || 'plate_1';
+                if (
+                  targetObj &&
+                  targetPid !== 'outside' &&
+                  targetPid !== activePlateIdRef.current &&
+                  platesRef.current.some((p) => p.id === targetPid)
+                ) {
+                  handleSelectPlate(targetPid);
+                }
+              }
+            }}
             onChangeSceneObjects={handleChangeSceneObjects}
             instances={transform.instances}
             onChangeInstances={(next) =>
@@ -4699,6 +5184,7 @@ export function App() {
             isAutoArranging={isAutoArranging}
             hasSlicedProfile={Boolean(sliceResult?.sliced_profile_snapshot ?? slicedProfileSnapshot)}
             onOpenProfileInspector={() => setProfileDrawerOpen(true)}
+            onOpenQuoteCalculator={() => setQuoteCalculatorOpen(true)}
             supportBlockers={supportBlockers}
             onChangeSupportBlockers={setSupportBlockers}
             onFetchLayOnFaces={handleFetchLayOnFaces}
@@ -4709,7 +5195,21 @@ export function App() {
             onRemoveLayerPause={handleRemoveLayerPause}
             sceneObjects={sceneObjects}
             selectedObjectIds={selectedObjectIds}
-            onSelectObjects={setSelectedObjectIds}
+            onSelectObjects={(ids) => {
+              setSelectedObjectIds(ids);
+              if (ids.length === 1) {
+                const targetObj = sceneObjects.find((o) => o.object_id === ids[0]);
+                const targetPid = targetObj?.plate_id || 'plate_1';
+                if (
+                  targetObj &&
+                  targetPid !== 'outside' &&
+                  targetPid !== activePlateIdRef.current &&
+                  platesRef.current.some((p) => p.id === targetPid)
+                ) {
+                  handleSelectPlate(targetPid);
+                }
+              }
+            }}
             onChangeSceneObjects={handleChangeSceneObjects}
             onSplitObjects={handleSplitObjects}
             onMergeObjects={handleMergeObjects}
@@ -4718,6 +5218,15 @@ export function App() {
             isSplittingObjects={isSplittingObjects}
             onImportModels={triggerImportModelsPicker}
             isImportingModels={isImportingModels}
+            plates={plates}
+            activePlateId={activePlateId}
+            onAddPlate={handleAddPlate}
+            onSelectPlate={handleSelectPlate}
+            onDeletePlate={handleDeletePlate}
+            onToggleLockPlate={handleToggleLockPlate}
+            onMoveObjectToPlate={handleMoveObjectToPlate}
+            onSliceActivePlate={handleSliceActivePlate}
+            isSlicing={isSlicing}
             extruderColors={
               activeProfileId === 'creator5_pro'
                 ? [0, 1, 2, 3].map(
@@ -4924,15 +5433,49 @@ export function App() {
                       progress: 55,
                       subtitle: t.projectLoading.step2,
                     });
+                    const restoredPlates =
+                      Array.isArray(sess.plates) && sess.plates.length > 0
+                        ? sess.plates
+                        : [
+                            {
+                              id: 'plate_1',
+                              index: 1,
+                              name: `${t.step2.plateLabel} 01`,
+                              center_offset: [0, 0] as [number, number],
+                              locked: false,
+                            },
+                          ];
+                    const restoredActivePlateId =
+                      typeof sess.active_plate_id === 'string' &&
+                      restoredPlates.some((p) => p.id === sess.active_plate_id)
+                        ? sess.active_plate_id
+                        : restoredPlates[0].id;
+                    platesRef.current = restoredPlates;
+                    activePlateIdRef.current = restoredActivePlateId;
+                    setPlates(restoredPlates);
+                    setActivePlateId(restoredActivePlateId);
+
                     const restoredFile = await fetchCachedMeshFile(sess.mesh_id, sess.file_name);
                     setStlFile(restoredFile);
                     setMeshId(sess.mesh_id);
                     setSliceResult(null);
                     setGcodeText(null);
                     setPendingRestoreSession(null);
+                    if (Array.isArray(sess.scene_objects) && sess.scene_objects.length > 0) {
+                      setSceneObjects(sess.scene_objects);
+                      if (Array.isArray(sess.selected_object_ids)) {
+                        setSelectedObjectIds(sess.selected_object_ids);
+                      }
+                    }
                     await runAnalysis(targetPrinter, nextTx, {
                       cachedMeshId: sess.mesh_id,
                       preserveUserSettings: true,
+                      sceneObjectsOverride:
+                        Array.isArray(sess.scene_objects) && sess.scene_objects.length > 0
+                          ? sess.scene_objects
+                          : undefined,
+                      platesOverride: restoredPlates,
+                      activePlateIdOverride: restoredActivePlateId,
                     });
                     setProjectLoadState({
                       active: true,

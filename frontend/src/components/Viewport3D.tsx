@@ -28,6 +28,7 @@ import {
   ArrowDownToLine,
   Ban,
   Box,
+  Calculator,
   Check,
   Columns3,
   Compass,
@@ -40,6 +41,7 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
+  Lock,
   Maximize2,
   MousePointerClick,
   Move,
@@ -57,6 +59,7 @@ import {
   StepForward,
   Trash2,
   TreePine,
+  Unlock,
   Wand2,
   X,
 } from 'lucide-react';
@@ -71,6 +74,7 @@ import type {
   MultimaterialPartInfo,
   ObjectPrintOverrides,
   OrientationOption,
+  PlateItem,
   PrinterInfo,
   SceneObjectTransform,
   SupportBlockerItem,
@@ -158,6 +162,16 @@ interface Viewport3DProps {
   onOpenProjects?: () => void;
   onImportModels?: () => void;
   isImportingModels?: boolean;
+  plates?: PlateItem[];
+  activePlateId?: string;
+  onAddPlate?: () => void;
+  onSelectPlate?: (plateId: string) => void;
+  onDeletePlate?: (plateId: string) => void;
+  onToggleLockPlate?: (plateId: string) => void;
+  onMoveObjectToPlate?: (targetId: string, destPlateId: string) => void;
+  onSliceActivePlate?: () => void;
+  isSlicing?: boolean;
+  onOpenQuoteCalculator?: () => void;
   onAnalyzeSupportsAI?: () => void;
   isAnalyzingSupportsAI?: boolean;
   supportsAIData?: AnalyzeSupportsAIResponse | null;
@@ -238,7 +252,17 @@ function DeltaCircularGrid({ radius }: { radius: number }) {
   );
 }
 
-function BuildPlate({ printer }: { printer: PrinterInfo | null }) {
+function BuildPlate({
+  printer,
+  centerOffset = [0, 0],
+  isActive = true,
+  onSelect,
+}: {
+  printer: PrinterInfo | null;
+  centerOffset?: [number, number];
+  isActive?: boolean;
+  onSelect?: () => void;
+}) {
   const isDelta = printer?.kinematics === 'delta';
   const radius = (printer?.diameter_mm ?? 260) / 2;
   const bedX = printer?.bed_mm?.[0] ?? 220;
@@ -270,8 +294,17 @@ function BuildPlate({ printer }: { printer: PrinterInfo | null }) {
     };
   }, [boxBedEdges, boxVolumeEdges, deltaVolumeEdges]);
 
+  const ringColor = isActive ? '#10b981' : '#334155';
+  const volColor = isActive ? '#22d3ee' : '#334155';
   return (
-    <group>
+    <group
+      position={[centerOffset[0], 0, -centerOffset[1]]}
+      onClick={(ev) => {
+        if (!onSelect) return;
+        ev.stopPropagation();
+        onSelect();
+      }}
+    >
       {isDelta ? (
         <group>
           <mesh position={[0, -0.9, 0]} receiveShadow>
@@ -280,12 +313,14 @@ function BuildPlate({ printer }: { printer: PrinterInfo | null }) {
           </mesh>
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
             <ringGeometry args={[radius - 1.8, radius, 72]} />
-            <meshBasicMaterial color="#22d3ee" side={THREE.DoubleSide} />
+            <meshBasicMaterial color={ringColor} side={THREE.DoubleSide} />
           </mesh>
           <DeltaCircularGrid radius={radius} />
-          <lineSegments position={[0, height / 2, 0]} geometry={deltaVolumeEdges}>
-            <lineBasicMaterial color="#22d3ee" transparent opacity={0.22} />
-          </lineSegments>
+          {isActive && (
+            <lineSegments position={[0, height / 2, 0]} geometry={deltaVolumeEdges}>
+              <lineBasicMaterial color={volColor} transparent opacity={0.22} />
+            </lineSegments>
+          )}
         </group>
       ) : (
         <group>
@@ -294,11 +329,13 @@ function BuildPlate({ printer }: { printer: PrinterInfo | null }) {
             <meshStandardMaterial color="#172238" roughness={0.55} metalness={0.25} />
           </mesh>
           <lineSegments position={[0, 0.08, 0]} geometry={boxBedEdges}>
-            <lineBasicMaterial color="#22d3ee" />
+            <lineBasicMaterial color={ringColor} />
           </lineSegments>
-          <lineSegments position={[0, height / 2, 0]} geometry={boxVolumeEdges}>
-            <lineBasicMaterial color="#22d3ee" transparent opacity={0.22} />
-          </lineSegments>
+          {isActive && (
+            <lineSegments position={[0, height / 2, 0]} geometry={boxVolumeEdges}>
+              <lineBasicMaterial color={volColor} transparent opacity={0.22} />
+            </lineSegments>
+          )}
           <Grid
             position={[0, 0.03, 0]}
             args={[bedX, bedY]}
@@ -313,7 +350,7 @@ function BuildPlate({ printer }: { printer: PrinterInfo | null }) {
           />
         </group>
       )}
-      <axesHelper args={[35]} />
+      {isActive && <axesHelper args={[35]} />}
     </group>
   );
 }
@@ -2461,6 +2498,16 @@ export function Viewport3D({
   onOpenProjects,
   onImportModels,
   isImportingModels = false,
+  plates = [{ id: 'plate_1', index: 1, name: 'Placa 01', center_offset: [0, 0], locked: false }],
+  activePlateId = 'plate_1',
+  onAddPlate,
+  onSelectPlate,
+  onDeletePlate,
+  onToggleLockPlate,
+  onMoveObjectToPlate,
+  onSliceActivePlate,
+  isSlicing = false,
+  onOpenQuoteCalculator,
   onAnalyzeSupportsAI,
   isAnalyzingSupportsAI = false,
   supportsAIData = null,
@@ -3025,6 +3072,31 @@ export function Viewport3D({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [viewMode, handleTogglePlaySimulation]);
 
+  const resolvePlateIdAtXY = useCallback(
+    (x: number, y: number): string => {
+      for (const pl of plates) {
+        const cx = pl.center_offset?.[0] ?? 0;
+        const cy = pl.center_offset?.[1] ?? 0;
+        const lx = x - cx;
+        const ly = y - cy;
+        if (printer?.kinematics === 'delta' && printer.diameter_mm) {
+          if (Math.hypot(lx, ly) <= printer.diameter_mm / 2 + 0.5) return pl.id;
+        } else if (printer?.bed_mm) {
+          if (
+            Math.abs(lx) <= printer.bed_mm[0] / 2 + 0.5 &&
+            Math.abs(ly) <= printer.bed_mm[1] / 2 + 0.5
+          ) {
+            return pl.id;
+          }
+        } else {
+          return pl.id;
+        }
+      }
+      return 'outside';
+    },
+    [plates, printer],
+  );
+
   const applyGroupMoveDelta = useCallback(
     (dx: number, dy: number, dz = 0) => {
       if (sceneObjects.length === 0 || !onChangeSceneObjects) return;
@@ -3032,10 +3104,13 @@ export function Viewport3D({
       onChangeSceneObjects(
         sceneObjects.map((o) => {
           if (!targetAll && !selectedSet.has(o.object_id)) return o;
+          const nextX = Math.round((o.offset_x + dx) * 10) / 10;
+          const nextY = Math.round((o.offset_y + dy) * 10) / 10;
           return {
             ...o,
-            offset_x: Math.round((o.offset_x + dx) * 10) / 10,
-            offset_y: Math.round((o.offset_y + dy) * 10) / 10,
+            offset_x: nextX,
+            offset_y: nextY,
+            plate_id: resolvePlateIdAtXY(nextX, nextY),
             ...(dz !== 0 && !o.drop_to_bed
               ? { offset_z: Math.max(0, Math.round((o.offset_z + dz) * 10) / 10) }
               : {}),
@@ -3043,7 +3118,7 @@ export function Viewport3D({
         }),
       );
     },
-    [sceneObjects, selectedObjectIds.length, selectedSet, onChangeSceneObjects],
+    [sceneObjects, selectedObjectIds.length, selectedSet, onChangeSceneObjects, resolvePlateIdAtXY],
   );
 
   const applyGroupScaleFactor = useCallback(
@@ -3078,10 +3153,17 @@ export function Viewport3D({
         const targetAll = selectedObjectIds.length === 0;
         const nextObjs = sceneObjects.map((o) => {
           if (!targetAll && !selectedSet.has(o.object_id)) return o;
+          const nextX = patch.offset_x !== undefined ? patch.offset_x : o.offset_x;
+          const nextY = patch.offset_y !== undefined ? patch.offset_y : o.offset_y;
+          const nextPlateId =
+            patch.offset_x !== undefined || patch.offset_y !== undefined
+              ? resolvePlateIdAtXY(nextX, nextY)
+              : o.plate_id;
           return {
             ...o,
             ...(patch.offset_x !== undefined ? { offset_x: patch.offset_x } : {}),
             ...(patch.offset_y !== undefined ? { offset_y: patch.offset_y } : {}),
+            ...(nextPlateId !== undefined ? { plate_id: nextPlateId } : {}),
             ...(patch.offset_z !== undefined ? { offset_z: patch.offset_z } : {}),
             ...(patch.rot_x !== undefined ? { rot_x: patch.rot_x } : {}),
             ...(patch.rot_y !== undefined ? { rot_y: patch.rot_y } : {}),
@@ -3615,6 +3697,19 @@ export function Viewport3D({
                 <span>Z=0 {isAllDropToBed ? 'ON' : 'OFF'}</span>
               </button>
 
+              {onAddPlate && (
+                <button
+                  type="button"
+                  onClick={onAddPlate}
+                  title={t.step2.addPlate}
+                  className="flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <Plus className="h-3 w-3 -ml-0.5" />
+                  <span>{t.step2.addPlate}</span>
+                </button>
+              )}
+
               {onImportModels && (
                 <button
                   type="button"
@@ -3665,14 +3760,32 @@ export function Viewport3D({
                   disabled={isAutoArranging}
                   onClick={() => {
                     if (sceneObjects.length > 1 && onChangeSceneObjects) {
+                      const activePlate =
+                        plates.find((p) => p.id === activePlateId) ?? plates[0];
+                      const [pcx, pcy] = activePlate?.center_offset ?? [0, 0];
+                      const onActivePlate = sceneObjects.filter(
+                        (o) => (o.plate_id || 'plate_1') === activePlateId,
+                      );
+                      const pool = onActivePlate.length > 0 ? onActivePlate : sceneObjects;
                       const useSelection =
                         selectedObjectIds.length >= 2 &&
-                        selectedObjectIds.length < sceneObjects.length;
+                        selectedObjectIds.length < pool.length;
                       const targetSetIds = useSelection
                         ? new Set(selectedObjectIds)
-                        : new Set(sceneObjects.map((o) => o.object_id));
+                        : new Set(pool.map((o) => o.object_id));
+                      const arrangedLocal = arrangeSceneObjectsOnBed(pool, targetSetIds, printer);
+                      const arrangedMap = new Map(
+                        arrangedLocal.map((o) => [
+                          o.object_id,
+                          {
+                            ...o,
+                            offset_x: Math.round((o.offset_x + pcx) * 100) / 100,
+                            offset_y: Math.round((o.offset_y + pcy) * 100) / 100,
+                          },
+                        ]),
+                      );
                       onChangeSceneObjects(
-                        arrangeSceneObjectsOnBed(sceneObjects, targetSetIds, printer),
+                        sceneObjects.map((o) => arrangedMap.get(o.object_id) ?? o),
                       );
                     } else if (onAutoArrange) {
                       void onAutoArrange(instances);
@@ -3777,52 +3890,180 @@ export function Viewport3D({
             </div>
           )}
 
-          {parsedGcode && totalLayers > 0 && (
-            <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-slate-800/90 bg-slate-900/90 p-1 backdrop-blur">
-              <button
-                type="button"
-                onClick={() => setViewMode('stl')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${viewMode === 'stl'
-                  ? 'bg-cyan-500/20 text-cyan-300'
-                  : 'text-slate-400 hover:text-slate-200'
-                  }`}
-              >
-                <Box className="h-3.5 w-3.5" />
-                Vista STL / 3MF
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('gcode')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${viewMode === 'gcode'
-                  ? 'bg-orange-500/20 text-orange-300'
-                  : 'text-slate-400 hover:text-slate-200'
-                  }`}
-              >
-                <Layers className="h-3.5 w-3.5" />
-                Vista de laminado ({totalLayers})
-              </button>
-              <button
-                type="button"
-                disabled={!hasSlicedProfile}
-                onClick={() => {
-                  if (hasSlicedProfile) onOpenProfileInspector?.();
-                }}
-                title={
-                  hasSlicedProfile
-                    ? t.profileInspector.savedBadge
-                    : t.profileInspector.disabledTooltip
-                }
-                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition ${hasSlicedProfile
-                  ? 'text-cyan-200 hover:bg-cyan-500/20'
-                  : 'cursor-not-allowed text-slate-500 opacity-50'
-                  }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>{t.profileInspector.buttonLabel}</span>
-              </button>
-            </div>
-          )}
+          {(stlFile || meshId || sceneObjects.length > 0 || (parsedGcode && totalLayers > 0)) && (() => {
+            const hasGcodeLayers = Boolean(parsedGcode && totalLayers > 0);
+            const activePlateNum = String(
+              plates.find((p) => p.id === activePlateId)?.index ?? 1,
+            ).padStart(2, '0');
+            return (
+              <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-slate-800/90 bg-slate-900/90 p-1 backdrop-blur">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('stl')}
+                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${viewMode === 'stl'
+                    ? 'bg-cyan-500/20 text-cyan-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                >
+                  <Box className="h-3.5 w-3.5" />
+                  Vista STL / 3MF
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasGcodeLayers}
+                  onClick={() => {
+                    if (hasGcodeLayers) setViewMode('gcode');
+                  }}
+                  title={
+                    hasGcodeLayers
+                      ? undefined
+                      : 'Lamina una placa para ver las capas'
+                  }
+                  className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${!hasGcodeLayers
+                    ? 'cursor-not-allowed text-slate-500 opacity-50'
+                    : viewMode === 'gcode'
+                      ? 'bg-orange-500/20 text-orange-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  {hasGcodeLayers
+                    ? `Vista de laminado (${totalLayers})`
+                    : 'Vista de laminado'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenProfileInspector?.()}
+                  title={
+                    hasSlicedProfile
+                      ? t.profileInspector.savedBadge
+                      : t.profileInspector.buttonLabel
+                  }
+                  className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/20"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>{t.profileInspector.buttonLabel}</span>
+                </button>
+                {onSliceActivePlate && viewMode === 'stl' && (() => {
+                  const actPl = plates.find((p) => p.id === activePlateId) ?? plates[0];
+                  const actProf = actPl?.profile;
+                  const profLh =
+                    typeof actProf?.layer_height === 'number'
+                      ? `${actProf.layer_height.toFixed(2)} mm`
+                      : actProf?.dynamic_profile_id === 'calidad'
+                        ? '0.12 mm'
+                        : actProf?.dynamic_profile_id === 'velocidad'
+                          ? '0.28 mm'
+                          : '0.20 mm';
+                  const activePlateHasObjects =
+                    sceneObjects.length > 0
+                      ? sceneObjects.some(
+                          (o) =>
+                            (o.plate_id || 'plate_1') === activePlateId &&
+                            resolvePlateIdAtXY(o.offset_x, o.offset_y) === activePlateId,
+                        )
+                      : instances.length > 0
+                        ? instances.some(
+                            (it) =>
+                              (it.plate_id || 'plate_1') === activePlateId &&
+                              resolvePlateIdAtXY(it.offset_x, it.offset_y) === activePlateId,
+                          )
+                        : activePlateId === (plates[0]?.id ?? 'plate_1');
+                  return (
+                    <div className="ml-1 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isSlicing || !activePlateHasObjects}
+                        onClick={onSliceActivePlate}
+                        title={activePlateHasObjects ? undefined : t.step2.emptyPlateWarning}
+                        className={`flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-bold shadow-sm transition ${
+                          !activePlateHasObjects
+                            ? 'cursor-not-allowed border-slate-700 bg-slate-800/60 text-slate-400 opacity-50'
+                            : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50'
+                        }`}
+                      >
+                        {isSlicing ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {t.step2.slicePlate} ({activePlateNum})
+                        </span>
+                      </button>
+                      {actProf && (
+                        <span className="hidden rounded-md border border-slate-700/80 bg-slate-950/75 px-2 py-0.5 text-[10px] font-medium text-slate-300 xl:inline-block">
+                          {profLh} ·{' '}
+                          {actProf.supports ? t.step2.supportsShort : t.step2.noSupportsShort} ·{' '}
+                          {actProf.adhesion_type === 'raft'
+                            ? t.step2.raftShort
+                            : actProf.adhesion_type === 'brim'
+                              ? t.step2.brimShort
+                              : t.step2.noAdhesionShort}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            );
+          })()}
         </div>
+
+        {/* Barra flotante de gestión multi-placa (01, 02, 03...) */}
+        {stlFile && viewMode === 'stl' && plates.length > 1 && (
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 self-end rounded-xl border border-slate-800/95 bg-slate-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur">
+            {plates.map((pl) => {
+              const isAct = pl.id === activePlateId;
+              const numLabel = String(pl.index).padStart(2, '0');
+              return (
+                <div
+                  key={pl.id}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
+                    isAct
+                      ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                      : 'border-slate-700 bg-slate-950/80 text-slate-300'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectPlate?.(pl.id)}
+                    className="flex items-center gap-1 font-semibold"
+                  >
+                    <span className="rounded bg-emerald-500/30 px-1 font-mono text-[10px] text-emerald-200">
+                      {numLabel}
+                    </span>
+                    <span>{pl.name}</span>
+                  </button>
+                  {onToggleLockPlate && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleLockPlate(pl.id)}
+                      title={pl.locked ? t.step2.unlockPlate : t.step2.lockPlate}
+                      className="text-slate-400 hover:text-amber-300"
+                    >
+                      {pl.locked ? (
+                        <Lock className="h-3 w-3 text-amber-300" />
+                      ) : (
+                        <Unlock className="h-3 w-3" />
+                      )}
+                    </button>
+                  )}
+                  {plates.length > 1 && onDeletePlate && (
+                    <button
+                      type="button"
+                      onClick={() => onDeletePlate(pl.id)}
+                      title={t.step2.deletePlate}
+                      className="text-slate-400 hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Submenú flotante CAD activo (Vista STL / 3MF) */}
         {stlFile && viewMode === 'stl' && activeCadTool && (
@@ -5146,6 +5387,33 @@ export function Viewport3D({
                         <option value="raft">Balsa (Raft 2)</option>
                       </select>
                     </label>
+                    {plates.length > 1 && onMoveObjectToPlate && (
+                      <label className="space-y-0.5 col-span-2">
+                        <span className="block text-[10px] text-slate-400">
+                          {t.step2.moveToPlate}
+                        </span>
+                        <select
+                          value={
+                            (targetSceneObj
+                              ? targetSceneObj.plate_id
+                              : activeInstance?.plate_id) || 'plate_1'
+                          }
+                          onChange={(e) => {
+                            const tid = targetSceneObj
+                              ? targetSceneObj.object_id
+                              : activeInstance?.instance_id;
+                            if (tid) onMoveObjectToPlate(tid, e.target.value);
+                          }}
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
+                        >
+                          {plates.map((pl) => (
+                            <option key={pl.id} value={pl.id}>
+                              {String(pl.index).padStart(2, '0')} · {pl.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                   </div>
                 </div>
               );
@@ -5414,6 +5682,17 @@ export function Viewport3D({
                 </div>
               </div>
             )}
+
+            {onOpenQuoteCalculator && (
+              <button
+                type="button"
+                onClick={onOpenQuoteCalculator}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+              >
+                <Calculator className="h-3.5 w-3.5" />
+                <span>Cotizar · Calculadora de Venta</span>
+              </button>
+            )}
           </div>
 
           {/* Slider vertical de capas en borde derecho */}
@@ -5581,13 +5860,39 @@ export function Viewport3D({
           intensity={viewMode === 'gcode' ? 0.95 : 0.65}
         />
 
-        <BuildPlate printer={printer} />
+        {(viewMode === 'stl' ? plates : [plates.find((p) => p.id === activePlateId) ?? plates[0]]).map((pl) => (
+          <BuildPlate
+            key={pl.id}
+            printer={printer}
+            centerOffset={viewMode === 'stl' ? pl.center_offset : [0, 0]}
+            isActive={pl.id === activePlateId}
+            onSelect={viewMode === 'stl' ? () => onSelectPlate?.(pl.id) : undefined}
+          />
+        ))}
 
         {/* Objetos independientes de .3MF / Dividir Objetos o Instancias STL normales */}
         {sceneObjects.length > 0 &&
           (viewMode === 'stl' || (viewMode === 'gcode' && showGhostMesh)) ? (
           <>
-            {sceneObjects.map((obj) => {
+            {(viewMode === 'gcode'
+              ? (() => {
+                  const actPl = plates.find((p) => p.id === activePlateId) ?? plates[0];
+                  const cx = actPl?.center_offset?.[0] ?? 0;
+                  const cy = actPl?.center_offset?.[1] ?? 0;
+                  return sceneObjects
+                    .filter(
+                      (o) =>
+                        (o.plate_id || 'plate_1') === activePlateId &&
+                        resolvePlateIdAtXY(o.offset_x, o.offset_y) === activePlateId,
+                    )
+                    .map((o) => ({
+                      ...o,
+                      offset_x: o.offset_x - cx,
+                      offset_y: o.offset_y - cy,
+                    }));
+                })()
+              : sceneObjects
+            ).map((obj) => {
               const isSel = selectedSet.has(obj.object_id);
               const isPaintTarget =
                 viewMode === 'stl' &&
@@ -5690,9 +5995,20 @@ export function Viewport3D({
                   onCommitOffset={(patch) => {
                     if (!onChangeSceneObjects) return;
                     onChangeSceneObjects(
-                      sceneObjects.map((o) =>
-                        o.object_id === obj.object_id ? { ...o, ...patch } : o,
-                      ),
+                      sceneObjects.map((o) => {
+                        if (o.object_id !== obj.object_id) return o;
+                        const nextX = patch.offset_x !== undefined ? patch.offset_x : o.offset_x;
+                        const nextY = patch.offset_y !== undefined ? patch.offset_y : o.offset_y;
+                        const nextPlateId =
+                          patch.offset_x !== undefined || patch.offset_y !== undefined
+                            ? resolvePlateIdAtXY(nextX, nextY)
+                            : o.plate_id;
+                        return {
+                          ...o,
+                          ...patch,
+                          ...(nextPlateId !== undefined ? { plate_id: nextPlateId } : {}),
+                        };
+                      }),
                     );
                   }}
                   onDraggingChange={setIsDraggingGizmo}
@@ -5713,7 +6029,25 @@ export function Viewport3D({
         ) : (
           loadedModel &&
           (viewMode === 'stl' || (viewMode === 'gcode' && showGhostMesh)) &&
-          instances.map((inst, idx) => (
+          (viewMode === 'gcode'
+            ? (() => {
+                const actPl = plates.find((p) => p.id === activePlateId) ?? plates[0];
+                const cx = actPl?.center_offset?.[0] ?? 0;
+                const cy = actPl?.center_offset?.[1] ?? 0;
+                return instances
+                  .filter(
+                    (it) =>
+                      (it.plate_id || 'plate_1') === activePlateId &&
+                      resolvePlateIdAtXY(it.offset_x, it.offset_y) === activePlateId,
+                  )
+                  .map((it) => ({
+                    ...it,
+                    offset_x: it.offset_x - cx,
+                    offset_y: it.offset_y - cy,
+                  }));
+              })()
+            : instances
+          ).map((inst, idx) => (
             <SingleInstancePreview
               key={inst.instance_id}
               loaded={loadedModel}

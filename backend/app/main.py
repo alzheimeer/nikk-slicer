@@ -147,6 +147,7 @@ from app.core.mesh_analyzer import (
     get_or_build_preview_stl,
     import_models_to_plate,
     inject_support_blockers_into_3mf,
+    is_local_offset_inside_bed,
     load_and_transform_mesh,
     merge_selected_scene_objects,
     prepare_painted_3mf_for_slicer,
@@ -177,6 +178,7 @@ from app.models.schemas import (
     AutoArrangeResponse,
     AutoOrientResponse,
     CutMeshResponse,
+    DimensionsMM,
     ExportSelectionRequest,
     ExtruderSlotConfig,
     ImportToPlateResponse,
@@ -188,6 +190,7 @@ from app.models.schemas import (
     MergeSceneObjectsResponse,
     MeshAnalysisResponse,
     ModelInstanceTransform,
+    PlateItem,
     PostPrintCompendium,
     PrinterControlRequest,
     PrinterFileActionRequest,
@@ -552,12 +555,22 @@ def analyze_mesh_endpoint(
     drop_to_bed: bool = Form(True),
     instances_json: str | None = Form(None),
     scene_objects_json: str | None = Form(None),
+    active_plate_id: str | None = Form(None),
+    plates_json: str | None = Form(None),
     file: UploadFile | None = File(None),
 ) -> MeshAnalysisResponse:
     """Guarda/reutiliza la malla (.stl/.3mf) en caché, aplica transformaciones CAD y analiza volumen."""
     printer = _resolve_printer_or_400(printer_id)
     resolved_id, cached_path = _resolve_cached_stl(file, mesh_id)
     parsed_instances = _parse_instances_json(instances_json)
+    parsed_plates: list[PlateItem] = []
+    if plates_json:
+        try:
+            raw_plates = json.loads(plates_json)
+            if isinstance(raw_plates, list):
+                parsed_plates = [PlateItem(**p) for p in raw_plates if isinstance(p, dict)]
+        except Exception:
+            parsed_plates = []
     parsed_scene_objects: list[SceneObjectTransform] = []
     if scene_objects_json:
         try:
@@ -567,6 +580,74 @@ def analyze_mesh_endpoint(
         except Exception:
             parsed_scene_objects = []
     try:
+        if active_plate_id:
+            cx, cy = 0.0, 0.0
+            for pl in parsed_plates:
+                if pl.id == active_plate_id and len(pl.center_offset) >= 2:
+                    cx, cy = float(pl.center_offset[0]), float(pl.center_offset[1])
+                    break
+            if parsed_scene_objects:
+                parsed_scene_objects = [
+                    o.model_copy(
+                        update={
+                            "offset_x": round(float(o.offset_x) - cx, 3),
+                            "offset_y": round(float(o.offset_y) - cy, 3),
+                        }
+                    )
+                    for o in parsed_scene_objects
+                    if (o.plate_id or "plate_1") == active_plate_id
+                    and is_local_offset_inside_bed(
+                        printer, float(o.offset_x) - cx, float(o.offset_y) - cy
+                    )
+                ]
+                if not parsed_scene_objects:
+                    return MeshAnalysisResponse(
+                        mesh_id=resolved_id,
+                        file_format="3mf" if cached_path.suffix.lower() == ".3mf" else "stl",
+                        fits_in_volume=True,
+                        dimensions_mm=DimensionsMM(x=0.0, y=0.0, z=0.0),
+                        triangle_count=0,
+                        is_watertight=True,
+                        overhang_ratio=0.0,
+                        suggests_supports=False,
+                        base_contact_area_mm2=0.0,
+                        suggests_raft=False,
+                        recommended_scale_percent=round(scale_percent, 1),
+                        plates=parsed_plates,
+                        warnings=["La placa seleccionada no tiene objetos dentro de la cama."],
+                    )
+            elif parsed_instances:
+                parsed_instances = [
+                    inst.model_copy(
+                        update={
+                            "offset_x": round(float(inst.offset_x) - cx, 3),
+                            "offset_y": round(float(inst.offset_y) - cy, 3),
+                        }
+                    )
+                    for inst in parsed_instances
+                    if (inst.plate_id or "plate_1") == active_plate_id
+                    and is_local_offset_inside_bed(
+                        printer, float(inst.offset_x) - cx, float(inst.offset_y) - cy
+                    )
+                ]
+                if not parsed_instances:
+                    return MeshAnalysisResponse(
+                        mesh_id=resolved_id,
+                        file_format="3mf" if cached_path.suffix.lower() == ".3mf" else "stl",
+                        fits_in_volume=True,
+                        dimensions_mm=DimensionsMM(x=0.0, y=0.0, z=0.0),
+                        triangle_count=0,
+                        is_watertight=True,
+                        overhang_ratio=0.0,
+                        suggests_supports=False,
+                        base_contact_area_mm2=0.0,
+                        suggests_raft=False,
+                        recommended_scale_percent=round(scale_percent, 1),
+                        plates=parsed_plates,
+                        warnings=["La placa seleccionada no tiene objetos dentro de la cama."],
+                    )
+                offset_x = parsed_instances[0].offset_x
+                offset_y = parsed_instances[0].offset_y
         return analyze_model_file(
             cached_path,
             printer,
@@ -1110,12 +1191,119 @@ def _persist_snapshot_sidecar(
     return sidecar_path
 
 
+def _filter_and_normalize_active_plate(req: SliceRequest, printer: PrinterConfig) -> SliceRequest:
+    """Filtra únicamente los objetos/instancias de `active_plate_id` dentro de la cama y los normaliza a `(0, 0)`."""
+    if not req.active_plate_id:
+        return req
+    active_pid = req.active_plate_id
+    cx, cy = 0.0, 0.0
+    for pl in req.plates or []:
+        if pl.id == active_pid:
+            if len(pl.center_offset) >= 2:
+                cx = float(pl.center_offset[0])
+                cy = float(pl.center_offset[1])
+            if pl.profile is not None:
+                prof = pl.profile
+                prof_updates: dict[str, Any] = {
+                    "lithophane_mode": prof.lithophane_mode,
+                    "supports": prof.supports,
+                    "support_type": prof.support_type,
+                    "support_style": prof.support_style,
+                    "support_on_build_plate_only": prof.support_on_build_plate_only,
+                    "adhesion_type": prof.adhesion_type,
+                    "brim_width_mm": prof.brim_width_mm,
+                    "fuzzy_skin": prof.fuzzy_skin,
+                    "fuzzy_skin_thickness": prof.fuzzy_skin_thickness,
+                    "fuzzy_skin_point_distance": prof.fuzzy_skin_point_distance,
+                    "auto_leveling": prof.auto_leveling,
+                    "enable_timelapse": prof.enable_timelapse,
+                }
+                if prof.layer_height is not None:
+                    prof_updates["layer_height_override"] = prof.layer_height
+                if prof.infill_density is not None:
+                    prof_updates["infill_density_override"] = prof.infill_density
+                if prof.outer_wall_speed is not None:
+                    prof_updates["outer_wall_speed_override"] = prof.outer_wall_speed
+                if prof.flow_ratio is not None:
+                    prof_updates["flow_ratio_override"] = prof.flow_ratio
+                if prof.nozzle_temp_initial is not None:
+                    prof_updates["nozzle_temp_initial"] = prof.nozzle_temp_initial
+                if prof.nozzle_temp is not None:
+                    prof_updates["nozzle_temp"] = prof.nozzle_temp
+                if prof.bed_temp is not None:
+                    prof_updates["bed_temp"] = prof.bed_temp
+                if prof.support_z_distance is not None:
+                    prof_updates["support_z_distance"] = prof.support_z_distance
+                if prof.support_xy_distance is not None:
+                    prof_updates["support_xy_distance"] = prof.support_xy_distance
+                if prof.ai_quality_overrides:
+                    prof_updates["quality_overrides"] = prof.ai_quality_overrides
+                valid_updates = {k: v for k, v in prof_updates.items() if hasattr(req, k)}
+                if valid_updates:
+                    req = req.model_copy(update=valid_updates)
+            break
+
+    if req.scene_objects:
+        filtered_objs = [
+            o
+            for o in req.scene_objects
+            if (o.plate_id or "plate_1") == active_pid
+            and is_local_offset_inside_bed(printer, float(o.offset_x) - cx, float(o.offset_y) - cy)
+        ]
+        if not filtered_objs:
+            raise HTTPException(
+                status_code=400,
+                detail="La placa seleccionada no tiene objetos dentro de la cama para laminar.",
+            )
+        norm_objs = [
+            o.model_copy(
+                update={
+                    "offset_x": round(float(o.offset_x) - cx, 3),
+                    "offset_y": round(float(o.offset_y) - cy, 3),
+                }
+            )
+            for o in filtered_objs
+        ]
+        return req.model_copy(update={"scene_objects": norm_objs})
+
+    if req.instances:
+        filtered_insts = [
+            inst
+            for inst in req.instances
+            if (inst.plate_id or "plate_1") == active_pid
+            and is_local_offset_inside_bed(printer, float(inst.offset_x) - cx, float(inst.offset_y) - cy)
+        ]
+        if not filtered_insts:
+            raise HTTPException(
+                status_code=400,
+                detail="La placa seleccionada no tiene objetos dentro de la cama para laminar.",
+            )
+        norm_insts = [
+            inst.model_copy(
+                update={
+                    "offset_x": round(float(inst.offset_x) - cx, 3),
+                    "offset_y": round(float(inst.offset_y) - cy, 3),
+                }
+            )
+            for inst in filtered_insts
+        ]
+        return req.model_copy(
+            update={
+                "instances": norm_insts,
+                "offset_x": norm_insts[0].offset_x,
+                "offset_y": norm_insts[0].offset_y,
+            }
+        )
+    return req
+
+
 def _execute_slice_job_sync(
     req: SliceRequest,
     printer: PrinterConfig,
     cached_path: Path,
     resolved_id: str,
 ) -> SliceResponse:
+    req = _filter_and_normalize_active_plate(req, printer)
     job_id = uuid.uuid4().hex[:12]
     job_dir = TEMP_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -1676,6 +1864,8 @@ async def slice_endpoint(
     offset_z: float = Form(0.0),
     drop_to_bed: bool = Form(True),
     instances_json: str | None = Form(None),
+    active_plate_id: str | None = Form(None),
+    plates_json: str | None = Form(None),
     extruders_config_json: str | None = Form(None),
     model_extruder: int = Form(0),
     support_extruder: int = Form(0),
@@ -1778,6 +1968,14 @@ async def slice_endpoint(
             ) from exc
 
     parsed_instances = _parse_instances_json(instances_json)
+    parsed_plates: list[PlateItem] = []
+    if plates_json:
+        try:
+            raw_plates = json.loads(plates_json)
+            if isinstance(raw_plates, list):
+                parsed_plates = [PlateItem(**p) for p in raw_plates if isinstance(p, dict)]
+        except Exception:
+            parsed_plates = []
     clean_rx, clean_ry, clean_rz = sanitize_euler_rotation(rot_x, rot_y, rot_z)
     eff_material: MaterialType = "pla" if lithophane_mode else material
     eff_supports = False if lithophane_mode else supports
@@ -1832,6 +2030,8 @@ async def slice_endpoint(
             offset_z=offset_z,
             drop_to_bed=drop_to_bed,
             instances=parsed_instances,
+            active_plate_id=active_plate_id,
+            plates=parsed_plates,
             extruders_config=parsed_extruders,
             model_extruder=model_extruder,
             support_extruder=support_extruder,

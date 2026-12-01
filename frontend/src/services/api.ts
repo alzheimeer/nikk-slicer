@@ -49,6 +49,48 @@ export interface ObjectPrintOverrides {
   raft_layers?: number;
 }
 
+export interface PlateProfile {
+  lithophane_mode: boolean;
+  dynamic_profile_id: string;
+  specialized_profile_id: string;
+  layer_height: number | null;
+  material: string;
+  nozzle_diameter: number;
+  high_speed_filament: boolean;
+  nozzle_temp_initial: number | null;
+  nozzle_temp: number | null;
+  bed_temp: number | null;
+  supports: boolean;
+  support_type: string;
+  support_style: string;
+  support_on_build_plate_only: boolean;
+  support_z_distance: number | null;
+  support_xy_distance: number | null;
+  adhesion_type: string;
+  brim_width_mm: number;
+  infill_density: number | null;
+  infill_pattern: string;
+  outer_wall_speed: number | null;
+  flow_ratio: number | null;
+  fuzzy_skin: boolean;
+  fuzzy_skin_thickness: number;
+  fuzzy_skin_point_distance: number;
+  auto_leveling: boolean;
+  enable_timelapse: boolean;
+  layer_pauses: LayerPauseItem[];
+  ai_quality_overrides: string[];
+  ai_strategy_label: string | null;
+}
+
+export interface PlateItem {
+  id: string;
+  index: number;
+  name: string;
+  center_offset: [number, number];
+  locked: boolean;
+  profile?: PlateProfile | null;
+}
+
 export interface ModelInstanceTransform {
   instance_id: string;
   offset_x: number;
@@ -62,6 +104,7 @@ export interface ModelInstanceTransform {
   rot_y: number;
   rot_z: number;
   drop_to_bed: boolean;
+  plate_id?: string;
   overrides?: ObjectPrintOverrides;
   support_paint_map?: SupportPaintMap;
   support_paint_mode?: SupportPaintMode;
@@ -204,6 +247,7 @@ export interface MeshAnalysisResponse {
   is_multicolor?: boolean;
   extruder_triangle_percentages?: Record<string, number>;
   detected_filament_colors?: string[];
+  plates?: PlateItem[];
   detected_colors?: DetectedColorInfo[];
   scene_objects?: SceneObjectInfo[];
   warnings: string[];
@@ -219,6 +263,7 @@ export interface SceneObjectInfo {
   rotation: [number, number, number];
   scale: [number, number, number];
   dimensions_mm: [number, number, number];
+  plate_id?: string;
 }
 
 export interface SceneObjectTransform {
@@ -239,6 +284,7 @@ export interface SceneObjectTransform {
   scale_z?: number | null;
   drop_to_bed: boolean;
   dimensions_mm: [number, number, number];
+  plate_id?: string;
   overrides?: ObjectPrintOverrides;
   support_paint_map?: SupportPaintMap;
   support_paint_mode?: SupportPaintMode;
@@ -327,6 +373,8 @@ export interface SlicePayload {
   supports: boolean;
   support_type: SupportType;
   support_style?: string;
+  active_plate_id?: string;
+  plates?: PlateItem[];
   support_on_build_plate_only: boolean;
   support_z_distance: number;
   support_xy_distance?: number;
@@ -432,6 +480,8 @@ export interface SlicedProfileSnapshot {
     enable_support: boolean;
     support_type: string;
     support_style?: string;
+  active_plate_id?: string;
+  plates?: PlateItem[];
     support_threshold_angle: number;
     support_top_z_distance: number;
     support_bottom_z_distance: number;
@@ -535,6 +585,8 @@ export interface AIRecommendResponse {
   supports: boolean;
   support_type: SupportType;
   support_style?: string;
+  active_plate_id?: string;
+  plates?: PlateItem[];
   support_on_build_plate_only: boolean;
   support_z_distance: number;
   support_xy_distance?: number;
@@ -571,6 +623,8 @@ export interface AISupportOrientResponse {
   badge_label: string;
   support_type: SupportType;
   support_style?: string;
+  active_plate_id?: string;
+  plates?: PlateItem[];
   support_on_build_plate_only: boolean;
   support_z_distance: number;
   support_xy_distance?: number;
@@ -859,7 +913,13 @@ export async function analyzeMesh({
   meshId,
   transform,
   sceneObjects,
-}: AnalyzeMeshParams & { sceneObjects?: SceneObjectTransform[] }): Promise<MeshAnalysisResponse> {
+  activePlateId,
+  plates,
+}: AnalyzeMeshParams & {
+  sceneObjects?: SceneObjectTransform[];
+  activePlateId?: string;
+  plates?: PlateItem[];
+}): Promise<MeshAnalysisResponse> {
   const form = new FormData();
   form.append('printer_id', printerId);
   if (meshId) {
@@ -885,6 +945,12 @@ export async function analyzeMesh({
   }
   if (sceneObjects && sceneObjects.length > 0) {
     form.append('scene_objects_json', JSON.stringify(sceneObjects));
+  }
+  if (activePlateId) {
+    form.append('active_plate_id', activePlateId);
+  }
+  if (plates && plates.length > 0) {
+    form.append('plates_json', JSON.stringify(plates));
   }
 
   const res = await fetch(`${API_BASE_URL}/analyze-mesh`, {
@@ -1385,6 +1451,8 @@ export interface AIOptimizeSliceResponse {
   supports_required: boolean;
   support_type: SupportType;
   support_style?: string;
+  active_plate_id?: string;
+  plates?: PlateItem[];
   support_on_build_plate_only: boolean;
   support_z_distance: number;
   support_xy_distance: number;
@@ -1711,6 +1779,12 @@ export async function sliceModel(
   }
   if (payload.support_blockers && payload.support_blockers.length > 0) {
     form.append('support_blockers_json', JSON.stringify(payload.support_blockers));
+  }
+  if (payload.active_plate_id) {
+    form.append('active_plate_id', payload.active_plate_id);
+  }
+  if (payload.plates && payload.plates.length > 0) {
+    form.append('plates_json', JSON.stringify(payload.plates));
   }
 
   const res = await fetchWithTimeout(

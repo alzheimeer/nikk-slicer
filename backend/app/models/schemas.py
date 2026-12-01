@@ -60,6 +60,52 @@ class DetectedColorInfo(BaseModel):
     suggested_slot: int = 0
 
 
+class PlateProfile(BaseModel):
+    """Perfil de laminado independiente encapsulado en cada placa."""
+
+    lithophane_mode: bool = False
+    dynamic_profile_id: str = "estandar"
+    specialized_profile_id: str = "none"
+    layer_height: float | None = None
+    material: str = "petg"
+    nozzle_diameter: float = 0.4
+    high_speed_filament: bool = False
+    nozzle_temp_initial: int | None = None
+    nozzle_temp: int | None = None
+    bed_temp: int | None = None
+    supports: bool = False
+    support_type: str = "tree(auto)"
+    support_style: str = "default"
+    support_on_build_plate_only: bool = True
+    support_z_distance: float | None = None
+    support_xy_distance: float | None = None
+    adhesion_type: str = "none"
+    brim_width_mm: float = 6.0
+    infill_density: int | None = None
+    infill_pattern: str = "gyroid"
+    outer_wall_speed: float | None = None
+    flow_ratio: float | None = None
+    fuzzy_skin: bool = False
+    fuzzy_skin_thickness: float = 0.25
+    fuzzy_skin_point_distance: float = 0.4
+    auto_leveling: bool = False
+    enable_timelapse: bool = False
+    layer_pauses: list[dict[str, Any]] = Field(default_factory=list)
+    ai_quality_overrides: list[str] = Field(default_factory=list)
+    ai_strategy_label: str | None = None
+
+
+class PlateItem(BaseModel):
+    """Cama / placa lógica en el entorno multi-placa (`PartPlateList`)."""
+
+    id: str = "plate_1"
+    index: int = 1
+    name: str = "Placa 01"
+    center_offset: list[float] = Field(default_factory=lambda: [0.0, 0.0])
+    locked: bool = False
+    profile: PlateProfile | None = None
+
+
 class SceneObjectInfo(BaseModel):
     """Objeto independiente extraído de un `.3mf` o dividido con `split`."""
 
@@ -72,6 +118,7 @@ class SceneObjectInfo(BaseModel):
     rotation: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     scale: list[float] = Field(default_factory=lambda: [100.0, 100.0, 100.0])
     dimensions_mm: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    plate_id: str = "plate_1"
 
 
 class SplitObjectsResponse(BaseModel):
@@ -108,6 +155,7 @@ class MeshAnalysisResponse(BaseModel):
     is_multicolor: bool = False
     extruder_triangle_percentages: dict[str, float] = Field(default_factory=dict)
     detected_filament_colors: list[str] = Field(default_factory=list)
+    plates: list[PlateItem] = Field(default_factory=list)
     detected_colors: list[DetectedColorInfo] = Field(default_factory=list)
     scene_objects: list[SceneObjectInfo] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -160,6 +208,7 @@ class ModelInstanceTransform(BaseModel):
     rot_y: float = 0.0
     rot_z: float = 0.0
     drop_to_bed: bool = True
+    plate_id: str = "plate_1"
     overrides: ObjectPrintOverrides | None = None
     support_paint_map: dict[int, int] | None = None
     support_paint_mode: Literal["auto", "enforcers_only"] = "auto"
@@ -269,6 +318,8 @@ class SliceRequest(BaseModel):
     support_xy_distance: float | None = Field(default=None, ge=0.1, le=2.0)
     adhesion_type: AdhesionType = "none"
     brim_width_mm: float = Field(default=6.0, ge=0.0, le=20.0)
+    active_plate_id: str | None = None
+    plates: list[PlateItem] = Field(default_factory=list)
     chamber_temp_target: int | None = Field(default=None, ge=25, le=55)
     layer_height_override: float | None = Field(default=None, ge=0.08, le=0.36)
     outer_wall_speed_override: int | None = Field(default=None, ge=15, le=400)
@@ -328,6 +379,7 @@ class SceneObjectTransform(BaseModel):
     scale_y: float | None = None
     scale_z: float | None = None
     drop_to_bed: bool = True
+    plate_id: str = "plate_1"
     dimensions_mm: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     overrides: ObjectPrintOverrides | None = None
     support_paint_map: dict[int, int] | None = None

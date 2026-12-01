@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { GlobalProcessingOverlay, type ProcessingOverlayMode } from './GlobalProcessingOverlay';
-import type { PrinterQuickProbeResponse, UploadProgressResponse } from '../services/api';
+import type { PlateItem, PrinterQuickProbeResponse, UploadProgressResponse } from '../services/api';
 import { ProfileInspectorDrawer } from './ProfileInspectorDrawer';
 import {
   PRINTER_WATTS,
@@ -648,6 +648,9 @@ interface SlicerWizardProps {
   onChangeSceneObjects?: (next: SceneObjectTransform[]) => void;
   instances?: ModelInstanceTransform[];
   onChangeInstances?: (next: ModelInstanceTransform[]) => void;
+  plates?: PlateItem[];
+  activePlateId?: string;
+  onCopyProfileToOtherPlates?: () => void;
 }
 
 const COLOR_PRESETS: Array<{ name: string; hex: string }> = [
@@ -783,6 +786,9 @@ export function SlicerWizard({
   onChangeModelExtruder,
   supportExtruder,
   onChangeSupportExtruder,
+  plates = [],
+  activePlateId = 'plate_1',
+  onCopyProfileToOtherPlates,
   zColorRanges,
   onChangeZColorRanges,
   partExtruderMap,
@@ -1543,7 +1549,9 @@ export function SlicerWizard({
             className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-3 text-center transition ${
               isDragging
                 ? 'border-cyan-400 bg-cyan-500/10'
-                : 'border-slate-700 bg-slate-950/50 hover:border-slate-500'
+                : stlFile
+                  ? 'border-blue-500 bg-blue-500/5 hover:border-blue-400'
+                  : 'border-rose-500 bg-rose-500/5 hover:border-rose-400'
             }`}
           >
             <FileUp className="mb-1.5 h-5 w-5 text-cyan-400" />
@@ -1725,6 +1733,38 @@ export function SlicerWizard({
           </div>
 
           {/* Interruptor dedicado: Modo Litofanía (Alta Definición a Contraluz) */}
+          {plates.length > 0 && (() => {
+            const actPl = plates.find((p) => p.id === activePlateId) ?? plates[0];
+            const plateNum = String(actPl?.index ?? 1).padStart(2, '0');
+            const supSummary = !supports
+              ? t.step2.noSupportsShort
+              : supportType === 'tree(auto)' && (supportStyle === 'organic' || supportStyle === 'default')
+                ? t.step2.treeOrganicShort
+                : t.step2.supportsShort;
+            const adhSummary =
+              adhesionType === 'raft'
+                ? t.step2.raftShort
+                : adhesionType === 'brim'
+                  ? t.step2.brimShort
+                  : t.step2.noAdhesionShort;
+            return (
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px]">
+                <span className="font-semibold text-emerald-200">
+                  {t.step2.plateLabel} {plateNum} · {sliderLayerHeight.toFixed(2)} mm · {supSummary} · {adhSummary}
+                </span>
+                {plates.length > 1 && onCopyProfileToOtherPlates && (
+                  <button
+                    type="button"
+                    onClick={onCopyProfileToOtherPlates}
+                    className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200 transition hover:bg-emerald-500/30"
+                  >
+                    {t.step2.copyProfileToOtherPlates}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           <div
             className={`mb-2.5 rounded-xl border p-2.5 transition ${
               lithophaneMode

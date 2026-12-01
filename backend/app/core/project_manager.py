@@ -107,6 +107,18 @@ def save_full_project(
         gcode_rel = dest_gcode.name
 
     next_state = state if state is not None else existing.get("state", {})
+    if isinstance(next_state, dict) and isinstance(next_state.get("plates"), list):
+        active_plate_ids = {
+            str(p.get("id"))
+            for p in next_state["plates"]
+            if isinstance(p, dict) and p.get("id")
+        }
+        if active_plate_ids:
+            for cache_key in ("plate_gcode_cache", "plate_profiles", "plate_supports_ai"):
+                if isinstance(next_state.get(cache_key), dict):
+                    next_state[cache_key] = {
+                        k: v for k, v in next_state[cache_key].items() if k in active_plate_ids
+                    }
     snap = next_state.get("sliced_profile_snapshot") if isinstance(next_state, dict) else None
     if snap is None and job_id:
         snap_src = TEMP_DIR / _sanitize_project_id(job_id) / "sliced_profile_snapshot.json"
