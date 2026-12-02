@@ -47,7 +47,7 @@ _THREEMF_SCENE_OBJS_CACHE: OrderedDict[
 ] = OrderedDict()
 _RAW_MESH_CACHE: OrderedDict[tuple[str, int, int], trimesh.Trimesh] = OrderedDict()
 _RAW_MESH_CACHE_MAX = 4
-_HEAVY_3MF_XML_BYTES = 20 * 1024 * 1024
+_HEAVY_3MF_XML_BYTES = 200 * 1024 * 1024
 _HEAVY_STL_BYTES = 20 * 1024 * 1024
 
 
@@ -1159,7 +1159,10 @@ def prepare_painted_3mf_for_slicer(
     ]
     next_oid = 1
     build_ids: list[int] = []
-    settings_parts: list[tuple[int, str]] = []
+    settings_chunks: list[str] = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        "<config>",
+    ]
 
     for inst_idx, inst in enumerate(eff_instances, start=1):
         sx, sy, sz = _resolve_scale_vec(
@@ -1200,14 +1203,14 @@ def prepare_painted_3mf_for_slicer(
             dtype=np.float64,
         )
 
+        inst_parts: list[tuple[int, str]] = []
         for pname, v_tx, tri_rows in transformed_parts:
             oid = next_oid
             next_oid += 1
-            build_ids.append(oid)
             v_final = v_tx + shift
             part_label = pname if len(eff_instances) == 1 else f"{pname}_{inst_idx}"
             safe_name = xml_escape(part_label, {'"': "&quot;", "'": "&apos;"})
-            settings_parts.append((oid, safe_name))
+            inst_parts.append((oid, safe_name))
 
             v_lines = [
                 f'     <vertex x="{vx:.5f}" y="{vy:.5f}" z="{vz:.5f}"/>'
@@ -1233,26 +1236,48 @@ def prepare_painted_3mf_for_slicer(
             model_chunks.append("   </mesh>")
             model_chunks.append("  </object>")
 
+        if len(inst_parts) > 1:
+            asm_oid = next_oid
+            next_oid += 1
+            build_ids.append(asm_oid)
+            model_chunks.append(f'  <object id="{asm_oid}" name="Assembly_{inst_idx}" type="model">')
+            model_chunks.append("   <components>")
+            for p_oid, _ in inst_parts:
+                model_chunks.append(
+                    f'    <component objectid="{p_oid}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+                )
+            model_chunks.append("   </components>")
+            model_chunks.append("  </object>")
+            settings_chunks.extend([
+                f' <object id="{asm_oid}">',
+                f'  <metadata key="name" value="Assembly_{inst_idx}"/>',
+            ])
+            for p_oid, safe_name in inst_parts:
+                settings_chunks.extend([
+                    f'  <part id="{p_oid}" subtype="normal_part">',
+                    f'   <metadata key="name" value="{safe_name}"/>',
+                    '   <metadata key="extruder" value="1"/>',
+                    "  </part>",
+                ])
+            settings_chunks.append(" </object>")
+        elif inst_parts:
+            oid, safe_name = inst_parts[0]
+            build_ids.append(oid)
+            settings_chunks.extend([
+                f' <object id="{oid}">',
+                f'  <metadata key="name" value="{safe_name}"/>',
+                f'  <part id="{oid}" subtype="normal_part">',
+                f'   <metadata key="name" value="{safe_name}"/>',
+                '   <metadata key="extruder" value="1"/>',
+                "  </part>",
+                " </object>",
+            ])
+
     model_chunks.append(" </resources>")
     model_chunks.append(" <build>")
     for oid in build_ids:
         model_chunks.append(f'  <item objectid="{oid}"/>')
     model_chunks.extend([" </build>", "</model>"])
-
-    settings_chunks: list[str] = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        "<config>",
-    ]
-    for oid, safe_name in settings_parts:
-        settings_chunks.extend([
-            f' <object id="{oid}">',
-            f'  <metadata key="name" value="{safe_name}"/>',
-            f'  <part id="{oid}" subtype="normal_part">',
-            f'   <metadata key="name" value="{safe_name}"/>',
-            '   <metadata key="extruder" value="1"/>',
-            "  </part>",
-            " </object>",
-        ])
     settings_chunks.append("</config>")
 
     out_3mf = out_dir / "painted_multicolor.3mf"
@@ -4685,6 +4710,11 @@ def assemble_scene_objects_for_slicer(
     has_any_paint = False
     has_any_support_paint = False
     next_oid = 1
+    has_floating_parts = len(scene_objects) > 1 and any(
+        (not getattr(o, "drop_to_bed", True)) and float(getattr(o, "offset_z", 0.0) or 0.0) > 0.05
+        for o in scene_objects
+    )
+    assembly_parts: list[tuple[int, str, int | None, list[int]]] = []
 
     for obj in scene_objects:
         stl_path = get_scene_object_stl_path(mesh_id, obj.object_id)
@@ -4817,24 +4847,37 @@ def assemble_scene_objects_for_slicer(
             else []
         )
         blocker_oids: list[int] = []
+        for bm in blocker_boxes:
+            b_oid = next_oid
+            next_oid += 1
+            blocker_oids.append(b_oid)
+            b_vs = "\n".join(f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in bm.vertices)
+            b_ts = "\n".join(f'          <triangle v1="{f[0]}" v2="{f[1]}" v3="{f[2]}" />' for f in bm.faces)
+            xml_objects.append(
+                f'    <object id="{b_oid}" type="model">\n'
+                f'      <mesh>\n'
+                f'        <vertices>\n{b_vs}\n        </vertices>\n'
+                f'        <triangles>\n{b_ts}\n        </triangles>\n'
+                f'      </mesh>\n'
+                f'    </object>'
+            )
+        safe_name = (
+            str(obj.name or f"Pieza_{part_oid}")
+            .replace("&", "&amp;")
+            .replace('"', "&quot;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        )
+
+        if has_floating_parts:
+            assembly_parts.append((part_oid, safe_name, part_ext_num, blocker_oids))
+            continue
+
         if blocker_boxes:
             comp_lines = [
                 f'        <component objectid="{part_oid}" transform="1 0 0 0 1 0 0 0 1 0 0 0" />'
             ]
-            for bm in blocker_boxes:
-                b_oid = next_oid
-                next_oid += 1
-                blocker_oids.append(b_oid)
-                b_vs = "\n".join(f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in bm.vertices)
-                b_ts = "\n".join(f'          <triangle v1="{f[0]}" v2="{f[1]}" v3="{f[2]}" />' for f in bm.faces)
-                xml_objects.append(
-                    f'    <object id="{b_oid}" type="model">\n'
-                    f'      <mesh>\n'
-                    f'        <vertices>\n{b_vs}\n        </vertices>\n'
-                    f'        <triangles>\n{b_ts}\n        </triangles>\n'
-                    f'      </mesh>\n'
-                    f'    </object>'
-                )
+            for b_oid in blocker_oids:
                 comp_lines.append(
                     f'        <component objectid="{b_oid}" transform="1 0 0 0 1 0 0 0 1 0 0 0" />'
                 )
@@ -4851,14 +4894,6 @@ def assemble_scene_objects_for_slicer(
         else:
             xml_items.append(f'    <item objectid="{part_oid}" printable="1" />')
             config_oid = part_oid
-
-        safe_name = (
-            str(obj.name or f"Pieza_{config_oid}")
-            .replace("&", "&amp;")
-            .replace('"', "&quot;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-        )
         ov = getattr(obj, "overrides", None)
         paint_mode = getattr(obj, "support_paint_mode", "auto")
         has_obj_paint = bool(sup_paint_map)
@@ -4928,6 +4963,44 @@ def assemble_scene_objects_for_slicer(
 
         settings_chunks.append(f'  <object id="{config_oid}">')
         settings_chunks.extend(meta_lines)
+        settings_chunks.append("  </object>")
+
+    if has_floating_parts and assembly_parts:
+        root_asm_oid = next_oid
+        next_oid += 1
+        root_comp_lines: list[str] = []
+        root_meta_lines: list[str] = [
+            '    <metadata type="object" key="name" value="Assembly"/>'
+        ]
+        if uniform_raft_layers is not None:
+            root_meta_lines.append(
+                f'    <metadata type="object" key="raft_layers" value="{int(uniform_raft_layers)}"/>'
+            )
+        for p_oid, p_name, p_ext, p_blockers in assembly_parts:
+            root_comp_lines.append(
+                f'        <component objectid="{p_oid}" transform="1 0 0 0 1 0 0 0 1 0 0 0" />'
+            )
+            root_meta_lines.append(f'    <part id="{p_oid}" subtype="normal_part">')
+            root_meta_lines.append(f'      <metadata key="name" value="{p_name}"/>')
+            if p_ext is not None:
+                root_meta_lines.append(f'      <metadata key="extruder" value="{p_ext}"/>')
+            root_meta_lines.append("    </part>")
+            for k_b, b_oid in enumerate(p_blockers, start=1):
+                root_comp_lines.append(
+                    f'        <component objectid="{b_oid}" transform="1 0 0 0 1 0 0 0 1 0 0 0" />'
+                )
+                root_meta_lines.append(f'    <part id="{b_oid}" subtype="support_blocker">')
+                root_meta_lines.append(f'      <metadata key="name" value="support_blocker_{k_b}"/>')
+                root_meta_lines.append("    </part>")
+        xml_objects.append(
+            f'    <object id="{root_asm_oid}" type="model">\n'
+            f'      <components>\n'
+            + "\n".join(root_comp_lines)
+            + '\n      </components>\n    </object>'
+        )
+        xml_items.append(f'    <item objectid="{root_asm_oid}" printable="1" />')
+        settings_chunks.append(f'  <object id="{root_asm_oid}">')
+        settings_chunks.extend(root_meta_lines)
         settings_chunks.append("  </object>")
 
     if not xml_objects:

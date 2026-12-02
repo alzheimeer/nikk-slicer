@@ -1342,16 +1342,20 @@ def _execute_slice_job_sync(
             },
         )
 
-    use_multimaterial_3mf = (
-        is_3mf
-        and printer.profile_id == "creator5_pro"
-        and len(analysis.multimaterial_parts) > 1
+    has_tri_paint_zones = bool(analysis.extruder_triangle_percentages) or any(
+        c.zone_key.startswith("zone_") for c in (analysis.detected_colors or [])
     )
     use_painted_3mf = (
         is_3mf
         and printer.profile_id == "creator5_pro"
-        and not use_multimaterial_3mf
         and analysis.is_multicolor
+        and has_tri_paint_zones
+    )
+    use_multimaterial_3mf = (
+        is_3mf
+        and printer.profile_id == "creator5_pro"
+        and not use_painted_3mf
+        and len(analysis.multimaterial_parts) > 1
     )
 
     if len(req.scene_objects) > 0:
@@ -1411,7 +1415,6 @@ def _execute_slice_job_sync(
             offset_z=req.offset_z,
             drop_to_bed=req.drop_to_bed,
             instances=req.instances,
-            scene_objects=req.scene_objects or None,
         )
         patched = patch_profiles_for_job(
             req,
