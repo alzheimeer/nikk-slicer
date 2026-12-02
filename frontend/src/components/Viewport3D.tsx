@@ -4,6 +4,7 @@ import { Grid, OrbitControls, TransformControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { ThreeMFLoader } from 'three/examples/jsm/loaders/3MFLoader.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyPaintColorsToBufferGeometry, applyThreeMfTrianglePaintGroups } from '../utils/threeMfPaint';
 import {
   buildAllTrianglesSupportMap,
@@ -416,6 +417,35 @@ function buildTransformedInstanceGeometry(
   }
   g.computeVertexNormals();
   return { geo: g, size };
+}
+
+function applyCadCreasedNormals(
+  geo: THREE.BufferGeometry,
+  creaseAngle = Math.PI / 6,
+): THREE.BufferGeometry {
+  const vertCount = geo.index ? geo.index.count : (geo.attributes.position?.count ?? 0);
+  if (vertCount > 0 && vertCount <= 750_000) {
+    const next = toCreasedNormals(geo, creaseAngle);
+    if (next !== geo) {
+      next.userData = { ...geo.userData };
+      if (next.groups.length === 0 && geo.groups.length > 0) {
+        for (const grp of geo.groups) {
+          next.addGroup(grp.start, grp.count, grp.materialIndex);
+        }
+      }
+      geo.dispose();
+    }
+    return next;
+  }
+  if (geo.index) {
+    const next = geo.toNonIndexed();
+    next.userData = { ...geo.userData };
+    geo.dispose();
+    next.computeVertexNormals();
+    return next;
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function applyAlwaysOnTopGizmoStyle(ctrl: unknown) {
@@ -2721,7 +2751,9 @@ export function Viewport3D({
             : [50, 50, 50];
           grp.traverse((child) => {
             const m = child as THREE.Mesh;
-            if (m.isMesh && m.geometry) m.geometry.computeVertexNormals();
+            if (m.isMesh && m.geometry) {
+              m.geometry = applyCadCreasedNormals(m.geometry);
+            }
           });
           parsedGroup = grp;
           setLoadedModel({ stlGeo: null, threeMfGroup: grp, baseExtents: ex });
