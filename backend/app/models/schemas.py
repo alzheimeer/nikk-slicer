@@ -804,6 +804,7 @@ class PrinterNetworkEntry(BaseModel):
     sd_volume_path: str = ""
     camera_url: str = ""
     enabled: bool = True
+    show_in_monitor: bool | None = None
 
 
 class PrintersConfigPayload(BaseModel):

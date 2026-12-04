@@ -167,6 +167,10 @@ def add_user_printer_from_catalog(
             else f"http://{clean_ip}/webcam/?action=stream"
         )
 
+    has_monitor_link = (eff_proto != "marlin_serial" and bool(clean_ip)) or bool(cam_url)
+    raw_show = entry.get("show_in_monitor")
+    show_in_monitor = has_monitor_link if raw_show is None else bool(raw_show)
+
     record: dict[str, Any] = {
         "id": new_id,
         "name": name,
@@ -187,6 +191,7 @@ def add_user_printer_from_catalog(
         "sd_volume_path": "",
         "camera_url": cam_url,
         "enabled": True,
+        "show_in_monitor": show_in_monitor,
         "is_custom": True,
         "bed_shape": str(entry.get("bed_shape") or "rectangular"),
         "bed_width_mm": float(entry.get("bed_width_mm") or 220.0),
@@ -229,6 +234,7 @@ def update_user_printer(printer_id: str, patch: dict[str, Any]) -> dict[str, Any
         "tool_count",
         "has_heated_chamber",
         "enabled",
+        "show_in_monitor",
         "serial_port",
         "sd_volume_path",
         "camera_url",

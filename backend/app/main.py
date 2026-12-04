@@ -225,7 +225,7 @@ async def _poll_enabled_for_recorder() -> list[PrinterLiveStatus]:
     tasks = [
         _query_single_printer(pid, cfg, timeout=2.2)
         for pid, cfg in configs.items()
-        if cfg.get("enabled", True) and telemetry_recorder.should_poll_printer(pid, max_age_sec=9.0)
+        if cfg.get("enabled", True) and cfg.get("show_in_monitor", True) and telemetry_recorder.should_poll_printer(pid, max_age_sec=9.0)
     ]
     if not tasks:
         return []
@@ -469,6 +469,7 @@ def get_catalog() -> dict[str, Any]:
                 "connection_mode": inst_cfg.get("connection_mode", "lan" if inst_cfg.get("ip") else "usb_sd"),
                 "camera_url": inst_cfg.get("camera_url", ""),
                 "enabled": bool(inst_cfg.get("enabled", True)),
+                "show_in_monitor": bool(inst_cfg.get("show_in_monitor", True)),
                 "is_custom": bool(inst_cfg.get("is_custom", False)),
                 "kinematics": resolved.kinematics,
                 "origin": resolved.origin,
@@ -2323,7 +2324,7 @@ async def get_printers_status_endpoint() -> list[PrinterLiveStatus]:
     tasks = [
         _safe_query(pid, cfg)
         for pid, cfg in configs.items()
-        if cfg.get("enabled", True)
+        if cfg.get("enabled", True) and cfg.get("show_in_monitor", True)
     ]
     results = list(await asyncio.gather(*tasks))
     for st in results:

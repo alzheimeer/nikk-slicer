@@ -767,7 +767,8 @@ export function FarmDashboard() {
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/75 px-4 py-3">
           <div>
             <h2 className="text-sm font-bold text-slate-100">
-              Monitor en Vivo · Granja de {statuses.length || 6} Impresoras
+              Monitor en Vivo · Granja de {statuses.length}{' '}
+              {statuses.length === 1 ? 'Impresora' : 'Impresoras'}
             </h2>
             <p className="text-[11px] text-slate-400">
               Control aislado por máquina · Archivos remotos, Luz LED, Timelapse y Telemetría IA (refresco cada 3 s)
@@ -800,7 +801,8 @@ export function FarmDashboard() {
           <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/50 p-6 text-center">
             <WifiOff className="h-7 w-7 text-rose-400" />
             <p className="text-sm font-medium text-slate-200">
-              {globalError || 'No se pudo obtener respuesta de las impresoras.'}
+              {globalError ||
+                'No hay impresoras visibles en Monitor en Vivo. Activa el switch "Monitor en Vivo" en Configuración si deseas mostrar alguna máquina aquí.'}
             </p>
             <button
               type="button"

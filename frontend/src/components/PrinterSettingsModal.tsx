@@ -123,6 +123,17 @@ export function PrinterSettingsModal({
         ...cur,
         [field]: value,
       };
+      // Si se cambia la IP o cámara en una máquina sin conexión previa, habilitar Monitor en Vivo
+      if (
+        (field === 'ip' || field === 'camera_url') &&
+        typeof value === 'string' &&
+        value.trim() &&
+        !cur.ip.trim() &&
+        !cur.camera_url.trim() &&
+        cur.show_in_monitor === false
+      ) {
+        next.show_in_monitor = true;
+      }
       // Si se cambia la IP y camera_url coincide con el patrón anterior o está vacía, actualizarla
       if (field === 'ip' && typeof value === 'string') {
         const oldIp = cur.ip.trim();
@@ -182,6 +193,7 @@ export function PrinterSettingsModal({
       sd_volume_path: '',
       camera_url: '',
       enabled: true,
+      show_in_monitor: false,
     };
 
     setEntries((prev) => ({ ...prev, [newId]: newEntry }));
@@ -281,6 +293,7 @@ export function PrinterSettingsModal({
         sd_volume_path: '',
         camera_url: item.camera_url,
         enabled: true,
+        show_in_monitor: true,
       },
     }));
     setSavedMsg(`Nueva máquina ${item.ip} añadida. Pulsa Guardar Configuración.`);
@@ -528,7 +541,7 @@ export function PrinterSettingsModal({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-3">
                       <label className="flex cursor-pointer items-center gap-1 text-[11px] text-slate-300">
                         <input
                           type="checkbox"
@@ -537,6 +550,24 @@ export function PrinterSettingsModal({
                           className="accent-cyan-500"
                         />
                         Activa
+                      </label>
+                      <label
+                        className="flex cursor-pointer items-center gap-1 text-[11px] text-slate-300"
+                        title="Mostrar esta impresora en la pantalla Monitor en Vivo (si no tiene red ni cámara, puedes dejarlo desmarcado sin quitarla del laminador)"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={
+                            cfg.show_in_monitor ??
+                            ((cfg.protocol !== 'marlin_serial' && Boolean(cfg.ip.trim())) ||
+                              Boolean(cfg.camera_url.trim()))
+                          }
+                          onChange={(e) =>
+                            updateField(pid, 'show_in_monitor', e.target.checked)
+                          }
+                          className="accent-emerald-500"
+                        />
+                        Monitor en Vivo
                       </label>
                       <button
                         type="button"

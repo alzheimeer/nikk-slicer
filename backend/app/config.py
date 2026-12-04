@@ -697,6 +697,7 @@ DEFAULT_PRINTERS_CONFIG: dict[str, dict[str, Any]] = {
         "sd_volume_path": "",
         "camera_url": "",
         "enabled": True,
+        "show_in_monitor": False,
     },
     "ender3_s1_pro_1": {
         "id": "ender3_s1_pro_1",
@@ -714,6 +715,7 @@ DEFAULT_PRINTERS_CONFIG: dict[str, dict[str, Any]] = {
         "sd_volume_path": "",
         "camera_url": "",
         "enabled": True,
+        "show_in_monitor": False,
     },
 }
 
@@ -764,6 +766,10 @@ def _normalize_printer_entry(instance_id: str, cfg: dict[str, Any]) -> dict[str,
         if isinstance(x, str) and str(x).strip()
     ]
 
+    has_monitor_link = (protocol != "marlin_serial" and bool(ip)) or bool(camera_url)
+    raw_show = cfg.get("show_in_monitor")
+    show_in_monitor = has_monitor_link if raw_show is None else bool(raw_show)
+
     return {
         "id": instance_id,
         "name": name,
@@ -780,6 +786,7 @@ def _normalize_printer_entry(instance_id: str, cfg: dict[str, Any]) -> dict[str,
         "sd_volume_path": str(cfg.get("sd_volume_path") or "").strip(),
         "camera_url": camera_url,
         "enabled": bool(cfg.get("enabled", True)),
+        "show_in_monitor": show_in_monitor,
     }
 
 

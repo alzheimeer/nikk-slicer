@@ -5275,7 +5275,7 @@ export function App() {
               }`}
           >
             <Activity className="h-3.5 w-3.5" />
-            {t.header.liveMonitor} ({printers.length || 6} {t.header.machines})
+            {t.header.liveMonitor} ({printers.filter((p) => p.show_in_monitor !== false).length} {t.header.machines})
           </button>
         </nav>
 

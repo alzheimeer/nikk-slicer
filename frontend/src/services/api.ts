@@ -144,6 +144,7 @@ export interface PrinterInfo {
   connection_mode?: 'lan' | 'usb_sd';
   camera_url?: string;
   enabled?: boolean;
+  show_in_monitor?: boolean;
   is_custom?: boolean;
   kinematics: string;
   origin: 'center' | 'bottom_left';
@@ -666,6 +667,7 @@ export interface PrinterNetworkEntry {
   sd_volume_path: string;
   camera_url: string;
   enabled: boolean;
+  show_in_monitor?: boolean;
 }
 
 export interface PrintersConfigResponse {
