@@ -143,6 +143,60 @@ def _fmt(val: float, decimals: int = 2) -> str:
     return formatted.rstrip("0").rstrip(".") if "." in formatted else formatted
 
 
+def _hex_luminance(hex_color: str) -> float:
+    s = (hex_color or "").strip().lstrip("#")
+    if len(s) < 6:
+        return 0.5
+    try:
+        r = int(s[0:2], 16) / 255.0
+        g = int(s[2:4], 16) / 255.0
+        b = int(s[4:6], 16) / 255.0
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    except ValueError:
+        return 0.5
+
+
+def _scale_flush_volumes_matrix(
+    process_data: dict[str, Any],
+    slot_colors: list[str] | None = None,
+    *,
+    factor: float = 1.20,
+) -> None:
+    """Escala `flush_volumes_matrix` (descarga externa) en transiciones oscuro→claro sin tocar relleno ni torre."""
+    raw_mat = process_data.get("flush_volumes_matrix")
+    n_tools = 4
+    if isinstance(raw_mat, list) and len(raw_mat) >= 4:
+        n_tools = int(round(len(raw_mat) ** 0.5)) or 4
+        vals = []
+        for x in raw_mat:
+            try:
+                vals.append(float(x))
+            except (TypeError, ValueError):
+                vals.append(140.0)
+    else:
+        vals = [0.0 if (i // n_tools) == (i % n_tools) else 140.0 for i in range(n_tools * n_tools)]
+
+    colors = list(slot_colors or [])
+    scaled: list[str] = []
+    for idx, v in enumerate(vals):
+        r = idx // n_tools
+        c = idx % n_tools
+        if r == c:
+            scaled.append("0")
+            continue
+        is_dark_to_light = True
+        if r < len(colors) and c < len(colors) and colors[r] and colors[c]:
+            lum_from = _hex_luminance(colors[r])
+            lum_to = _hex_luminance(colors[c])
+            is_dark_to_light = lum_from < 0.35 and lum_to > 0.50
+        eff = v * factor if is_dark_to_light else v
+        scaled.append(str(int(round(max(0.0, min(800.0, eff))))))
+
+    process_data["flush_volumes_matrix"] = scaled
+    process_data["flush_into_infill"] = "0"
+    process_data["flush_into_objects"] = "0"
+
+
 def _apply_ai_quality_overrides(
     process_data: dict[str, Any],
     machine_data: dict[str, Any],
@@ -233,7 +287,29 @@ def _apply_ai_quality_overrides(
 
     if "high_contrast_purge" in raw:
         process_data["avoid_crossing_perimeters"] = "1"
-        process_data["flush_multiplier"] = "1.8"
+        process_data["flush_into_infill"] = "0"
+        process_data["flush_into_objects"] = "0"
+        slot_colors = [
+            str(getattr(s, "color", "") or "")
+            for s in (getattr(request, "extruders_config", None) or [])
+        ]
+        _scale_flush_volumes_matrix(process_data, slot_colors=slot_colors, factor=1.20)
+        try:
+            cur_fm = float(str(process_data.get("flush_multiplier", "1.0") or "1.0"))
+        except ValueError:
+            cur_fm = 1.0
+        process_data["flush_multiplier"] = f"{max(cur_fm, 1.20):.2f}"
+        if str(process_data.get("enable_prime_tower", "0")) == "1":
+            try:
+                cur_pv = float(str(process_data.get("prime_volume", "20") or "20"))
+            except ValueError:
+                cur_pv = 20.0
+            process_data["prime_volume"] = _fmt(min(cur_pv, 22.0), 0)
+            try:
+                cur_pw = float(str(process_data.get("prime_tower_width", "24") or "24"))
+            except ValueError:
+                cur_pw = 24.0
+            process_data["prime_tower_width"] = _fmt(min(cur_pw, 25.0), 1)
 
 
 def _validate_and_normalize_process_data(process_data: dict[str, Any]) -> None:
@@ -451,7 +527,7 @@ def _apply_anti_stringing_and_tower_positioning(
         printer = get_printer_config(request.printer_id)
         dx = float(model_dimensions_mm[0]) if model_dimensions_mm else 80.0
         dy = float(model_dimensions_mm[1]) if model_dimensions_mm else 80.0
-        tower_w = float(process_data.get("prime_tower_width", "45") or 45.0)
+        tower_w = float(process_data.get("prime_tower_width", "24") or 24.0)
         if printer.origin == "center":
             max_r = (printer.diameter_mm or 260.0) / 2.0 - tower_w - 8.0
             cand_x = request.offset_x + dx / 2.0 + 20.0
@@ -490,33 +566,46 @@ def _apply_prime_tower_anti_detachment(
         else 0.0
     )
 
-    # 1. Brim ancho obligatorio (15.0 mm base para evitar desprendimiento de la torre)
-    target_brim_w = 16.0 if max_z_mm > 80.0 else 15.0
     try:
-        cur_brim_w = float(str(process_data.get("prime_tower_brim_width", "0")).strip() or "0")
+        cur_brim_w = float(str(process_data.get("prime_tower_brim_width", "3.5")).strip() or "3.5")
     except ValueError:
-        cur_brim_w = 0.0
-    eff_brim_w = max(cur_brim_w, target_brim_w)
-    process_data["prime_tower_brim_width"] = _fmt(eff_brim_w, 1)
-
-    # 2. Huella amplia (>= 45 mm), cono estabilizador (15° desde Z >= 15 mm) y costilla estructural (3.0 mm)
+        cur_brim_w = 3.5
     try:
-        cur_tower_w = float(str(process_data.get("prime_tower_width", "0")).strip() or "0")
+        cur_tower_w = float(str(process_data.get("prime_tower_width", "24")).strip() or "24")
     except ValueError:
-        cur_tower_w = 0.0
-    process_data["prime_tower_width"] = _fmt(max(cur_tower_w, 45.0), 1)
+        cur_tower_w = 24.0
+    try:
+        cur_prime_vol = float(str(process_data.get("prime_volume", "20")).strip() or "20")
+    except ValueError:
+        cur_prime_vol = 20.0
 
-    if max_z_mm >= 15.0 or max_z_mm == 0.0:
+    if max_z_mm > 85.0:
+        # Solo activar refuerzo/expansión de base en torres altas (Z > 85 mm)
+        process_data["prime_tower_brim_width"] = _fmt(max(cur_brim_w, 8.0), 1)
+        process_data["prime_tower_width"] = _fmt(max(cur_tower_w, 32.0), 1)
+        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 18.0), 22.0), 0)
         try:
             cur_cone = float(str(process_data.get("wipe_tower_cone_angle", "0")).strip() or "0")
         except ValueError:
             cur_cone = 0.0
-        process_data["wipe_tower_cone_angle"] = _fmt(max(cur_cone, 15.0), 0)
+        process_data["wipe_tower_cone_angle"] = _fmt(max(cur_cone, 10.0), 0)
+        process_data["wipe_tower_rib_width"] = "6.0"
+        process_data["prime_tower_rib_width"] = "6.0"
+        process_data["wipe_tower_extra_rib_length"] = "8"
+        process_data["wipe_tower_fillet_wall"] = "1"
+    else:
+        # Torre compacta estilo Flash Studio (solo cebado de presión, sin aletas salientes)
+        compact_w = 24.0 if cur_tower_w <= 0.0 else min(max(cur_tower_w, 22.0), 25.0)
+        compact_brim = 3.5 if cur_brim_w <= 0.0 else min(cur_brim_w, 4.5)
+        process_data["prime_tower_width"] = _fmt(compact_w, 1)
+        process_data["prime_tower_brim_width"] = _fmt(compact_brim, 1)
+        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 15.0), 22.0), 0)
+        process_data["wipe_tower_cone_angle"] = "0"
+        process_data["wipe_tower_rib_width"] = "0"
+        process_data["prime_tower_rib_width"] = "0"
+        process_data["wipe_tower_extra_rib_length"] = "0"
+        process_data["wipe_tower_fillet_wall"] = "0"
 
-    process_data["wipe_tower_rib_width"] = "8.0"
-    process_data["prime_tower_rib_width"] = "8.0"
-    process_data["wipe_tower_extra_rib_length"] = "10"
-    process_data["wipe_tower_fillet_wall"] = "1"
     if "wipe_tower_bridging" not in process_data:
         process_data["wipe_tower_bridging"] = "10"
     process_data["wipe_tower_extra_flow"] = "105%"
@@ -842,13 +931,18 @@ def patch_profiles_for_job(
             use_tower = False
 
         process_data["enable_prime_tower"] = "1" if use_tower else "0"
-        process_data["flush_into_infill"] = "1"
+        process_data["flush_into_infill"] = "0"
         process_data["flush_into_objects"] = "0"
         if use_tower:
             max_z_est = float(model_dimensions_mm[2]) if (model_dimensions_mm and len(model_dimensions_mm) >= 3) else 0.0
-            process_data["prime_tower_width"] = "45"
-            process_data["prime_volume"] = "15"
-            process_data["prime_tower_brim_width"] = "15" if max_z_est > 80.0 else "12"
+            if max_z_est > 85.0:
+                process_data["prime_tower_width"] = "32"
+                process_data["prime_volume"] = "20"
+                process_data["prime_tower_brim_width"] = "8"
+            else:
+                process_data["prime_tower_width"] = "24"
+                process_data["prime_volume"] = "20"
+                process_data["prime_tower_brim_width"] = "3.5"
 
         sup_fil = str(request.support_extruder + 1)
         process_data["support_filament"] = sup_fil
@@ -1084,6 +1178,35 @@ def patch_profiles_for_job(
     )
     _apply_ai_quality_overrides(process_data, machine_data, filament_jsons, request)
     _apply_profile_overrides(process_data, machine_data, filament_jsons, request)
+    # 5. Retroalimentación en bucle cerrado desde telemetría histórica (máquina + material)
+    telemetry_badges: list[str] = []
+    try:
+        from app.core.print_telemetry_recorder import get_printer_material_telemetry_insights
+
+        t_mem = get_printer_material_telemetry_insights(request.printer_id, request.material, limit=15)
+        if t_mem.runs_count > 0:
+            max_z_t = float(model_dimensions_mm[2]) if (model_dimensions_mm and len(model_dimensions_mm) >= 3) else 0.0
+            if t_mem.recurring_detachment and str(process_data.get("brim_type", "no_brim")) == "no_brim" and max_z_t > 65.0:
+                process_data["brim_type"] = "outer_only"
+                process_data["brim_width"] = _fmt(max(5.0, float(request.brim_width_mm or 5.0)), 1)
+                telemetry_badges.append("Brim auto (historial adhesión)")
+            if t_mem.recurring_color_bleed and (is_multicolor or multimaterial_3mf or len(request.z_color_ranges) > 0):
+                slot_colors_t = [
+                    str(getattr(s, "color", "") or "")
+                    for s in (getattr(request, "extruders_config", None) or [])
+                ]
+                _scale_flush_volumes_matrix(process_data, slot_colors=slot_colors_t, factor=1.20)
+                telemetry_badges.append("Purga externa 1.20× (historial multicolor)")
+            if t_mem.recommended_nozzle_temp is not None:
+                telemetry_badges.append(f"Boquilla ref. {t_mem.recommended_nozzle_temp}°C ({t_mem.runs_count} corridas)")
+    except Exception:
+        pass
+    if telemetry_badges:
+        try:
+            _save_json(job_dir / "telemetry_badges.json", {"badges": telemetry_badges})
+        except Exception:
+            pass
+
     # Flash Studio / OrcaSlicer solo permite ooze_prevention=1 cuando single_extruder_multi_material=0 Y enable_prime_tower=1
     if not (
         str(machine_data.get("single_extruder_multi_material", "0")) == "0"
@@ -1419,10 +1542,12 @@ def build_sliced_profile_snapshot(
             "active_tools": active_tools,
             "tool_mapping": dict(request.part_extruder_map or {}),
             "enable_prime_tower": _as_str(proc.get("enable_prime_tower"), "0") == "1",
-            "prime_tower_width": _as_float(proc.get("prime_tower_width"), 45.0),
-            "prime_tower_brim_width": _as_float(proc.get("prime_tower_brim_width"), 12.0),
+            "flush_into_infill": _as_str(proc.get("flush_into_infill"), "0") == "1",
+            "prime_volume": _as_float(proc.get("prime_volume"), 20.0),
+            "prime_tower_width": _as_float(proc.get("prime_tower_width"), 24.0),
+            "prime_tower_brim_width": _as_float(proc.get("prime_tower_brim_width"), 3.5),
             "wipe_tower_cone_angle": _as_float(proc.get("wipe_tower_cone_angle"), 0.0),
-            "prime_tower_rib_width": _as_float(proc.get("wipe_tower_rib_width") or proc.get("prime_tower_rib_width"), 3.0),
+            "prime_tower_rib_width": _as_float(proc.get("wipe_tower_rib_width") or proc.get("prime_tower_rib_width"), 0.0),
             "prime_tower_anti_detachment": _as_str(proc.get("enable_prime_tower"), "0") == "1",
             "flush_volumes": proc.get("flush_volumes_matrix") or proc.get("flush_multiplier") or "1.0",
             "support_interface_filament": _as_int(proc.get("support_interface_filament"), 0),
@@ -1441,6 +1566,11 @@ def build_sliced_profile_snapshot(
             "slicer_engine": slicer_engine,
             "sliced_at_timestamp": datetime.now(timezone.utc).isoformat(),
             "per_object_overrides": per_object_adhesion_overrides,
+            "telemetry_calibrated": (
+                list(_load_json(patched.job_dir / "telemetry_badges.json").get("badges") or [])
+                if (patched.job_dir / "telemetry_badges.json").is_file()
+                else []
+            ),
         },
         "filaments": filaments_out,
     }

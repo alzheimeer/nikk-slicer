@@ -500,6 +500,8 @@ export interface SlicedProfileSnapshot {
     active_tools: string[];
     tool_mapping: Record<string, number>;
     enable_prime_tower: boolean;
+    flush_into_infill?: boolean;
+    prime_volume?: number;
     prime_tower_width: number;
     prime_tower_brim_width?: number;
     wipe_tower_cone_angle?: number;
@@ -527,6 +529,7 @@ export interface SlicedProfileSnapshot {
       brim_width?: number;
       raft_layers?: number;
     }>;
+    telemetry_calibrated?: string[];
   };
   filaments: SlicedProfileFilament[];
 }
@@ -1150,11 +1153,30 @@ export interface SupportPieceRecommendation {
   contact_clusters: SupportContactCluster[];
 }
 
+export interface TelemetryMemoryContext {
+  printer_id: string;
+  profile_id: string;
+  material: string;
+  runs_count: number;
+  avg_nozzle_temp?: number | null;
+  avg_bed_temp?: number | null;
+  recommended_nozzle_temp?: number | null;
+  recommended_bed_temp?: number | null;
+  sustained_speed_mms?: number | null;
+  recurring_detachment: boolean;
+  recurring_color_bleed: boolean;
+  time_calibration_factor: number;
+  summary_text: string;
+  calibrated_badges: string[];
+}
+
 export interface AnalyzeSupportsAIResponse {
   source: 'AI' | 'HEURISTICA_LOCAL';
   summary: string;
   overall_recommended_type: 'tree(auto)' | 'normal(auto)' | 'tree(hybrid)' | 'none';
   pieces: SupportPieceRecommendation[];
+  telemetry_memory?: TelemetryMemoryContext | null;
+  telemetry_badges?: string[];
 }
 
 export async function analyzeSupportsAI(
@@ -1456,6 +1478,8 @@ export interface AIAnalyzeModelResponse {
   layer_resolutions: AILayerResolutionGroup[];
   all_layer_resolutions: AILayerResolutionGroup[];
   provider: 'GEMINI_API' | 'DEEPSEEK_API' | 'HEURISTICA_LOCAL';
+  telemetry_memory?: TelemetryMemoryContext | null;
+  telemetry_badges?: string[];
 }
 
 export interface AIOptimizeSliceResponse {

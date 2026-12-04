@@ -3959,7 +3959,7 @@ export function App() {
       const labelMap: Record<string, string> = {
         adaptive_layers: 'Capa Adaptativa',
         dense_support_interface: 'Soportes Anti-Cicatriz',
-        high_contrast_purge: 'Purga 1.35×',
+        high_contrast_purge: 'Purga 1.20×',
         full_character_polish: 'Acabado Profesional Completo',
       };
       const strategyLabel = aiQualityOverrides.map((ov) => labelMap[ov] ?? ov).join(' + ');

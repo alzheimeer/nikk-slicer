@@ -1060,7 +1060,8 @@ def generate_post_print_compendium(
 
     if overall.nozzle_avg is not None and overall.nozzle_min is not None and overall.nozzle_max is not None:
         spread = overall.nozzle_max - overall.nozzle_min
-        if spread >= 6.0 and overall.nozzle_min >= 150.0:
+        # Ignorar enfriamientos (<200°C) asociados a cambios de herramienta/filamento (T0-T3)
+        if spread >= 6.0 and overall.nozzle_min >= 200.0:
             improvements.append(
                 f"Estabiliza PID o sube +4°C la boquilla en cuerpo medio (osciló entre {overall.nozzle_min:.1f}°C y {overall.nozzle_max:.1f}°C)."
             )
@@ -1810,14 +1811,14 @@ def _build_contextual_fixed_options(
         out.append(
             AISubOption(
                 id="qo_high_contrast_purge",
-                label="Purga Reforzada Oscuro → Claro (1.35×)",
-                description="Multiplica flush_multiplier a 1.35× en cambios oscuro→claro y evita cruzar perímetros.",
+                label="Purga Reforzada Oscuro → Claro (1.20×)",
+                description="Escala 1.20× flush_volumes_matrix en transiciones oscuro→claro (descarga externa), manteniendo flush_into_infill=false y torre compacta ≤25 mm.",
                 preset_id="estandar",
                 layer_height=eff_lh,
                 calibrated_speed_mms=base_spd,
                 calibrated_temp_c=base_temp,
-                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.08)))),
-                estimated_time_seconds=max(120, int(round(base_seconds * 1.08))),
+                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.06)))),
+                estimated_time_seconds=max(120, int(round(base_seconds * 1.06))),
                 quality_overrides=["high_contrast_purge"],
             )
         )
@@ -1826,13 +1827,13 @@ def _build_contextual_fixed_options(
             AISubOption(
                 id="qo_full_character_polish",
                 label="Acabado Profesional Completo (Todo en 1)",
-                description="Combina Capa Adaptativa + Soportes Anti-Cicatriz + Purga Reforzada 1.35×.",
+                description="Combina Capa Adaptativa + Soportes Anti-Cicatriz + Purga Reforzada 1.20× en descarga externa.",
                 preset_id="estandar",
                 layer_height=eff_lh,
                 calibrated_speed_mms=base_spd,
                 calibrated_temp_c=base_temp,
-                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.22)))),
-                estimated_time_seconds=max(120, int(round(base_seconds * 1.22))),
+                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.20)))),
+                estimated_time_seconds=max(120, int(round(base_seconds * 1.20))),
                 quality_overrides=["full_character_polish"],
             )
         )
@@ -2003,6 +2004,14 @@ def analyze_model_for_ai(
         for cat_k in ("lithophane_flat", "character_organic", "mechanical_functional", "large_enclosure")
     }
 
+    telemetry_mem = None
+    try:
+        from app.core.print_telemetry_recorder import get_printer_material_telemetry_insights
+
+        telemetry_mem = get_printer_material_telemetry_insights(req.printer_id, eff_mat, limit=15)
+    except Exception:
+        telemetry_mem = None
+
     prompt_ctx = {
         "filename": req.filename,
         "printer_id": req.printer_id,
@@ -2018,6 +2027,7 @@ def analyze_model_for_ai(
         "layer_height": req.layer_height,
         "color_list": req.color_list,
         "hero_face_detected": req.hero_face_detected,
+        "telemetry_memory": telemetry_mem.model_dump() if (telemetry_mem and telemetry_mem.runs_count > 0) else None,
     }
     prompt = (
         "Eres un ingeniero experto en impresión 3D FDM.\n"
@@ -2072,6 +2082,8 @@ def analyze_model_for_ai(
                 rec_heights = valid_h[:2]
 
     base_sec = _parse_time_seconds_from_metrics(req.current_slice_metrics)
+    if telemetry_mem and telemetry_mem.runs_count > 0 and telemetry_mem.time_calibration_factor != 1.0:
+        base_sec = max(120, int(round(base_sec * telemetry_mem.time_calibration_factor)))
     all_resolutions = _build_6_layer_resolutions(
         base_seconds=base_sec,
         printer_id=req.printer_id,
@@ -2119,10 +2131,15 @@ def analyze_model_for_ai(
     }
     has_flat_base = float(getattr(req, "base_contact_area_mm2", 0.0) or 0.0) >= 40.0
     base_badge = " · Base Monotónica" if has_flat_base else ""
+    telemetry_note = (
+        f" · {telemetry_mem.summary_text}"
+        if (telemetry_mem and telemetry_mem.runs_count > 0 and telemetry_mem.summary_text)
+        else ""
+    )
     filter_note = (
         f"{printer.display_name} ({prt_c['q_max_mm3_s']:.0f} mm³/s) · {eff_mat.upper()} · "
         f"Rango seguro: {min_mat_lh:.2f}–{max_mat_lh:.2f} mm ({cat_labels[category]}: {min_h:.2f}–{max_h:.2f} mm) · "
-        f"{prt_c['kinematic_note']}{base_badge}."
+        f"{prt_c['kinematic_note']}{base_badge}.{telemetry_note}"
     )
 
     presets = [
@@ -2145,6 +2162,8 @@ def analyze_model_for_ai(
         layer_resolutions=filtered_resolutions,
         all_layer_resolutions=all_resolutions,
         provider=provider,  # type: ignore[arg-type]
+        telemetry_memory=telemetry_mem if (telemetry_mem and telemetry_mem.runs_count > 0) else None,
+        telemetry_badges=list(telemetry_mem.calibrated_badges) if (telemetry_mem and telemetry_mem.runs_count > 0) else [],
     )
 
 
@@ -2835,6 +2854,13 @@ def analyze_supports_ai_for_plate(
     is_en = (lang or "es").lower() == "en"
     z_dist = round(float(DEFAULT_SUPPORT_Z_BY_MATERIAL.get(mat, 0.20)), 2)
     xy_dist = 0.60
+    telemetry_mem = None
+    try:
+        from app.core.print_telemetry_recorder import get_printer_material_telemetry_insights
+
+        telemetry_mem = get_printer_material_telemetry_insights(printer_id, mat, limit=15)
+    except Exception:
+        telemetry_mem = None
 
     heuristic_pieces: list[dict[str, Any]] = []
     for g in pieces_geom:
@@ -2905,7 +2931,15 @@ def analyze_supports_ai_for_plate(
                 else f"Superficies curvas/aisladas ({organic_pct:.0f}%): Árbol Orgánico evita marcas en paredes."
             )
 
-        requires_brim = base_area < 250.0 or slender > 3.5
+        requires_brim = (
+            base_area < 250.0
+            or slender > 3.5
+            or (
+                telemetry_mem is not None
+                and telemetry_mem.recurring_detachment
+                and (max_z > 60.0 or slender > 2.5 or base_area < 350.0)
+            )
+        )
         heuristic_pieces.append(
             {
                 "object_id": str(g.get("object_id") or "obj_1"),
@@ -3003,4 +3037,6 @@ def analyze_supports_ai_for_plate(
         "summary": summary,
         "overall_recommended_type": overall_type,
         "pieces": heuristic_pieces,
+        "telemetry_memory": telemetry_mem.model_dump() if (telemetry_mem and telemetry_mem.runs_count > 0) else None,
+        "telemetry_badges": list(telemetry_mem.calibrated_badges) if (telemetry_mem and telemetry_mem.runs_count > 0) else [],
     }

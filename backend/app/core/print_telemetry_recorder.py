@@ -19,6 +19,7 @@ from app.models.schemas import (
     MachineMaterialLearningsResponse,
     PostPrintCompendium,
     PrinterLiveStatus,
+    TelemetryMemoryContext,
     PrinterTelemetrySessionResponse,
     TelemetryPhaseStats,
     TelemetrySample,
@@ -62,16 +63,48 @@ def _min_avg_max(values: list[float]) -> tuple[float | None, float | None, float
     return round(min(values), 2), round(sum(values) / len(values), 2), round(max(values), 2)
 
 
-def _compute_phase_stats(samples: list[dict[str, Any]]) -> TelemetryPhaseStats:
+def _is_tool_swap_cooling_sample(s: dict[str, Any], is_multicolor_session: bool = False) -> bool:
+    """Detecta enfriamientos normales de boquilla (<200°C) asociados a cambios de herramienta/filamento (T0-T3)."""
+    nt = s.get("nozzle_temp")
+    if nt is None:
+        return False
+    nt_f = float(nt)
+    if nt_f >= 200.0:
+        return False
+    tgt = s.get("nozzle_target")
+    tgt_f = float(tgt) if tgt is not None else None
+    spd = s.get("speed_mms")
+    spd_f = float(spd) if spd is not None else 0.0
+    state = str(s.get("printer_state") or "").lower()
+    # Si la boquilla está bajo 200°C porque el objetivo bajó (<200°C) o es sesión multicolor en pausa/cambio de herramienta
+    if tgt_f is not None and tgt_f < 200.0:
+        return True
+    if is_multicolor_session and nt_f < 200.0:
+        return True
+    if spd_f <= 2.0 or "swap" in state or "pause" in state or "tool" in state:
+        return True
+    return False
+
+
+def _compute_phase_stats(samples: list[dict[str, Any]], *, is_multicolor_session: bool = False) -> TelemetryPhaseStats:
     if not samples:
         return TelemetryPhaseStats(samples_count=0)
     active_noz = [
         float(s["nozzle_temp"])
         for s in samples
         if s.get("nozzle_temp") is not None
-        and float(s["nozzle_temp"]) >= 150.0
-        and (s.get("nozzle_target") is None or float(s["nozzle_target"]) >= 150.0)
+        and float(s["nozzle_temp"]) >= 200.0
+        and (s.get("nozzle_target") is None or float(s["nozzle_target"]) >= 200.0)
+        and not _is_tool_swap_cooling_sample(s, is_multicolor_session=is_multicolor_session)
     ]
+    if not active_noz:
+        active_noz = [
+            float(s["nozzle_temp"])
+            for s in samples
+            if s.get("nozzle_temp") is not None
+            and float(s["nozzle_temp"]) >= 150.0
+            and (s.get("nozzle_target") is None or float(s["nozzle_target"]) >= 150.0)
+        ]
     noz = active_noz or [float(s["nozzle_temp"]) for s in samples if s.get("nozzle_temp") is not None]
     active_bed = [
         float(s["bed_temp"])
@@ -124,14 +157,17 @@ def compute_session_summary(session: dict[str, Any]) -> TelemetrySessionSummary:
     p_mid = [s for s in samples if 5.0 <= float(s.get("progress_pct", 0.0)) < 85.0]
     p_fin = [s for s in samples if float(s.get("progress_pct", 0.0)) >= 85.0]
 
+    fname_low = str(session.get("filename") or "").lower()
+    is_multicolor_session = any(tok in fname_low for tok in ("4c", "multicolor", "multi", "igy", "3mf"))
     anomalies: list[str] = []
     noz_drops = [
         s
         for s in samples
         if s.get("nozzle_target")
-        and float(s["nozzle_target"]) >= 160
+        and float(s["nozzle_target"]) >= 200.0
         and s.get("nozzle_temp") is not None
-        and float(s["nozzle_temp"]) >= 150.0
+        and float(s["nozzle_temp"]) >= 200.0
+        and not _is_tool_swap_cooling_sample(s, is_multicolor_session=is_multicolor_session)
         and 2.0 <= float(s.get("progress_pct", 0.0)) < 99.5
         and str(s.get("printer_state") or "").lower() not in ("completed", "idle", "standby", "cancelled")
         and abs(float(s["nozzle_temp"]) - float(s["nozzle_target"])) >= 6.0
@@ -178,10 +214,10 @@ def compute_session_summary(session: dict[str, Any]) -> TelemetrySessionSummary:
         real_elapsed_seconds=int(real_elapsed) if real_elapsed is not None else None,
         estimated_total_seconds=int(est_total) if est_total is not None else None,
         filament_used_g=round(fil_g, 2),
-        overall=_compute_phase_stats(samples),
-        phase_initial_0_5=_compute_phase_stats(p_init),
-        phase_middle_5_85=_compute_phase_stats(p_mid),
-        phase_final_85_100=_compute_phase_stats(p_fin),
+        overall=_compute_phase_stats(samples, is_multicolor_session=is_multicolor_session),
+        phase_initial_0_5=_compute_phase_stats(p_init, is_multicolor_session=is_multicolor_session),
+        phase_middle_5_85=_compute_phase_stats(p_mid, is_multicolor_session=is_multicolor_session),
+        phase_final_85_100=_compute_phase_stats(p_fin, is_multicolor_session=is_multicolor_session),
         anomalies=anomalies,
     )
 
@@ -672,8 +708,8 @@ def get_machine_material_learnings(
 
         imps = [str(x).strip() for x in (r.get("improvements") or []) if str(x).strip()]
         for imp in imps:
-            # Filtrar falsos positivos de enfriamiento en sesiones legadas (boquilla < 150°C)
-            if "osciló entre " in imp and noz_min is not None and float(noz_min) < 150.0:
+            # Filtrar falsos positivos de enfriamiento en sesiones legadas o cambios de herramienta (< 200°C)
+            if "osciló entre " in imp and noz_min is not None and float(noz_min) < 200.0:
                 continue
             cat_key = imp.split("(")[0].split(":")[0].strip().lower()
             if imp not in seen_imps and cat_key not in seen_imps:
@@ -706,4 +742,140 @@ def get_machine_material_learnings(
         avg_mcu_max=round(sum(mcu_vals) / len(mcu_vals), 1) if mcu_vals else None,
         accumulated_improvements=accumulated_improvements[:6],
         recent_runs=recent_runs,
+    )
+
+
+def get_printer_material_telemetry_insights(
+    printer_id: str,
+    material: str,
+    limit: int = 15,
+) -> TelemetryMemoryContext:
+    """Agrega historial real de corridas archivadas y activas para retroalimentación en bucle cerrado."""
+    telemetry_recorder.load_persisted_state()
+    target_profile = resolve_profile_id(printer_id) if printer_id else ""
+    target_mat = (material or "PLA").strip().upper()
+    if target_mat == "SOPORTE":
+        target_mat = "PLA"
+
+    learnings = get_machine_material_learnings(printer_id, target_mat, limit=limit)
+    matched_entries: list[dict[str, Any]] = []
+    if COMPLETED_INDEX_PATH.is_file():
+        try:
+            loaded = json.loads(COMPLETED_INDEX_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                matched_entries = [
+                    x
+                    for x in loaded
+                    if isinstance(x, dict)
+                    and not x.get("is_partial")
+                    and str(x.get("detected_material") or "").strip().upper() == target_mat
+                    and (
+                        str(x.get("printer_id") or "") == printer_id
+                        or (target_profile and resolve_profile_id(str(x.get("printer_id") or "")) == target_profile)
+                    )
+                ][: max(1, limit)]
+        except Exception:
+            matched_entries = []
+
+    # Incluir sesiones activas en memoria si coinciden en máquina/material
+    active_extra = 0
+    active_noz: list[float] = []
+    active_bed: list[float] = []
+    active_spd: list[float] = []
+    for sess in telemetry_recorder._active_by_printer.values():
+        spid = str(sess.get("printer_id") or "")
+        if spid != printer_id and not (target_profile and resolve_profile_id(spid) == target_profile):
+            continue
+        samples = list(sess.get("samples") or [])
+        if not samples:
+            continue
+        summ = compute_session_summary(sess)
+        if summ.overall.nozzle_avg and summ.overall.nozzle_avg >= 200.0:
+            active_noz.append(float(summ.overall.nozzle_avg))
+        if summ.overall.bed_avg and summ.overall.bed_avg >= 40.0:
+            active_bed.append(float(summ.overall.bed_avg))
+        if summ.overall.speed_avg:
+            active_spd.append(float(summ.overall.speed_avg))
+        active_extra += 1
+
+    runs_count = learnings.runs_count + active_extra
+    if runs_count == 0:
+        return TelemetryMemoryContext(
+            printer_id=printer_id,
+            profile_id=target_profile or printer_id,
+            material=target_mat,
+            runs_count=0,
+        )
+
+    noz_vals = ([learnings.avg_nozzle_temp] if learnings.avg_nozzle_temp is not None else []) + active_noz
+    bed_vals = ([learnings.avg_bed_temp] if learnings.avg_bed_temp is not None else []) + active_bed
+    spd_vals = ([learnings.avg_speed_mms] if learnings.avg_speed_mms is not None else []) + active_spd
+    avg_noz = round(sum(noz_vals) / len(noz_vals), 1) if noz_vals else None
+    avg_bed = round(sum(bed_vals) / len(bed_vals), 1) if bed_vals else None
+    avg_spd = round(sum(spd_vals) / len(spd_vals), 1) if spd_vals else None
+
+    all_text = " ".join(learnings.accumulated_improvements).lower()
+    for ent in matched_entries:
+        all_text += " " + " ".join(str(a) for a in (ent.get("anomalies") or [])).lower()
+
+    recurring_detachment = any(
+        tok in all_text for tok in ("despeg", "adheren", "warping", "brim", "primeras capas")
+    )
+    recurring_color_bleed = any(
+        tok in all_text for tok in ("sangrad", "manch", "purga", "contaminac", "bleed")
+    )
+    has_real_thermal_drop = any(
+        tok in all_text for tok in ("desviación térmica", "estabiliza pid", "sube +4°c")
+    )
+
+    time_ratios: list[float] = []
+    for ent in matched_entries:
+        st = ent.get("stats") or {}
+        real_s = st.get("real_elapsed_seconds")
+        est_s = st.get("estimated_total_seconds")
+        if real_s and est_s and float(real_s) > 60.0 and float(est_s) > 60.0:
+            ratio = float(real_s) / float(est_s)
+            if 0.6 <= ratio <= 1.6:
+                time_ratios.append(ratio)
+    time_factor = round(max(0.75, min(1.35, sum(time_ratios) / len(time_ratios))), 3) if time_ratios else 1.0
+
+    rec_noz = int(round(avg_noz + (3.0 if has_real_thermal_drop else 0.0))) if avg_noz is not None else None
+    rec_bed = int(round(avg_bed + (5.0 if recurring_detachment else 0.0))) if avg_bed is not None else None
+
+    badges: list[str] = [f"Telemetría: {runs_count} corridas {target_mat}"]
+    if rec_noz is not None:
+        badges.append(f"Boquilla real ~{rec_noz}°C")
+    if rec_bed is not None:
+        badges.append(f"Cama real ~{rec_bed}°C")
+    if avg_spd is not None:
+        badges.append(f"Vel. sostenida {avg_spd:.0f} mm/s")
+    if recurring_detachment:
+        badges.append("Brim auto (historial adhesión)")
+    if recurring_color_bleed:
+        badges.append("Purga externa 1.20× (historial)")
+    if abs(time_factor - 1.0) >= 0.04:
+        badges.append(f"Duración calibrada {time_factor:.2f}×")
+
+    parts = [f"Basado en las últimas {runs_count} corridas en {target_profile or printer_id} con {target_mat}"]
+    if avg_noz is not None and avg_bed is not None:
+        parts.append(f"boquilla estable {avg_noz:.0f}°C / cama {avg_bed:.0f}°C")
+    if avg_spd is not None:
+        parts.append(f"vel. media {avg_spd:.0f} mm/s")
+    summary_text = ": ".join([parts[0], ", ".join(parts[1:])]) + "." if len(parts) > 1 else parts[0] + "."
+
+    return TelemetryMemoryContext(
+        printer_id=printer_id,
+        profile_id=target_profile or printer_id,
+        material=target_mat,
+        runs_count=runs_count,
+        avg_nozzle_temp=avg_noz,
+        avg_bed_temp=avg_bed,
+        recommended_nozzle_temp=rec_noz,
+        recommended_bed_temp=rec_bed,
+        sustained_speed_mms=avg_spd,
+        recurring_detachment=recurring_detachment,
+        recurring_color_bleed=recurring_color_bleed,
+        time_calibration_factor=time_factor,
+        summary_text=summary_text,
+        calibrated_badges=badges,
     )

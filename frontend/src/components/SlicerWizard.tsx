@@ -4177,6 +4177,22 @@ export function SlicerWizard({
                   </p>
                 )}
 
+                {aiAnalysisResult?.telemetry_badges && aiAnalysisResult.telemetry_badges.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-950/20 px-2 py-1">
+                    <span className="text-[9px] font-semibold text-emerald-300">
+                      Calibrado por telemetría:
+                    </span>
+                    {aiAnalysisResult.telemetry_badges.map((b, idx) => (
+                      <span
+                        key={idx}
+                        className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[8.5px] font-medium text-emerald-200"
+                      >
+                        {b}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {aiAnalysisResult?.contextual_options &&
                   aiAnalysisResult.contextual_options.length > 0 && (
                     <div className="space-y-1">
@@ -4267,7 +4283,7 @@ export function SlicerWizard({
                                     : ov === 'dense_support_interface'
                                       ? 'Soportes Anti-Cicatriz'
                                       : ov === 'high_contrast_purge'
-                                        ? 'Purga 1.35×'
+                                        ? 'Purga 1.20×'
                                         : 'Acabado Completo'}
                                 </span>
                               ))}

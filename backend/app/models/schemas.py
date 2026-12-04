@@ -641,6 +641,8 @@ class AIAnalyzeModelResponse(BaseModel):
     layer_resolutions: list[AILayerResolutionGroup] = Field(default_factory=list)
     all_layer_resolutions: list[AILayerResolutionGroup] = Field(default_factory=list)
     provider: Literal["GEMINI_API", "DEEPSEEK_API", "HEURISTICA_LOCAL"] = "HEURISTICA_LOCAL"
+    telemetry_memory: "TelemetryMemoryContext | None" = None
+    telemetry_badges: list[str] = Field(default_factory=list)
 
 
 class AIOptimizeSliceRequest(BaseModel):
@@ -1092,6 +1094,25 @@ class MachineMaterialLearningRun(BaseModel):
     improvements: list[str] = Field(default_factory=list)
 
 
+class TelemetryMemoryContext(BaseModel):
+    """Contexto histórico agregado por impresora y material para retroalimentación en bucle cerrado."""
+
+    printer_id: str
+    profile_id: str
+    material: str
+    runs_count: int = 0
+    avg_nozzle_temp: float | None = None
+    avg_bed_temp: float | None = None
+    recommended_nozzle_temp: int | None = None
+    recommended_bed_temp: int | None = None
+    sustained_speed_mms: float | None = None
+    recurring_detachment: bool = False
+    recurring_color_bleed: bool = False
+    time_calibration_factor: float = 1.0
+    summary_text: str = ""
+    calibrated_badges: list[str] = Field(default_factory=list)
+
+
 class MachineMaterialLearningsResponse(BaseModel):
     """Aprendizajes acumulados por impresora (y alias) + material desde compendios reales."""
 
@@ -1227,3 +1248,5 @@ class AnalyzeSupportsAIResponse(BaseModel):
     summary: str
     overall_recommended_type: Literal["tree(auto)", "normal(auto)", "tree(hybrid)", "none"] = "tree(auto)"
     pieces: list[SupportPieceRecommendation] = Field(default_factory=list)
+    telemetry_memory: TelemetryMemoryContext | None = None
+    telemetry_badges: list[str] = Field(default_factory=list)
