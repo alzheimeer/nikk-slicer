@@ -1999,8 +1999,6 @@ export function App() {
       const sy = Math.max(0.01, (transform.scaleY ?? transform.scalePercent) / 100);
       const sz = Math.max(0.01, (transform.scaleZ ?? transform.scalePercent) / 100);
       const mappedObjs: SceneObjectTransform[] = res.scene_objects.map((o) => {
-        const relZ = Math.round(((o.position?.[2] ?? 0) * sz) * 100) / 100;
-        const keepRelativeZ = relZ > 0.05;
         return {
           object_id: o.object_id,
           name: o.name,
@@ -2009,7 +2007,7 @@ export function App() {
           mesh_url: o.mesh_url,
           offset_x: Math.round(((transform.offsetX ?? 0) + (o.position?.[0] ?? 0) * sx) * 100) / 100,
           offset_y: Math.round(((transform.offsetY ?? 0) + (o.position?.[1] ?? 0) * sy) * 100) / 100,
-          offset_z: keepRelativeZ ? relZ : (transform.dropToBed === false ? (transform.offsetZ ?? 0) : 0),
+          offset_z: 0,
           rot_x: transform.rotX,
           rot_y: transform.rotY,
           rot_z: transform.rotZ,
@@ -2017,7 +2015,7 @@ export function App() {
           scale_x: transform.scaleX ?? null,
           scale_y: transform.scaleY ?? null,
           scale_z: transform.scaleZ ?? null,
-          drop_to_bed: keepRelativeZ ? false : (transform.dropToBed ?? true),
+          drop_to_bed: true,
           dimensions_mm: [
             Math.round(((o.dimensions_mm?.[0] ?? 0) * sx) * 100) / 100,
             Math.round(((o.dimensions_mm?.[1] ?? 0) * sy) * 100) / 100,
@@ -2196,9 +2194,6 @@ export function App() {
       const sy = Math.max(0.01, (targetObj.scale_y ?? targetObj.scale_percent) / 100);
       const sz = Math.max(0.01, (targetObj.scale_z ?? targetObj.scale_percent) / 100);
       const splitMapped: SceneObjectTransform[] = res.scene_objects.map((o) => {
-        const relZ = Math.round(((o.position?.[2] ?? 0) * sz) * 100) / 100;
-        const baseZ = targetObj.drop_to_bed ? 0 : (targetObj.offset_z ?? 0);
-        const keepRelZ = relZ > 0.05 || !targetObj.drop_to_bed;
         return {
           object_id: o.object_id,
           name: `${targetObj.name} · ${o.name}`,
@@ -2207,7 +2202,7 @@ export function App() {
           mesh_url: o.mesh_url,
           offset_x: Math.round(((targetObj.offset_x ?? 0) + (o.position?.[0] ?? 0) * sx) * 100) / 100,
           offset_y: Math.round(((targetObj.offset_y ?? 0) + (o.position?.[1] ?? 0) * sy) * 100) / 100,
-          offset_z: Math.round((baseZ + relZ) * 100) / 100,
+          offset_z: 0,
           rot_x: targetObj.rot_x,
           rot_y: targetObj.rot_y,
           rot_z: targetObj.rot_z,
@@ -2215,7 +2210,7 @@ export function App() {
           scale_x: targetObj.scale_x ?? null,
           scale_y: targetObj.scale_y ?? null,
           scale_z: targetObj.scale_z ?? null,
-          drop_to_bed: keepRelZ ? false : true,
+          drop_to_bed: true,
           dimensions_mm: [
             Math.round(((o.dimensions_mm?.[0] ?? 0) * sx) * 100) / 100,
             Math.round(((o.dimensions_mm?.[1] ?? 0) * sy) * 100) / 100,

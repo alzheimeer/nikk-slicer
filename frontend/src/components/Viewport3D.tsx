@@ -369,7 +369,7 @@ function computeRealWorldBounds(root: THREE.Object3D): THREE.Box3 {
   const v = new THREE.Vector3();
   root.traverse((child) => {
     const m = child as THREE.Mesh;
-    if (!m.isMesh || !m.geometry) return;
+    if (!m.isMesh || !m.geometry || m.userData?.isHelper || m.userData?.isOverlay) return;
     const posAttr = m.geometry.getAttribute('position');
     if (!posAttr) return;
     const matWorld = m.matrixWorld;
@@ -379,6 +379,34 @@ function computeRealWorldBounds(root: THREE.Object3D): THREE.Box3 {
     }
   });
   return box;
+}
+
+function computeRotateGizmoEuler(
+  grp: THREE.Object3D,
+  curRot: { rot_x: number; rot_y: number; rot_z: number },
+): { rot_x: number; rot_y: number; rot_z: number } {
+  const qThree = grp.quaternion.clone();
+  const qZ2Y = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+  const qY2Z = qZ2Y.clone().invert();
+  const qSlicerDelta = qY2Z.multiply(qThree).multiply(qZ2Y);
+
+  const qCur = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(
+      THREE.MathUtils.degToRad(curRot.rot_x),
+      THREE.MathUtils.degToRad(curRot.rot_y),
+      THREE.MathUtils.degToRad(curRot.rot_z),
+      'ZYX',
+    ),
+  );
+  const qTotal = qSlicerDelta.multiply(qCur);
+  const eOut = new THREE.Euler().setFromQuaternion(qTotal, 'ZYX');
+  const normDeg = (rad: number) =>
+    Math.round((((THREE.MathUtils.radToDeg(rad) % 360) + 360) % 360) * 10) / 10;
+  return {
+    rot_x: normDeg(eOut.x),
+    rot_y: normDeg(eOut.y),
+    rot_z: normDeg(eOut.z),
+  };
 }
 
 function buildTransformedInstanceGeometry(
@@ -622,12 +650,28 @@ function SceneObjectItemPreview({
     const cb = (ev: { value: boolean }) => {
       onDraggingChange(ev.value);
       if (!ev.value && groupNode) {
-        const p = groupNode.position;
-        onCommitOffset({
-          offset_x: Math.round(p.x * 10) / 10,
-          offset_y: Math.round(-p.z * 10) / 10,
-          offset_z: obj.drop_to_bed ? 0 : Math.max(0, Math.round(p.y * 10) / 10),
-        });
+        if (activeCadTool === 'rotate') {
+          const nextRot = computeRotateGizmoEuler(groupNode, obj);
+          groupNode.rotation.set(0, 0, 0);
+          groupNode.position.set(obj.offset_x, obj.drop_to_bed ? 0 : obj.offset_z, -obj.offset_y);
+          onCommitOffset(nextRot);
+        } else if (activeCadTool === 'scale') {
+          const baseSx = obj.scale_x ?? obj.scale_percent;
+          const baseSy = obj.scale_y ?? obj.scale_percent;
+          const baseSz = obj.scale_z ?? obj.scale_percent;
+          const nextSx = Math.max(5, Math.round(baseSx * groupNode.scale.x * 10) / 10);
+          const nextSy = Math.max(5, Math.round(baseSy * groupNode.scale.z * 10) / 10);
+          const nextSz = Math.max(5, Math.round(baseSz * groupNode.scale.y * 10) / 10);
+          groupNode.scale.set(1, 1, 1);
+          onCommitOffset({ scale_x: nextSx, scale_y: nextSy, scale_z: nextSz });
+        } else {
+          const p = groupNode.position;
+          onCommitOffset({
+            offset_x: Math.round(p.x * 10) / 10,
+            offset_y: Math.round(-p.z * 10) / 10,
+            offset_z: obj.drop_to_bed ? 0 : Math.max(0, Math.round(p.y * 10) / 10),
+          });
+        }
       }
     };
     ctrl.addEventListener('dragging-changed', cb);
@@ -635,11 +679,20 @@ function SceneObjectItemPreview({
       window.cancelAnimationFrame(raf);
       ctrl.removeEventListener('dragging-changed', cb);
     };
-  }, [groupNode, activeCadTool, onDraggingChange, onCommitOffset, obj.drop_to_bed]);
+  }, [groupNode, activeCadTool, onDraggingChange, onCommitOffset, obj]);
+
+  useEffect(() => {
+    if (!groupNode) return;
+    groupNode.rotation.set(0, 0, 0);
+    groupNode.scale.set(1, 1, 1);
+    groupNode.updateMatrixWorld(true);
+  }, [groupNode, transformed, ghostMode]);
 
   useEffect(() => {
     if (!groupNode || !obj.drop_to_bed || !transformed) return;
     const snapObj = () => {
+      groupNode.rotation.set(0, 0, 0);
+      groupNode.scale.set(1, 1, 1);
       groupNode.position.set(obj.offset_x, 0, -obj.offset_y);
       const realBox = computeRealWorldBounds(groupNode);
       if (!realBox.isEmpty() && Math.abs(realBox.min.y) > 0.01) {
@@ -733,6 +786,20 @@ function SceneObjectItemPreview({
       colorPaintConfig.onReportTriCount?.(getGeometryTriangleCount(transformed.geo));
     }
   }, [transformed, supportPaintConfig?.isTarget, colorPaintConfig?.isTarget]);
+
+  const selectionEdgeGeo = useMemo(() => {
+    if (!transformed) return null;
+    const b = new THREE.BoxGeometry(
+      transformed.size[0] + 1.2,
+      transformed.size[2] + 1.2,
+      transformed.size[1] + 1.2,
+    );
+    const e = new THREE.EdgesGeometry(b);
+    b.dispose();
+    return e;
+  }, [transformed]);
+
+  useEffect(() => () => selectionEdgeGeo?.dispose(), [selectionEdgeGeo]);
 
   if (!transformed) return null;
 
@@ -935,7 +1002,7 @@ function SceneObjectItemPreview({
           )}
         </mesh>
         {colorOverlayGeo && (
-          <mesh geometry={colorOverlayGeo} renderOrder={9} raycast={() => null}>
+          <mesh geometry={colorOverlayGeo} renderOrder={9} raycast={() => null} userData={{ isOverlay: true }}>
             <meshStandardMaterial
               vertexColors
               roughness={0.35}
@@ -948,7 +1015,7 @@ function SceneObjectItemPreview({
           </mesh>
         )}
         {supportOverlayGeo && (
-          <mesh geometry={supportOverlayGeo} renderOrder={10} raycast={() => null}>
+          <mesh geometry={supportOverlayGeo} renderOrder={10} raycast={() => null} userData={{ isOverlay: true }}>
             <meshBasicMaterial
               vertexColors
               transparent
@@ -961,17 +1028,10 @@ function SceneObjectItemPreview({
             />
           </mesh>
         )}
-        {isSelected && !ghostMode && (
-          <mesh position={[0, transformed.size[2] / 2, 0]} raycast={() => null}>
-            <boxGeometry
-              args={[
-                transformed.size[0] + 1.5,
-                transformed.size[2] + 1.5,
-                transformed.size[1] + 1.5,
-              ]}
-            />
-            <meshBasicMaterial color="#22d3ee" wireframe transparent opacity={0.45} />
-          </mesh>
+        {isSelected && !ghostMode && selectionEdgeGeo && (
+          <lineSegments position={[0, transformed.size[2] / 2, 0]} geometry={selectionEdgeGeo} raycast={() => null}>
+            <lineBasicMaterial color="#22d3ee" transparent opacity={0.65} />
+          </lineSegments>
         )}
       </group>
       {showGizmo && groupNode && (
@@ -1702,31 +1762,10 @@ function SingleInstancePreview({
       grp.position.set(nextX, nextZ, -nextY);
       onCommitOffset({ offset_x: nextX, offset_y: nextY, offset_z: nextZ });
     } else if (activeCadTool === 'rotate') {
-      // Convertir rotación incremental de gizmo Three.js (Y-up) al marco Z-up de Slicer
-      const qThree = grp.quaternion.clone();
-      const qZ2Y = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
-      const qY2Z = qZ2Y.clone().invert();
-      const qSlicerDelta = qY2Z.multiply(qThree).multiply(qZ2Y);
-
-      const qCur = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(
-          THREE.MathUtils.degToRad(inst.rot_x),
-          THREE.MathUtils.degToRad(inst.rot_y),
-          THREE.MathUtils.degToRad(inst.rot_z),
-          'ZYX',
-        ),
-      );
-      const qTotal = qSlicerDelta.multiply(qCur);
-      const eOut = new THREE.Euler().setFromQuaternion(qTotal, 'ZYX');
-      const normDeg = (rad: number) =>
-        Math.round((((THREE.MathUtils.radToDeg(rad) % 360) + 360) % 360) * 10) / 10;
+      const nextRot = computeRotateGizmoEuler(grp, inst);
       grp.rotation.set(0, 0, 0);
       grp.position.set(...worldPos);
-      onCommitOffset({
-        rot_x: normDeg(eOut.x),
-        rot_y: normDeg(eOut.y),
-        rot_z: normDeg(eOut.z),
-      });
+      onCommitOffset(nextRot);
     }
   };
 
