@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { GlobalProcessingOverlay, type ProcessingOverlayMode } from './GlobalProcessingOverlay';
-import type { PlateItem, PrinterQuickProbeResponse, UploadProgressResponse } from '../services/api';
+import type { AIPriorityMode, PlateItem, PrinterQuickProbeResponse, UploadProgressResponse } from '../services/api';
 import { ProfileInspectorDrawer } from './ProfileInspectorDrawer';
 import {
   PRINTER_WATTS,
@@ -559,9 +559,23 @@ interface SlicerWizardProps {
   onAISupportOrient: () => void;
   isOptimizingSupportAI: boolean;
   aiSupportStatus: AISupportOrientResponse | null;
-  onAnalyzeModelAI: () => void;
+  onAnalyzeModelAI: (priority?: AIPriorityMode, userNotes?: string) => void;
   isAnalyzingAI: boolean;
   aiAnalysisResult: AIAnalyzeModelResponse | null;
+  aiPriority?: AIPriorityMode;
+  onChangeAiPriority?: (priority: AIPriorityMode) => void;
+  aiPreviewSelectedId?: string | null;
+  aiPreviewChanges?: string[];
+  canRestoreBeforeAi?: boolean;
+  onPreviewAiOption?: (
+    presetId: string,
+    userNotes?: string,
+    targetLayerHeight?: number,
+    optionId?: string,
+    qualityOverrides?: string[],
+  ) => void;
+  onResliceSelectedAiOption?: () => void;
+  onRestoreBeforeAiPreview?: () => void;
   aiQualityOverrides?: string[];
   onToggleAiQualityOverride?: (id: string) => void;
   onClearAiQualityOverrides?: () => void;
@@ -739,8 +753,15 @@ export function SlicerWizard({
   onAnalyzeModelAI,
   isAnalyzingAI,
   aiAnalysisResult,
+  aiPriority = 'balanced',
+  onChangeAiPriority,
+  aiPreviewSelectedId = null,
+  aiPreviewChanges = [],
+  canRestoreBeforeAi = false,
+  onPreviewAiOption,
+  onResliceSelectedAiOption,
+  onRestoreBeforeAiPreview,
   aiQualityOverrides = [],
-  onToggleAiQualityOverride,
   onClearAiQualityOverrides,
   onOptimizeSliceWithAI,
   onResliceWithAiOverrides,
@@ -861,6 +882,7 @@ export function SlicerWizard({
   const [defectText, setDefectText] = useState('');
   const [isDiagnosingDefect, setIsDiagnosingDefect] = useState(false);
   const [defectResult, setDefectResult] = useState<AIDefectDiagnoseResponse | null>(null);
+  const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
   const [isAiPresetsExpanded, setIsAiPresetsExpanded] = useState(true);
   const [expandedLayerHeight, setExpandedLayerHeight] = useState<number | null>(null);
   const [showAllResolutions, setShowAllResolutions] = useState(false);
@@ -945,6 +967,204 @@ export function SlicerWizard({
       }, 60);
     }
   }, [aiOptimizeComparison]);
+
+  const handleSelectAiRecommendation = (
+    presetId: string,
+    targetLayerHeight: number | undefined,
+    optionId: string,
+    qualityOverrides: string[] = [],
+  ) => {
+    if (onPreviewAiOption) {
+      onPreviewAiOption(presetId, aiUserNotes, targetLayerHeight, optionId, qualityOverrides);
+      return;
+    }
+    setIsAiPresetsExpanded(false);
+    setInstantOverlayMode('ai_optimize');
+    onOptimizeSliceWithAI(presetId, aiUserNotes, targetLayerHeight);
+  };
+
+  const renderAiOptionPreviewFooter = () => (
+    <div className="space-y-1.5 border-t border-emerald-500/30 bg-emerald-950/30 px-2.5 py-2">
+      <span className="inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
+        {t.step4.aiPreviewActiveBadge}
+      </span>
+      {aiPreviewChanges.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {aiPreviewChanges.map((ch) => (
+            <span
+              key={ch}
+              className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[8.5px] text-cyan-200"
+            >
+              {ch}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          disabled={isSlicing || isOptimizingSliceAI}
+          onClick={() => {
+            setIsAiPresetsExpanded(false);
+            setInstantOverlayMode('ai_optimize');
+            if (onResliceSelectedAiOption) {
+              onResliceSelectedAiOption();
+            } else {
+              onSlice();
+            }
+          }}
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          {t.step4.aiResliceWithOption}
+        </button>
+        {canRestoreBeforeAi && onRestoreBeforeAiPreview && (
+          <button
+            type="button"
+            onClick={onRestoreBeforeAiPreview}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-[10px] font-semibold text-slate-200 hover:border-amber-400/60 hover:text-amber-200"
+          >
+            {t.step4.aiRestoreOriginal}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const effMatKey = lithophaneMode ? 'pla' : material;
+  const matLayerMin =
+    effMatKey === 'petg' || effMatKey === 'abs'
+      ? Math.max(0.12, Number((nozzleDiameter * 0.25).toFixed(2)))
+      : effMatKey === 'tpu'
+        ? Math.max(0.16, Number((nozzleDiameter * 0.4).toFixed(2)))
+        : Math.max(0.08, Number((nozzleDiameter * 0.2).toFixed(2)));
+  const matLayerMax = Number(Math.min(0.28, nozzleDiameter * 0.75).toFixed(2));
+  const activePrinterInfo = printers.find((p) => p.printer_id === selectedPrinterId);
+  const activePrinterQMax = activePrinterInfo?.max_volumetric_flow_mm3_s ?? 18;
+  const activePrinterSpeedCap =
+    activePrinterInfo?.kinematics === 'cartesian' && !activePrinterInfo?.has_heated_chamber ? 90 : null;
+
+  const MATERIAL_SUPPORT_PROFILES = {
+    petg: {
+      topZQuality: 0.26,
+      topZBalanced: 0.28,
+      topZSpeed: 0.3,
+      bottomZ: 0.25,
+      xy: 0.7,
+      interfaceTopLayers: 3,
+      interfaceBottomLayers: 2,
+      spacingQuality: 0.12,
+      spacingBalanced: 0.15,
+      thresholdAngle: 42,
+      bridgeSpeed: 22,
+      fanSpeed: 90,
+    },
+    pla: {
+      topZQuality: 0.18,
+      topZBalanced: 0.2,
+      topZSpeed: 0.2,
+      bottomZ: 0.2,
+      xy: 0.6,
+      interfaceTopLayers: 3,
+      interfaceBottomLayers: 2,
+      spacingQuality: 0.1,
+      spacingBalanced: 0.15,
+      thresholdAngle: 45,
+      bridgeSpeed: 25,
+      fanSpeed: 100,
+    },
+    abs: {
+      topZQuality: 0.24,
+      topZBalanced: 0.24,
+      topZSpeed: 0.26,
+      bottomZ: 0.22,
+      xy: 0.65,
+      interfaceTopLayers: 3,
+      interfaceBottomLayers: 2,
+      spacingQuality: 0.15,
+      spacingBalanced: 0.15,
+      thresholdAngle: 45,
+      bridgeSpeed: 25,
+      fanSpeed: 20,
+    },
+    tpu: {
+      topZQuality: 0.32,
+      topZBalanced: 0.32,
+      topZSpeed: 0.32,
+      bottomZ: 0.25,
+      xy: 0.8,
+      interfaceTopLayers: 2,
+      interfaceBottomLayers: 2,
+      spacingQuality: 0.25,
+      spacingBalanced: 0.25,
+      thresholdAngle: 50,
+      bridgeSpeed: 20,
+      fanSpeed: 70,
+    },
+  } as const;
+
+  const matSupProfile =
+    MATERIAL_SUPPORT_PROFILES[
+      (String(effMatKey) === 'asa' ? 'abs' : effMatKey) as keyof typeof MATERIAL_SUPPORT_PROFILES
+    ] ?? MATERIAL_SUPPORT_PROFILES.pla;
+  const isQualityOrCharPrio = aiPriority === 'quality' || aiPriority === 'character_faces';
+  const effSupTopZ = isQualityOrCharPrio
+    ? matSupProfile.topZQuality
+    : aiPriority === 'speed'
+      ? matSupProfile.topZSpeed
+      : matSupProfile.topZBalanced;
+  const effSupSpacing = isQualityOrCharPrio
+    ? matSupProfile.spacingQuality
+    : matSupProfile.spacingBalanced;
+
+  const sanitizeAiOptionForHardware = <
+    T extends {
+      preset_id?: string;
+      layer_height: number;
+      calibrated_speed_mms: number;
+      label: string;
+      description: string;
+      support_top_z_distance?: number | null;
+      support_object_xy_distance?: number | null;
+      support_interface_top_layers?: number | null;
+      support_interface_bottom_layers?: number | null;
+      support_interface_spacing?: number | null;
+      support_threshold_angle?: number | null;
+    },
+  >(
+    opt: T,
+  ): T => {
+    const clampedLh = Number(Math.max(matLayerMin, Math.min(matLayerMax, opt.layer_height)).toFixed(2));
+    const lw = Number((nozzleDiameter * 1.05).toFixed(2));
+    const qMaxSpeed = Math.max(25, Math.floor(activePrinterQMax / Math.max(0.01, clampedLh * lw)));
+    let safeSpeed = Math.min(opt.calibrated_speed_mms, qMaxSpeed);
+    if (activePrinterSpeedCap !== null) safeSpeed = Math.min(safeSpeed, activePrinterSpeedCap);
+    if (effMatKey === 'tpu') safeSpeed = Math.min(safeSpeed, 45);
+    const label =
+      effMatKey === 'petg'
+        ? opt.label.replace(/0\.08\s*mm/gi, '0.12 mm').replace(/0\.10–0\.24\s*mm/gi, '0.12–0.20 mm')
+        : opt.label;
+    let description =
+      effMatKey === 'petg'
+        ? opt.description.replace(/0\.08\s*mm/gi, '0.12 mm').replace(/0\.10–0\.12\s*mm/gi, '0.12–0.14 mm')
+        : opt.description;
+    if (opt.preset_id === 'anti_scar_supports') {
+      description = `Árbol orgánico · Z ${effSupTopZ.toFixed(2)} mm · Interfaz ${matSupProfile.interfaceTopLayers} capas (${effSupSpacing.toFixed(2)} mm) · Umbral ${matSupProfile.thresholdAngle}° · Puente ${matSupProfile.bridgeSpeed} mm/s.`;
+    }
+    return {
+      ...opt,
+      layer_height: clampedLh,
+      calibrated_speed_mms: safeSpeed,
+      label,
+      description,
+      support_top_z_distance: effSupTopZ,
+      support_object_xy_distance: matSupProfile.xy,
+      support_interface_top_layers: matSupProfile.interfaceTopLayers,
+      support_interface_bottom_layers: matSupProfile.interfaceBottomLayers,
+      support_interface_spacing: effSupSpacing,
+      support_threshold_angle: matSupProfile.thresholdAngle,
+    };
+  };
 
   useEffect(() => {
     setDraftSpoolRanges({});
@@ -3797,13 +4017,16 @@ export function SlicerWizard({
               type="button"
               disabled={!sliceResult || isSlicing || isAnalyzingAI || isOptimizingSliceAI}
               onClick={() => {
-                setInstantOverlayMode('ai_analyze');
-                onAnalyzeModelAI();
+                setIsAiPanelOpen((prev) => {
+                  const next = !prev;
+                  if (next) setIsAiPresetsExpanded(true);
+                  return next;
+                });
               }}
               title={
                 !sliceResult
                   ? 'Lamina primero para evaluar tiempos, soportes y acabados reales'
-                  : 'Detecta el tipo de modelo y sugiere estrategias de acabado y orientación con DeepSeek IA'
+                  : 'Elige tu prioridad y genera recomendaciones de acabado y orientación con IA'
               }
               className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/45 bg-gradient-to-r from-cyan-500/15 to-violet-500/15 px-3 py-2 text-xs font-semibold text-cyan-100 transition hover:from-cyan-500/25 hover:to-violet-500/25 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -3841,26 +4064,87 @@ export function SlicerWizard({
             </p>
           )}
 
-          {aiAnalysisResult && sliceResult && (
+          {(isAiPanelOpen || aiAnalysisResult || aiPreviewSelectedId) && sliceResult && (
             isAiPresetsExpanded ? (
               <div className="space-y-2 rounded-xl border border-cyan-500/35 bg-slate-950/90 p-2.5 text-[11px]">
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-semibold leading-snug text-cyan-200">
-                    {aiAnalysisResult.detected_type_summary}
+                    {aiAnalysisResult?.detected_type_summary || t.step4.aiPriorityTitle}
                   </p>
                   <div className="flex shrink-0 items-center gap-1">
-                    <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-300">
-                      {aiAnalysisResult.provider}
-                    </span>
+                    {aiAnalysisResult?.provider && (
+                      <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-300">
+                        {aiAnalysisResult.provider}
+                      </span>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setIsAiPresetsExpanded(false)}
+                      onClick={() => {
+                        setIsAiPresetsExpanded(false);
+                        if (!aiAnalysisResult && !aiPreviewSelectedId) setIsAiPanelOpen(false);
+                      }}
                       className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300 hover:bg-slate-700"
                     >
                       Ocultar ▲
                     </button>
                   </div>
                 </div>
+
+                {/* Selector rápido de 4 prioridades */}
+                <div className="space-y-1">
+                  <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">
+                    {t.step4.aiPriorityTitle}
+                  </p>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        {
+                          id: 'quality' as AIPriorityMode,
+                          label: t.step4.aiPriorityQuality,
+                          desc: t.step4.aiPriorityQualityDesc,
+                        },
+                        {
+                          id: 'speed' as AIPriorityMode,
+                          label: t.step4.aiPrioritySpeed,
+                          desc: t.step4.aiPrioritySpeedDesc,
+                        },
+                        {
+                          id: 'balanced' as AIPriorityMode,
+                          label: t.step4.aiPriorityBalanced,
+                          desc: t.step4.aiPriorityBalancedDesc,
+                        },
+                        {
+                          id: 'character_faces' as AIPriorityMode,
+                          label: t.step4.aiPriorityCharacter,
+                          desc: t.step4.aiPriorityCharacterDesc,
+                        },
+                      ]
+                    ).map((prio) => {
+                      const active = aiPriority === prio.id;
+                      return (
+                        <button
+                          key={prio.id}
+                          type="button"
+                          onClick={() => onChangeAiPriority?.(prio.id)}
+                          title={prio.desc}
+                          className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                            active
+                              ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100 ring-1 ring-cyan-400/40'
+                              : 'border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-600'
+                          }`}
+                        >
+                          <span className="block text-[10px] font-semibold leading-tight">
+                            {prio.label}
+                          </span>
+                          <span className="mt-0.5 block line-clamp-2 text-[8.5px] leading-tight text-slate-400">
+                            {prio.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <input
                   type="text"
                   value={aiUserNotes}
@@ -3868,68 +4152,108 @@ export function SlicerWizard({
                   placeholder="Nota opcional (ej: sin soportes en cara frontal, textura mate...)"
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-100 placeholder-slate-500 outline-none focus:border-cyan-400"
                 />
-                {aiAnalysisResult.filter_note && (
+                <button
+                  type="button"
+                  disabled={isAnalyzingAI || isSlicing || isOptimizingSliceAI}
+                  onClick={() => {
+                    setInstantOverlayMode('ai_analyze');
+                    onAnalyzeModelAI(aiPriority, aiUserNotes);
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
+                >
+                  {isAnalyzingAI ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {aiAnalysisResult ? t.step4.aiRegenerateBtn : t.step4.aiGenerateBtn}
+                </button>
+
+                {aiAnalysisResult?.filter_note && (
                   <p className="rounded-lg border border-cyan-500/20 bg-cyan-950/25 px-2 py-1 text-[9px] leading-snug text-cyan-200">
-                    {aiAnalysisResult.filter_note}
+                    {selectedPrinter
+                      ? `${selectedPrinter.display_name} (${activePrinterQMax.toFixed(0)} mm³/s) · ${effMatKey.toUpperCase()} · Rango seguro: ${matLayerMin.toFixed(2)}–${matLayerMax.toFixed(2)} mm`
+                      : aiAnalysisResult.filter_note}
                   </p>
                 )}
 
-                {aiAnalysisResult.contextual_options &&
+                {aiAnalysisResult?.contextual_options &&
                   aiAnalysisResult.contextual_options.length > 0 && (
                     <div className="space-y-1">
                       <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">
                         Opciones Fijas Contextuales
                       </p>
                       <div className="grid grid-cols-1 gap-1">
-                        {aiAnalysisResult.contextual_options.map((opt) => {
+                        {(() => {
+                          const sanitized = aiAnalysisResult.contextual_options.map((rawOpt) =>
+                            sanitizeAiOptionForHardware(rawOpt),
+                          );
+                          const filteredCtx =
+                            aiPriority === 'speed'
+                              ? sanitized
+                                  .filter(
+                                    (o) =>
+                                      o.layer_height >= 0.20 - 1e-6 ||
+                                      ['turbo_shielded', 'anti_support_fast', 'safe_fast', 'fuzzy_fast'].includes(
+                                        o.preset_id,
+                                      ),
+                                  )
+                                  .sort((a, b) => a.estimated_time_seconds - b.estimated_time_seconds)
+                              : aiPriority === 'quality' || aiPriority === 'character_faces'
+                                ? sanitized.filter((o) => o.layer_height <= 0.20 + 1e-6)
+                                : sanitized;
+                          const ctxList = filteredCtx.length > 0 ? filteredCtx : sanitized;
+                          return ctxList.map((opt) => {
                           const overridesList = opt.quality_overrides ?? [];
-                          const isOverrideOption = overridesList.length > 0;
-                          const isSelectedOverride =
-                            isOverrideOption &&
-                            overridesList.every((ov) => aiQualityOverrides.includes(ov));
+                          const isSelectedPreview = aiPreviewSelectedId === opt.id;
                           return (
-                            <button
+                            <div
                               key={opt.id}
-                              type="button"
-                              disabled={isOptimizingSliceAI || isSlicing}
-                              onClick={() => {
-                                if (isOverrideOption && onToggleAiQualityOverride) {
-                                  overridesList.forEach((ov) => onToggleAiQualityOverride(ov));
-                                  return;
-                                }
-                                setIsAiPresetsExpanded(false);
-                                setInstantOverlayMode('ai_optimize');
-                                onOptimizeSliceWithAI(
-                                  opt.preset_id,
-                                  aiUserNotes,
-                                  opt.layer_height,
-                                );
-                              }}
-                              className={`flex w-full flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition disabled:opacity-45 ${
-                                isSelectedOverride
-                                  ? 'border-emerald-400/70 bg-emerald-500/15 ring-1 ring-emerald-400/40'
+                              className={`rounded-lg border transition ${
+                                isSelectedPreview
+                                  ? 'border-emerald-400/80 bg-emerald-500/15 ring-1 ring-emerald-400/40'
                                   : 'border-slate-800 bg-slate-900/90 hover:border-cyan-500/50 hover:bg-cyan-500/10'
                               }`}
                             >
-                              <div className="flex w-full items-center justify-between gap-1">
-                                <span className="text-[10px] font-semibold text-slate-100">
-                                  {isSelectedOverride ? '✓ ' : ''}
-                                  {opt.label}
+                              <button
+                                type="button"
+                                disabled={isOptimizingSliceAI || isSlicing}
+                                onClick={() =>
+                                  handleSelectAiRecommendation(
+                                    opt.preset_id,
+                                    opt.layer_height,
+                                    opt.id,
+                                    overridesList,
+                                  )
+                                }
+                                className="flex w-full flex-col items-start px-2.5 py-1.5 text-left disabled:opacity-45"
+                              >
+                                <div className="flex w-full items-center justify-between gap-1">
+                                  <span className="text-[10px] font-semibold text-slate-100">
+                                    {isSelectedPreview ? '✓ ' : ''}
+                                    {opt.label}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[9px] font-semibold text-amber-200">
+                                    {opt.estimated_time_str}
+                                  </span>
+                                </div>
+                                <span className="font-mono text-[9px] text-cyan-300">
+                                  {opt.layer_height.toFixed(2)} mm · {opt.calibrated_speed_mms} mm/s ·{' '}
+                                  {opt.calibrated_temp_c}°C
+                                  {opt.support_style ? ` · ${opt.support_style}` : ''}
+                                  {typeof opt.support_top_z_distance === 'number'
+                                    ? ` · Z ${opt.support_top_z_distance.toFixed(2)}mm`
+                                    : ''}
                                 </span>
-                                <span className="shrink-0 font-mono text-[9px] font-semibold text-amber-200">
-                                  {opt.estimated_time_str}
-                                </span>
-                              </div>
-                              <span className="font-mono text-[9px] text-cyan-300">
-                                {opt.layer_height.toFixed(2)} mm · {opt.calibrated_speed_mms} mm/s ·{' '}
-                                {opt.calibrated_temp_c}°C
-                              </span>
-                              <span className="text-[9px] text-slate-400">{opt.description}</span>
-                            </button>
+                                <span className="text-[9px] text-slate-400">{opt.description}</span>
+                              </button>
+                              {isSelectedPreview && renderAiOptionPreviewFooter()}
+                            </div>
                           );
-                        })}
+                        });
+                        })()}
                       </div>
-                      {aiQualityOverrides.length > 0 && (
+                      {aiQualityOverrides.length > 0 && !aiPreviewSelectedId && (
                         <div className="mt-1.5 space-y-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/25 p-2">
                           <div className="flex flex-wrap items-center justify-between gap-1">
                             <div className="flex flex-wrap gap-1">
@@ -3980,13 +4304,41 @@ export function SlicerWizard({
                     </div>
                   )}
 
+                {aiAnalysisResult && (
                 <div className="space-y-1.5">
                   {(() => {
-                    const groupsToShow =
-                      showAllResolutions && aiAnalysisResult.all_layer_resolutions?.length
+                    const sourceGroups =
+                      aiAnalysisResult.all_layer_resolutions?.length
                         ? aiAnalysisResult.all_layer_resolutions
-                        : aiAnalysisResult.layer_resolutions;
-                    return groupsToShow && groupsToShow.length > 0 ? (
+                        : (aiAnalysisResult.layer_resolutions ?? []);
+                    const validMatGroups = sourceGroups.filter(
+                      (g) => g.layer_height >= matLayerMin - 1e-6 && g.layer_height <= matLayerMax + 1e-6,
+                    );
+                    const isAllowedForPriority = (lh: number) => {
+                      if (aiPriority === 'speed') return lh >= 0.20 - 1e-6;
+                      if (aiPriority === 'quality') return lh <= 0.16 + 1e-6;
+                      if (aiPriority === 'character_faces') return lh <= 0.20 + 1e-6;
+                      return lh >= 0.16 - 1e-6 && lh <= 0.24 + 1e-6;
+                    };
+                    const prioGroups = showAllResolutions
+                      ? validMatGroups
+                      : validMatGroups.filter((g) => isAllowedForPriority(g.layer_height));
+                    const orderedGroups = [...(prioGroups.length > 0 ? prioGroups : validMatGroups)];
+                    if (aiPriority === 'speed') {
+                      orderedGroups.sort(
+                        (a, b) => a.estimated_time_seconds - b.estimated_time_seconds || b.layer_height - a.layer_height,
+                      );
+                    }
+                    const fastestLh =
+                      aiPriority === 'speed' && orderedGroups.length > 0
+                        ? orderedGroups[0].layer_height
+                        : null;
+                    const groupsToShow = orderedGroups.map((g) =>
+                      fastestLh !== null
+                        ? { ...g, is_recommended: Math.abs(g.layer_height - fastestLh) < 1e-4 }
+                        : g,
+                    );
+                    return groupsToShow.length > 0 ? (
                       groupsToShow.map((group) => {
                       const isGroupOpen = expandedLayerHeight === group.layer_height;
                       return (
@@ -4040,36 +4392,50 @@ export function SlicerWizard({
 
                           {isGroupOpen && (
                             <div className="space-y-1 border-t border-slate-800/80 px-2 py-1.5">
-                              {group.options.map((sub) => (
-                                <button
-                                  key={sub.id}
-                                  type="button"
-                                  disabled={isOptimizingSliceAI || isSlicing}
-                                  onClick={() => {
-                                    setIsAiPresetsExpanded(false);
-                                    setInstantOverlayMode('ai_optimize');
-                                    onOptimizeSliceWithAI(
-                                      sub.preset_id,
-                                      aiUserNotes,
-                                      sub.layer_height,
-                                    );
-                                  }}
-                                  className="flex w-full flex-col items-start rounded-md border border-slate-800 bg-slate-950/85 px-2 py-1 text-left transition hover:border-cyan-500/50 hover:bg-cyan-500/10 disabled:opacity-45"
-                                >
-                                  <div className="flex w-full items-center justify-between gap-1">
-                                    <span className="text-[10px] font-semibold text-slate-100">
-                                      {sub.label}
-                                    </span>
-                                    <span className="font-mono text-[9px] font-semibold text-cyan-300">
-                                      {sub.calibrated_speed_mms} mm/s · {sub.calibrated_temp_c}°C ·{' '}
-                                      {sub.estimated_time_str}
-                                    </span>
+                              {group.options
+                                .map((rawSub) => sanitizeAiOptionForHardware(rawSub))
+                                .map((sub) => {
+                                const isSubSelected = aiPreviewSelectedId === sub.id;
+                                return (
+                                  <div
+                                    key={sub.id}
+                                    className={`rounded-md border transition ${
+                                      isSubSelected
+                                        ? 'border-emerald-400/80 bg-emerald-500/15 ring-1 ring-emerald-400/40'
+                                        : 'border-slate-800 bg-slate-950/85 hover:border-cyan-500/50 hover:bg-cyan-500/10'
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      disabled={isOptimizingSliceAI || isSlicing}
+                                      onClick={() =>
+                                        handleSelectAiRecommendation(
+                                          sub.preset_id,
+                                          sub.layer_height,
+                                          sub.id,
+                                          sub.quality_overrides ?? [],
+                                        )
+                                      }
+                                      className="flex w-full flex-col items-start px-2 py-1.5 text-left disabled:opacity-45"
+                                    >
+                                      <div className="flex w-full items-center justify-between gap-1">
+                                        <span className="text-[10px] font-semibold text-slate-100">
+                                          {isSubSelected ? '✓ ' : ''}
+                                          {sub.label}
+                                        </span>
+                                        <span className="font-mono text-[9px] font-semibold text-cyan-300">
+                                          {sub.calibrated_speed_mms} mm/s · {sub.calibrated_temp_c}°C ·{' '}
+                                          {sub.estimated_time_str}
+                                        </span>
+                                      </div>
+                                      <span className="text-[9px] text-slate-400">
+                                        {sub.description}
+                                      </span>
+                                    </button>
+                                    {isSubSelected && renderAiOptionPreviewFooter()}
                                   </div>
-                                  <span className="text-[9px] text-slate-400">
-                                    {sub.description}
-                                  </span>
-                                </button>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -4088,11 +4454,14 @@ export function SlicerWizard({
                         className="w-full pt-0.5 text-center text-[10px] font-medium text-slate-400 underline hover:text-cyan-300"
                       >
                         {showAllResolutions
-                          ? 'Ocultar resoluciones fuera de categoría'
-                          : 'Ver todas las resoluciones (0.08–0.28 mm)'}
+                          ? 'Ocultar resoluciones fuera de prioridad'
+                          : aiPriority === 'speed'
+                            ? 'Ver resoluciones más lentas / de alta calidad'
+                            : `Ver todas las resoluciones (${matLayerMin.toFixed(2)}–${matLayerMax.toFixed(2)} mm)`}
                       </button>
                     )}
                 </div>
+                )}
               </div>
             ) : (
               <button

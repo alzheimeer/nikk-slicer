@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import socket
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -2257,6 +2258,12 @@ async def _query_single_printer(
     return await asyncio.to_thread(marlin_manager.query_status, pid, display_name, cfg)
 
 
+_LAST_ONLINE_STATUS: dict[str, tuple[float, PrinterLiveStatus]] = {}
+_CONSECUTIVE_STATUS_FAILS: dict[str, int] = {}
+_STATUS_GRACE_SECONDS = 15.0
+_STATUS_MAX_TRANSIENT_FAILS = 2
+
+
 @app.get("/api/printers/status", response_model=list[PrinterLiveStatus])
 async def get_printers_status_endpoint() -> list[PrinterLiveStatus]:
     """Consulta en paralelo la telemetría y cámara en vivo de todas las máquinas habilitadas."""
@@ -2264,12 +2271,12 @@ async def get_printers_status_endpoint() -> list[PrinterLiveStatus]:
 
     async def _safe_query(pid: str, cfg: dict[str, Any]) -> PrinterLiveStatus:
         try:
-            return await asyncio.wait_for(_query_single_printer(pid, cfg, timeout=2.2), timeout=3.8)
+            st = await asyncio.wait_for(_query_single_printer(pid, cfg, timeout=4.0), timeout=5.5)
         except asyncio.TimeoutError:
             profile_id = str(cfg.get("profile_id") or "")
             base = PRINTER_REGISTRY.get(profile_id)
             display_name = str(cfg.get("name") or "").strip() or (base.display_name if base else pid)
-            return PrinterLiveStatus(
+            st = PrinterLiveStatus(
                 printer_id=pid,
                 profile_id=profile_id or None,
                 display_name=display_name,
@@ -2282,6 +2289,21 @@ async def get_printers_status_endpoint() -> list[PrinterLiveStatus]:
                 camera_url=str(cfg.get("camera_url") or ""),
                 message="Tiempo de espera agotado al consultar la impresora.",
             )
+
+        now = time.monotonic()
+        if st.online:
+            _LAST_ONLINE_STATUS[pid] = (now, st.model_copy())
+            _CONSECUTIVE_STATUS_FAILS[pid] = 0
+            return st
+
+        fails = _CONSECUTIVE_STATUS_FAILS.get(pid, 0) + 1
+        _CONSECUTIVE_STATUS_FAILS[pid] = fails
+        prev = _LAST_ONLINE_STATUS.get(pid)
+        if prev is not None:
+            prev_ts, prev_st = prev
+            if fails <= _STATUS_MAX_TRANSIENT_FAILS and (now - prev_ts) <= _STATUS_GRACE_SECONDS:
+                return prev_st.model_copy()
+        return st
 
     tasks = [
         _safe_query(pid, cfg)
@@ -3154,15 +3176,32 @@ async def get_telemetry_learnings_endpoint(
 
 @app.post("/api/ai/analyze-model", response_model=AIAnalyzeModelResponse)
 async def ai_analyze_model_endpoint(req: AIAnalyzeModelRequest) -> AIAnalyzeModelResponse:
-    """Fase 1 de Análisis IA: detecta tipo de modelo y devuelve 4-5 estrategias."""
-    return await asyncio.to_thread(analyze_model_for_ai, req)
+    """Fase 1 de Análisis IA: detecta tipo de modelo y devuelve estrategias por prioridad."""
+    best_euler: tuple[float, float, float] | None = None
+    if req.mesh_id and req.overhang_ratio >= 0.08:
+        try:
+            cached = _resolve_cached_model_path(req.mesh_id)
+            printer = get_printer_config(req.printer_id)
+            best_euler, _ = await asyncio.to_thread(
+                find_optimal_anti_support_orientation,
+                cached,
+                printer,
+                req.scale_percent,
+            )
+        except Exception:
+            best_euler = None
+    return await asyncio.to_thread(analyze_model_for_ai, req, best_euler)
 
 
 @app.post("/api/ai/optimize-slice", response_model=AIOptimizeSliceResponse)
 async def ai_optimize_slice_endpoint(req: AIOptimizeSliceRequest) -> AIOptimizeSliceResponse:
     """Fase 2 de Análisis IA: calcula ángulo, soportes, capa, velocidad y piel difusa."""
     best_euler: tuple[float, float, float] | None = None
-    if req.mesh_id and req.preset_id == "anti_support_angle":
+    if req.mesh_id and (
+        req.preset_id in ("anti_support_angle", "anti_support_fast")
+        or req.overhang_ratio >= 0.12
+        or req.priority in ("speed", "quality", "character_faces")
+    ):
         try:
             cached = _resolve_cached_model_path(req.mesh_id)
             printer = get_printer_config(req.printer_id)

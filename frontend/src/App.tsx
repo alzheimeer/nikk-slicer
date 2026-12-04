@@ -46,6 +46,7 @@ import {
   uploadJobToPrinter,
   analyzeSupportsAI,
   type AIAnalyzeModelResponse,
+  type AIPriorityMode,
   type AIOrientationsResponse,
   type AIOptimizeSliceResponse,
   type AISupportOrientResponse,
@@ -375,6 +376,48 @@ export function App() {
   const [isAnalyzingAI, setIsAnalyzingAI] = useState(false);
   const [aiAnalysisResult, setAiAnalysisResult] =
     useState<AIAnalyzeModelResponse | null>(null);
+  const [aiPriority, setAiPriority] = useState<AIPriorityMode>('balanced');
+  const aiSupportProfileOverridesRef = useRef<Record<string, string | number | boolean> | null>(null);
+  const [aiPreviewSelectedId, setAiPreviewSelectedId] = useState<string | null>(null);
+  const [aiPreviewChanges, setAiPreviewChanges] = useState<string[]>([]);
+  const [beforeAiSnapshot, setBeforeAiSnapshot] = useState<{
+    transform: ModelTransform;
+    sceneObjects: SceneObjectTransform[];
+    supports: boolean;
+    supportType: SupportType;
+    supportStyle: string;
+    supportOnBuildPlateOnly: boolean;
+    supportZDistance: number;
+    supportXyDistance: number;
+    adhesionType: AdhesionType;
+    brimWidthMm: number;
+    nozzleTemp: number;
+    bedTemp: number;
+    layerHeightOverride: number | null;
+    outerWallSpeedOverride: number | null;
+    flowRatioOverride: number | null;
+    infillDensityOverride: number | null;
+    fuzzySkin: boolean;
+    fuzzySkinThickness: number;
+    fuzzySkinPointDistance: number;
+    aiStrategyLabel: string | null;
+    qualityPreset: QualityPreset;
+    specializedProfileId:
+      | 'none'
+      | 'detalle_fino'
+      | 'detalle_optimo'
+      | 'piel_difusa'
+      | 'rapido_funcional'
+      | 'litofania_hd'
+      | 'litofania_ultra'
+      | 'litofania_vertical';
+    aiQualityOverrides: string[];
+    slicedProfileSnapshot: SlicedProfileSnapshot | null;
+  } | null>(null);
+  const [forceViewModeSignal, setForceViewModeSignal] = useState<{
+    mode: 'stl' | 'gcode';
+    seq: number;
+  } | null>(null);
   const [aiQualityOverrides, setAiQualityOverrides] = useState<string[]>([]);
   const [isOptimizingSliceAI, setIsOptimizingSliceAI] = useState(false);
   const [aiOptimizeComparison, setAiOptimizeComparison] = useState<{
@@ -3270,10 +3313,44 @@ export function App() {
     }
   };
 
+  const buildCurrentAiProfileContext = (effSlice?: SliceResponse | null) => {
+    const snap = effSlice?.sliced_profile_snapshot ?? slicedProfileSnapshot;
+    const activePlate = plates.find((p) => p.id === activePlateId);
+    const activePrinter = printersConfig?.printers?.[selectedPrinterId];
+    return {
+      printer_id: selectedPrinterId,
+      printer_name: activePrinter?.name ?? selectedPrinterId,
+      active_plate_id: activePlateId,
+      active_plate_name: activePlate?.name ?? 'Placa 01',
+      nozzle_diameter: nozzleDiameter,
+      material: lithophaneMode ? 'pla' : material,
+      is_multicolor: Boolean(analysis?.is_multicolor),
+      layer_height: layerHeightOverride ?? Number(snap?.quality?.layer_height ?? 0.2),
+      outer_wall_speed: outerWallSpeedOverride ?? Number(snap?.speed?.outer_wall_speed ?? 80),
+      enable_support: Boolean(supports),
+      support_type: supportType,
+      support_style: supportStyle,
+      support_top_z_distance: supportZDistance,
+      support_object_xy_distance: supportXyDistance,
+      support_interface_top_layers: Number(snap?.support?.support_interface_top_layers ?? 3),
+      bridge_speed: Number(snap?.speed?.bridge_speed ?? 25),
+      fan_speed: Number(snap?.filaments?.[0]?.fan_max_speed ?? 85),
+      infill_density: infillDensityOverride ?? parseSnapshotInfillPct(snap) ?? 15,
+      bed_adhesion: adhesionType,
+      brim_width_mm: brimWidthMm,
+    };
+  };
+
   const handleAnalyzeModelAI = async (
     overrideSlice?: SliceResponse | null,
+    priorityOverride?: AIPriorityMode,
+    userNotesOverride = '',
   ): Promise<AIAnalyzeModelResponse | null> => {
     const effSlice = overrideSlice ?? sliceResult;
+    const effPriority = priorityOverride ?? aiPriority;
+    if (priorityOverride) {
+      setAiPriority(priorityOverride);
+    }
     // Primera instrucción síncrona para respuesta visual instantánea (0 ms)
     setIsAnalyzingAI(true);
     if ((!meshId && !stlFile) || !effSlice || !analysis) {
@@ -3290,6 +3367,13 @@ export function App() {
         nozzle_diameter: nozzleDiameter,
         high_speed_filament: highSpeedFilament,
         lithophane_mode: lithophaneMode,
+        priority: effPriority,
+        user_notes: userNotesOverride,
+        mesh_id: meshId,
+        scale_percent: transform.scalePercent,
+        rot_x: transform.rotX,
+        rot_y: transform.rotY,
+        rot_z: transform.rotZ,
         dimensions_mm: analysis.dimensions_mm,
         volume_cm3:
           (analysis.dimensions_mm.x * analysis.dimensions_mm.y * analysis.dimensions_mm.z) / 1000,
@@ -3302,16 +3386,19 @@ export function App() {
         layer_height: layerHeightOverride ?? undefined,
         color_list: extrudersConfig.map((e) => e.color_hex),
         hero_face_detected:
+          effPriority === 'character_faces' ||
           Boolean(analysis.is_multicolor) ||
           /robot|char|fig|head|bust|mini|toy|personaje|figura|sheep|oveja/i.test(
             stlFile?.name || '',
           ),
+        current_profile: buildCurrentAiProfileContext(effSlice),
         current_slice_metrics: {
           estimated_time: effSlice.estimated_time,
           estimated_time_seconds: effSlice.estimated_time_seconds,
           filament_grams: effSlice.filament_grams,
           support_weight_g: effSlice.support_weight_g ?? 0,
           support_percentage: effSlice.support_percentage ?? 0,
+          active_slots_count: effSlice.filament_by_slot?.filter((s) => s.grams > 0).length ?? 1,
         },
       });
       setAiAnalysisResult(res);
@@ -3365,6 +3452,292 @@ export function App() {
       setSpecializedProfileId('none');
       setQualityPreset('estandar');
     }
+  };
+
+  const handlePreviewAiOption = async (
+    presetId: string,
+    userNotes = '',
+    targetLayerHeight?: number,
+    optionId?: string,
+    qualityOverrides: string[] = [],
+  ) => {
+    if ((!meshId && !stlFile) || !sliceResult || !analysis) return;
+    setIsOptimizingSliceAI(true);
+    setErrorMsg(null);
+    setSendPrintMsg(null);
+
+    if (!beforeAiSnapshot) {
+      setBeforeAiSnapshot({
+        transform: { ...transform, instances: transform.instances ? transform.instances.map((i) => ({ ...i })) : undefined },
+        sceneObjects: sceneObjects.map((o) => ({ ...o })),
+        supports,
+        supportType,
+        supportStyle,
+        supportOnBuildPlateOnly,
+        supportZDistance,
+        supportXyDistance,
+        adhesionType,
+        brimWidthMm,
+        nozzleTemp,
+        bedTemp,
+        layerHeightOverride,
+        outerWallSpeedOverride,
+        flowRatioOverride,
+        infillDensityOverride,
+        fuzzySkin,
+        fuzzySkinThickness,
+        fuzzySkinPointDistance,
+        aiStrategyLabel,
+        qualityPreset,
+        specializedProfileId,
+        aiQualityOverrides: [...aiQualityOverrides],
+        slicedProfileSnapshot: sliceResult?.sliced_profile_snapshot ?? slicedProfileSnapshot ?? null,
+      });
+    }
+
+    try {
+      const opt: AIOptimizeSliceResponse = await requestAIOptimizeSlice({
+        printer_id: selectedPrinterId,
+        material: lithophaneMode ? 'pla' : material,
+        filename: stlFile?.name || 'modelo.stl',
+        nozzle_diameter: nozzleDiameter,
+        high_speed_filament: highSpeedFilament,
+        lithophane_mode: lithophaneMode,
+        priority: aiPriority,
+        preset_id: presetId,
+        ...(typeof targetLayerHeight === 'number' ? { target_layer_height: targetLayerHeight } : {}),
+        user_notes: userNotes,
+        mesh_id: meshId,
+        scale_percent: transform.scalePercent,
+        rot_x: transform.rotX,
+        rot_y: transform.rotY,
+        rot_z: transform.rotZ,
+        dimensions_mm: analysis.dimensions_mm,
+        overhang_ratio: analysis.overhang_ratio,
+        base_contact_area_mm2: analysis.base_contact_area_mm2,
+        parts_count: analysis.multimaterial_parts?.length ?? 1,
+        is_multicolor: Boolean(analysis.is_multicolor),
+        filament_changes: sliceResult.filament_by_slot?.filter((s) => s.grams > 0).length ?? 0,
+        current_profile: buildCurrentAiProfileContext(sliceResult),
+        current_support_config: {
+          enabled: supports,
+          support_type: supportType,
+          support_style: supportStyle,
+          placement: supportOnBuildPlateOnly ? 'buildplate' : 'everywhere',
+          support_top_z_distance: supportZDistance,
+          support_object_xy_distance: supportXyDistance,
+        },
+        current_slice_metrics: {
+          estimated_time: sliceResult.estimated_time,
+          estimated_time_seconds: sliceResult.estimated_time_seconds,
+          filament_grams: sliceResult.filament_grams,
+          support_weight_g: sliceResult.support_weight_g ?? 0,
+          active_slots_count: sliceResult.filament_by_slot?.filter((s) => s.grams > 0).length ?? 1,
+        },
+      });
+
+      const effSup = lithophaneMode ? false : opt.supports_required;
+      const effAdh: AdhesionType = lithophaneMode ? 'brim' : opt.adhesion_type;
+      const effStyle = opt.support_style || 'organic';
+
+      // Cambiar automáticamente el visor 3D a Vista STL / 3MF para previsualizar postura y soportes
+      setForceViewModeSignal({ mode: 'stl', seq: Date.now() });
+
+      if (opt.apply_rotation) {
+        const effPlateId = activePlateIdRef.current || 'plate_1';
+        const nextTransform: ModelTransform = {
+          ...transform,
+          rotX: opt.rot_x,
+          rotY: opt.rot_y,
+          rotZ: opt.rot_z,
+          offsetZ: 0,
+          dropToBed: true,
+          ...(transform.instances && transform.instances.length > 0
+            ? {
+                instances: transform.instances.map((inst) =>
+                  (inst.plate_id || 'plate_1') === effPlateId
+                    ? {
+                        ...inst,
+                        rot_x: opt.rot_x,
+                        rot_y: opt.rot_y,
+                        rot_z: opt.rot_z,
+                        offset_z: 0,
+                        drop_to_bed: true,
+                      }
+                    : inst,
+                ),
+              }
+            : {}),
+        };
+        setTransform(nextTransform);
+        if (sceneObjects.length > 0) {
+          setSceneObjects((prev) =>
+            prev.map((obj) =>
+              (obj.plate_id || 'plate_1') === effPlateId
+                ? {
+                    ...obj,
+                    rot_x: opt.rot_x,
+                    rot_y: opt.rot_y,
+                    rot_z: opt.rot_z,
+                    offset_z: 0,
+                    drop_to_bed: true,
+                  }
+                : obj,
+            ),
+          );
+        }
+      }
+
+      setSupports(effSup);
+      setSupportType(opt.support_type);
+      setSupportStyle(effStyle);
+      setSupportOnBuildPlateOnly(opt.support_on_build_plate_only);
+      setSupportZDistance(opt.support_z_distance);
+      setSupportXyDistance(opt.support_xy_distance);
+      setAdhesionType(effAdh);
+      setBrimWidthMm(opt.brim_width_mm);
+      if (opt.nozzle_temp) setNozzleTemp(opt.nozzle_temp);
+      setLayerHeightOverride(opt.layer_height);
+      setOuterWallSpeedOverride(opt.outer_wall_speed ?? null);
+      setFlowRatioOverride(opt.flow_ratio ?? null);
+      setInfillDensityOverride(opt.infill_density ?? null);
+      setFuzzySkin(opt.fuzzy_skin);
+      setFuzzySkinThickness(opt.fuzzy_skin_thickness);
+      setFuzzySkinPointDistance(opt.fuzzy_skin_point_distance);
+      setAiStrategyLabel(opt.strategy_label);
+      setAiQualityOverrides(qualityOverrides);
+      syncDynamicCardFromAI(presetId, opt);
+
+      // Actualizar vista previa 3D de soportes
+      const isNormSup = String(opt.support_type || '').startsWith('normal');
+      setSupportsPreviewMode(isNormSup ? 'normal' : 'tree');
+      setSupportsPreviewStyle(effStyle);
+
+      // Sincronizar las 7 pestañas del inspector Perfil en tiempo real antes de relaminar
+      const baseSnap = sliceResult?.sliced_profile_snapshot ?? slicedProfileSnapshot;
+      if (baseSnap) {
+        const updatedSnap: SlicedProfileSnapshot = {
+          ...baseSnap,
+          quality: {
+            ...baseSnap.quality,
+            layer_height: opt.layer_height,
+          },
+          strength: {
+            ...baseSnap.strength,
+            ...(typeof opt.infill_density === 'number'
+              ? { sparse_infill_density: `${opt.infill_density}%` }
+              : {}),
+          },
+          speed: {
+            ...baseSnap.speed,
+            ...(typeof opt.outer_wall_speed === 'number'
+              ? { outer_wall_speed: opt.outer_wall_speed }
+              : {}),
+            ...(typeof opt.bridge_speed === 'number'
+              ? { bridge_speed: opt.bridge_speed }
+              : {}),
+          },
+          support: {
+            ...baseSnap.support,
+            enable_support: effSup,
+            support_type: opt.support_type,
+            support_style: effStyle,
+            support_threshold_angle: opt.support_threshold_angle ?? 42,
+            support_top_z_distance: opt.support_z_distance,
+            support_bottom_z_distance: opt.support_bottom_z_distance ?? opt.support_z_distance,
+            support_object_xy_distance: opt.support_xy_distance,
+            support_interface_top_layers: opt.support_interface_top_layers ?? 3,
+            support_interface_bottom_layers: opt.support_interface_bottom_layers ?? 2,
+            support_interface_spacing: opt.support_interface_spacing ?? 0.15,
+            support_interface_pattern: opt.support_interface_pattern ?? 'rectilinear',
+          },
+          filaments:
+            typeof opt.fan_speed === 'number'
+              ? (baseSnap.filaments || []).map((f) => ({
+                  ...f,
+                  fan_max_speed: opt.fan_speed as number,
+                  overhang_fan_speed: opt.fan_speed as number,
+                }))
+              : baseSnap.filaments,
+          others: {
+            ...baseSnap.others,
+            brim_width: opt.brim_width_mm,
+          },
+        };
+        setSlicedProfileSnapshot(updatedSnap);
+      }
+
+      aiSupportProfileOverridesRef.current = {
+        support_threshold_angle: opt.support_threshold_angle ?? 42,
+        support_top_z_distance: opt.support_z_distance,
+        support_bottom_z_distance: opt.support_bottom_z_distance ?? opt.support_z_distance,
+        support_object_xy_distance: opt.support_xy_distance,
+        support_interface_top_layers: opt.support_interface_top_layers ?? 3,
+        support_interface_bottom_layers: opt.support_interface_bottom_layers ?? 2,
+        support_interface_spacing: opt.support_interface_spacing ?? 0.15,
+        support_interface_pattern: opt.support_interface_pattern ?? 'rectilinear',
+        ...(typeof opt.bridge_speed === 'number' ? { bridge_speed: opt.bridge_speed } : {}),
+      };
+      setAiPreviewSelectedId(optionId ?? presetId);
+      setAiPreviewChanges(opt.changed_params ?? []);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error previsualizando recomendación IA.');
+    } finally {
+      setIsOptimizingSliceAI(false);
+    }
+  };
+
+  const lastAiContextKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    const nextKey = `${selectedPrinterId}|${lithophaneMode ? 'pla' : material}|${nozzleDiameter}|${highSpeedFilament}`;
+    if (lastAiContextKeyRef.current === nextKey) return;
+    lastAiContextKeyRef.current = nextKey;
+    if (!aiAnalysisResult || !sliceResult || !analysis) return;
+    setAiPreviewSelectedId(null);
+    setAiPreviewChanges([]);
+    void handleAnalyzeModelAI(sliceResult, aiPriority, '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPrinterId, material, nozzleDiameter, highSpeedFilament, lithophaneMode]);
+
+  const handleRestoreBeforeAiPreview = () => {
+    if (!beforeAiSnapshot) return;
+    setTransform(beforeAiSnapshot.transform);
+    setSceneObjects(beforeAiSnapshot.sceneObjects);
+    setSupports(beforeAiSnapshot.supports);
+    setSupportType(beforeAiSnapshot.supportType);
+    setSupportStyle(beforeAiSnapshot.supportStyle);
+    setSupportOnBuildPlateOnly(beforeAiSnapshot.supportOnBuildPlateOnly);
+    setSupportZDistance(beforeAiSnapshot.supportZDistance);
+    setSupportXyDistance(beforeAiSnapshot.supportXyDistance);
+    setAdhesionType(beforeAiSnapshot.adhesionType);
+    setBrimWidthMm(beforeAiSnapshot.brimWidthMm);
+    setNozzleTemp(beforeAiSnapshot.nozzleTemp);
+    setBedTemp(beforeAiSnapshot.bedTemp);
+    setLayerHeightOverride(beforeAiSnapshot.layerHeightOverride);
+    setOuterWallSpeedOverride(beforeAiSnapshot.outerWallSpeedOverride);
+    setFlowRatioOverride(beforeAiSnapshot.flowRatioOverride);
+    setInfillDensityOverride(beforeAiSnapshot.infillDensityOverride);
+    setFuzzySkin(beforeAiSnapshot.fuzzySkin);
+    setFuzzySkinThickness(beforeAiSnapshot.fuzzySkinThickness);
+    setFuzzySkinPointDistance(beforeAiSnapshot.fuzzySkinPointDistance);
+    setAiStrategyLabel(beforeAiSnapshot.aiStrategyLabel);
+    setQualityPreset(beforeAiSnapshot.qualityPreset);
+    setSpecializedProfileId(beforeAiSnapshot.specializedProfileId);
+    setAiQualityOverrides(beforeAiSnapshot.aiQualityOverrides);
+    setSlicedProfileSnapshot(beforeAiSnapshot.slicedProfileSnapshot);
+    setAiPreviewSelectedId(null);
+    setAiPreviewChanges([]);
+    setBeforeAiSnapshot(null);
+  };
+
+  const handleResliceSelectedAiOption = async () => {
+    const ov = aiSupportProfileOverridesRef.current;
+    aiSupportProfileOverridesRef.current = null;
+    setAiPreviewSelectedId(null);
+    setAiPreviewChanges([]);
+    setBeforeAiSnapshot(null);
+    await handleSlice(ov ?? undefined);
   };
 
   const handleOptimizeSliceWithAI = async (
@@ -5033,11 +5406,25 @@ export function App() {
             onAISupportOrient={handleAISupportOrient}
             isOptimizingSupportAI={isOptimizingSupportAI}
             aiSupportStatus={aiSupportStatus}
-            onAnalyzeModelAI={() => {
-              void handleAnalyzeModelAI();
+            onAnalyzeModelAI={(prio?: AIPriorityMode, notes?: string) => {
+              void handleAnalyzeModelAI(undefined, prio, notes);
             }}
             isAnalyzingAI={isAnalyzingAI}
             aiAnalysisResult={aiAnalysisResult}
+            aiPriority={aiPriority}
+            onChangeAiPriority={setAiPriority}
+            aiPreviewSelectedId={aiPreviewSelectedId}
+            aiPreviewChanges={aiPreviewChanges}
+            canRestoreBeforeAi={Boolean(beforeAiSnapshot)}
+            onPreviewAiOption={(
+              presetId: string,
+              userNotes?: string,
+              targetLayerHeight?: number,
+              optionId?: string,
+              qualityOverrides?: string[],
+            ) => void handlePreviewAiOption(presetId, userNotes, targetLayerHeight, optionId, qualityOverrides)}
+            onResliceSelectedAiOption={() => void handleResliceSelectedAiOption()}
+            onRestoreBeforeAiPreview={handleRestoreBeforeAiPreview}
             aiQualityOverrides={aiQualityOverrides}
             onToggleAiQualityOverride={(ovId: string) => {
               setAiQualityOverrides((prev) =>
@@ -5238,6 +5625,7 @@ export function App() {
             partExtruderMap={partExtruderMap}
             gcodeText={gcodeText}
             slicedEstimatedTimeSec={sliceResult?.estimated_time_seconds ?? null}
+            forceViewModeSignal={forceViewModeSignal}
             isAnalyzing={isAnalyzing}
             onExportSelection={handleExportSelection}
             isExporting={isExportingSelection}
@@ -5274,6 +5662,14 @@ export function App() {
             className="font-mono text-emerald-300 underline-offset-2 hover:underline"
           >
             WhatsApp: 3187244914
+          </a>
+          <a
+            href="https://github.com/alzheimeer"
+            target="_blank"
+            rel="noreferrer"
+            className="text-slate-300 underline-offset-2 hover:text-cyan-300 hover:underline"
+          >
+            GitHub: alzheimeer
           </a>
         </div>
       </footer>

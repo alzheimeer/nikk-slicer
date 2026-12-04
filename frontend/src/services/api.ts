@@ -1400,6 +1400,8 @@ export interface AIPresetOption {
   badge?: string | null;
 }
 
+export type AIPriorityMode = 'quality' | 'speed' | 'balanced' | 'character_faces';
+
 export interface AISubOption {
   id: string;
   label: string;
@@ -1411,6 +1413,21 @@ export interface AISubOption {
   estimated_time_str: string;
   estimated_time_seconds: number;
   quality_overrides?: string[];
+  priority?: string | null;
+  support_type?: string | null;
+  support_style?: string | null;
+  support_top_z_distance?: number | null;
+  support_bottom_z_distance?: number | null;
+  support_object_xy_distance?: number | null;
+  support_interface_top_layers?: number | null;
+  support_interface_bottom_layers?: number | null;
+  support_interface_spacing?: number | null;
+  support_interface_pattern?: string | null;
+  support_threshold_angle?: number | null;
+  bridge_speed?: number | null;
+  fan_speed?: number | null;
+  recommended_rotation?: number[] | null;
+  changed_params?: string[];
 }
 
 export interface AILayerResolutionGroup {
@@ -1455,7 +1472,15 @@ export interface AIOptimizeSliceResponse {
   plates?: PlateItem[];
   support_on_build_plate_only: boolean;
   support_z_distance: number;
+  support_bottom_z_distance?: number;
   support_xy_distance: number;
+  support_interface_top_layers?: number;
+  support_interface_bottom_layers?: number;
+  support_interface_spacing?: number;
+  support_interface_pattern?: string;
+  support_threshold_angle?: number;
+  bridge_speed?: number | null;
+  fan_speed?: number | null;
   adhesion_type: AdhesionType;
   brim_width_mm: number;
   layer_height: number;
@@ -1466,6 +1491,7 @@ export interface AIOptimizeSliceResponse {
   fuzzy_skin: boolean;
   fuzzy_skin_thickness: number;
   fuzzy_skin_point_distance: number;
+  changed_params?: string[];
   provider: 'GEMINI_API' | 'DEEPSEEK_API' | 'HEURISTICA_LOCAL';
 }
 

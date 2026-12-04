@@ -548,6 +548,13 @@ class AIAnalyzeModelRequest(BaseModel):
     nozzle_diameter: float = 0.4
     high_speed_filament: bool = False
     lithophane_mode: bool = False
+    priority: Literal["quality", "speed", "balanced", "character_faces"] = "balanced"
+    user_notes: str = ""
+    mesh_id: str | None = None
+    scale_percent: float = 100.0
+    rot_x: float = 0.0
+    rot_y: float = 0.0
+    rot_z: float = 0.0
     dimensions_mm: DimensionsMM
     volume_cm3: float = 0.0
     base_contact_area_mm2: float = 0.0
@@ -559,6 +566,7 @@ class AIAnalyzeModelRequest(BaseModel):
     layer_height: float | None = None
     color_list: list[str] = Field(default_factory=list)
     hero_face_detected: bool = False
+    current_profile: dict[str, Any] = Field(default_factory=dict)
     current_slice_metrics: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -584,6 +592,21 @@ class AISubOption(BaseModel):
     estimated_time_str: str
     estimated_time_seconds: int
     quality_overrides: list[str] = Field(default_factory=list)
+    priority: str | None = None
+    support_type: str | None = None
+    support_style: str | None = None
+    support_top_z_distance: float | None = None
+    support_bottom_z_distance: float | None = None
+    support_object_xy_distance: float | None = None
+    support_interface_top_layers: int | None = None
+    support_interface_bottom_layers: int | None = None
+    support_interface_spacing: float | None = None
+    support_interface_pattern: str | None = None
+    support_threshold_angle: int | None = None
+    bridge_speed: int | None = None
+    fan_speed: int | None = None
+    recommended_rotation: list[float] | None = None
+    changed_params: list[str] = Field(default_factory=list)
 
 
 class AILayerResolutionGroup(BaseModel):
@@ -629,6 +652,7 @@ class AIOptimizeSliceRequest(BaseModel):
     nozzle_diameter: float = 0.4
     high_speed_filament: bool = False
     lithophane_mode: bool = False
+    priority: Literal["quality", "speed", "balanced", "character_faces"] = "balanced"
     preset_id: str = "balanced"
     target_layer_height: float | None = Field(default=None, ge=0.08, le=0.32)
     user_notes: str = ""
@@ -640,12 +664,16 @@ class AIOptimizeSliceRequest(BaseModel):
     dimensions_mm: DimensionsMM
     overhang_ratio: float = 0.0
     base_contact_area_mm2: float = 0.0
+    parts_count: int = 1
+    is_multicolor: bool = False
+    filament_changes: int = 0
+    current_profile: dict[str, Any] = Field(default_factory=dict)
     current_support_config: dict[str, Any] = Field(default_factory=dict)
     current_slice_metrics: dict[str, Any] = Field(default_factory=dict)
 
 
 class AIOptimizeSliceResponse(BaseModel):
-    """Parámetros completos optimizados por DeepSeek IA listos para re-laminar."""
+    """Parámetros completos optimizados por DeepSeek IA listos para previsualizar y re-laminar."""
 
     strategy_label: str
     explanation: str
@@ -658,7 +686,15 @@ class AIOptimizeSliceResponse(BaseModel):
     support_style: str = "default"
     support_on_build_plate_only: bool = True
     support_z_distance: float = 0.20
-    support_xy_distance: float = 0.50
+    support_bottom_z_distance: float = 0.20
+    support_xy_distance: float = 0.55
+    support_interface_top_layers: int = 3
+    support_interface_bottom_layers: int = 2
+    support_interface_spacing: float = 0.15
+    support_interface_pattern: str = "rectilinear"
+    support_threshold_angle: int = 45
+    bridge_speed: int | None = None
+    fan_speed: int | None = None
     adhesion_type: AdhesionType = "none"
     brim_width_mm: float = 6.0
     layer_height: float = 0.20
@@ -669,6 +705,7 @@ class AIOptimizeSliceResponse(BaseModel):
     fuzzy_skin: bool = False
     fuzzy_skin_thickness: float = 0.25
     fuzzy_skin_point_distance: float = 0.4
+    changed_params: list[str] = Field(default_factory=list)
     provider: Literal["GEMINI_API", "DEEPSEEK_API", "HEURISTICA_LOCAL"] = "HEURISTICA_LOCAL"
 
 

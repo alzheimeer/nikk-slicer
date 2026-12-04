@@ -1255,6 +1255,187 @@ def _calibrated_speed_and_temp_for_layer(
     return spd, temp
 
 
+def get_material_constraints(material: str, nozzle_diameter: float = 0.4) -> dict[str, Any]:
+    """Tabla física de alturas de capa, refrigeración y soportes por material."""
+    mat = (material or "pla").strip().lower()
+    nz = max(0.2, float(nozzle_diameter or 0.4))
+    max_nz = round(min(0.32, nz * 0.75), 2)
+    if mat == "petg":
+        min_lh = round(max(0.12, nz * 0.25), 2)
+        return {
+            "material": "petg",
+            "min_layer": min_lh,
+            "max_layer": min(0.28, max_nz),
+            "adaptive_min": max(0.12, min_lh),
+            "adaptive_max": min(0.20, max_nz),
+            "temp_range": (245, 250),
+            "fan_general": 40,
+            "fan_bridge": 85,
+            "speed_cap": None,
+            "support_top_z": 0.30,
+            "support_xy": 0.70,
+        }
+    if mat in ("abs", "asa"):
+        min_lh = round(max(0.12, nz * 0.25), 2)
+        return {
+            "material": mat,
+            "min_layer": min_lh,
+            "max_layer": min(0.28, max_nz),
+            "adaptive_min": max(0.12, min_lh),
+            "adaptive_max": min(0.24, max_nz),
+            "temp_range": (250, 265),
+            "fan_general": 15,
+            "fan_bridge": 40,
+            "speed_cap": None,
+            "support_top_z": 0.24,
+            "support_xy": 0.60,
+        }
+    if mat == "tpu":
+        min_lh = round(max(0.16, nz * 0.40), 2)
+        return {
+            "material": "tpu",
+            "min_layer": min_lh,
+            "max_layer": min(0.28, max_nz),
+            "adaptive_min": max(0.16, min_lh),
+            "adaptive_max": min(0.24, max_nz),
+            "temp_range": (220, 235),
+            "fan_general": 70,
+            "fan_bridge": 80,
+            "speed_cap": 45,
+            "support_top_z": 0.30,
+            "support_xy": 0.75,
+        }
+    min_lh = round(max(0.08, nz * 0.20), 2)
+    return {
+        "material": "pla",
+        "min_layer": min_lh,
+        "max_layer": min(0.28, max_nz),
+        "adaptive_min": max(0.08, min_lh),
+        "adaptive_max": min(0.20, max_nz),
+        "temp_range": (205, 215),
+        "fan_general": 100,
+        "fan_bridge": 100,
+        "speed_cap": None,
+        "support_top_z": 0.20,
+        "support_xy": 0.58,
+    }
+
+
+def get_printer_constraints(
+    printer_id: str,
+    material: str,
+    nozzle_diameter: float = 0.4,
+) -> dict[str, Any]:
+    """Extrae límites reales de cinemática, Q_max, boquilla y volumen de construcción."""
+    printer = get_printer_config(printer_id)
+    limits = get_machine_thermal_kinematic_limits(printer_id)
+    mat = (material or "pla").strip().lower()
+    if mat not in ("pla", "petg", "abs", "tpu"):
+        mat = "pla"
+    q_max = float(limits["max_volumetric_speed"].get(mat, printer.max_volumetric_flow_mm3_s))
+    kinematics = str(printer.kinematics or "cartesian").lower()
+    flavor = str(printer.gcode_flavor or "klipper").lower()
+    is_fast_delta = kinematics == "delta" and flavor == "klipper"
+    is_enclosed_corexy = kinematics == "corexy" or bool(printer.has_heated_chamber)
+    is_bed_slinger = (kinematics == "cartesian" and not is_enclosed_corexy) or flavor == "marlin2"
+
+    speed_cap = 90 if is_bed_slinger else None
+    if is_fast_delta:
+        kin_note = "Delta Klipper · Z-Hop >= 0.4mm · Árbol orgánico"
+    elif is_enclosed_corexy:
+        kin_note = (
+            "CoreXY cerrada · Multicolor 4C · Brim en torre"
+            if printer.is_multicolor
+            else "CoreXY cerrada · Estabilidad térmica"
+        )
+    else:
+        kin_note = "Cama móvil/Marlin2 · <= 90 mm/s anti-ringing"
+
+    return {
+        "printer_id": printer_id,
+        "display_name": printer.display_name,
+        "kinematics": kinematics,
+        "gcode_flavor": flavor,
+        "q_max_mm3_s": q_max,
+        "nozzle_diameter": float(nozzle_diameter or 0.4),
+        "is_fast_delta": is_fast_delta,
+        "is_enclosed_corexy": is_enclosed_corexy,
+        "is_bed_slinger": is_bed_slinger,
+        "speed_cap": speed_cap,
+        "is_multicolor": bool(printer.is_multicolor),
+        "tool_count": int(printer.extruder_slots),
+        "bed_mm": list(printer.bed_mm) if printer.bed_mm else None,
+        "diameter_mm": printer.diameter_mm,
+        "height_mm": float(printer.height_mm),
+        "kinematic_note": kin_note,
+    }
+
+
+def validate_recommendation_for_printer_and_material(
+    option: AISubOption,
+    printer_id: str,
+    material: str,
+    nozzle_diameter: float = 0.4,
+    high_speed: bool = False,
+) -> AISubOption:
+    """Sanitiza cualquier opción IA contra `printerConstraints` y `materialConstraints`."""
+    mat_c = get_material_constraints(material, nozzle_diameter)
+    prt_c = get_printer_constraints(printer_id, material, nozzle_diameter)
+    clamped_lh = round(
+        max(float(mat_c["min_layer"]), min(float(mat_c["max_layer"]), float(option.layer_height))),
+        2,
+    )
+    spd, temp = _calibrated_speed_and_temp_for_layer(
+        printer_id,
+        mat_c["material"],
+        nozzle_diameter,
+        clamped_lh,
+        high_speed=high_speed,
+        speed_factor=0.80,
+    )
+    eff_spd = min(int(option.calibrated_speed_mms or spd), spd)
+    if prt_c["speed_cap"] is not None:
+        eff_spd = min(eff_spd, int(prt_c["speed_cap"]))
+    if mat_c["speed_cap"] is not None:
+        eff_spd = min(eff_spd, int(mat_c["speed_cap"]))
+    eff_spd = max(25, eff_spd)
+
+    eff_label = option.label
+    eff_desc = option.description
+    if mat_c["material"] == "petg":
+        eff_label = eff_label.replace("0.08 mm", "0.12 mm").replace("0.10–0.24 mm", "0.12–0.20 mm")
+        eff_desc = eff_desc.replace("0.08 mm", "0.12 mm").replace("0.10–0.12 mm", "0.12–0.14 mm")
+
+    return option.model_copy(
+        update={
+            "layer_height": clamped_lh,
+            "calibrated_speed_mms": eff_spd,
+            "calibrated_temp_c": temp,
+            "label": eff_label,
+            "description": eff_desc,
+            "support_top_z_distance": (
+                round(
+                    max(
+                        float(get_material_support_profile(mat_c["material"], priority=option.priority or "balanced")["top_z_min"]),
+                        min(
+                            float(get_material_support_profile(mat_c["material"], priority=option.priority or "balanced")["top_z_max"]),
+                            float(option.support_top_z_distance),
+                        ),
+                    ),
+                    2,
+                )
+                if option.support_top_z_distance is not None
+                else None
+            ),
+            "support_object_xy_distance": (
+                float(get_material_support_profile(mat_c["material"], priority=option.priority or "balanced")["xy"])
+                if option.support_object_xy_distance is not None
+                else None
+            ),
+        }
+    )
+
+
 def _build_6_layer_resolutions(
     *,
     base_seconds: int,
@@ -1264,9 +1445,10 @@ def _build_6_layer_resolutions(
     high_speed: bool,
     recommended_heights: list[float],
 ) -> list[AILayerResolutionGroup]:
-    limits = get_machine_thermal_kinematic_limits(printer_id)
-    mat = material if material in ("pla", "petg", "abs", "tpu") else "pla"
-    q_max = float(limits["max_volumetric_speed"].get(mat, 12.0))
+    mat_c = get_material_constraints(material, nozzle_diameter)
+    prt_c = get_printer_constraints(printer_id, material, nozzle_diameter)
+    mat = str(mat_c["material"])
+    q_max = float(prt_c["q_max_mm3_s"])
     flow_slowdown_024 = 1.0 if q_max >= 20.0 else (1.06 if q_max >= 14.0 else 1.12)
     flow_slowdown_028 = 1.0 if q_max >= 22.0 else (1.10 if q_max >= 14.0 else 1.18)
 
@@ -1277,6 +1459,11 @@ def _build_6_layer_resolutions(
         (0.20, "Estándar Equilibrado", "Uso General", 1.00),
         (0.24, "Rápido Funcional", "Piezas Medianas / Soportes", 0.82 * flow_slowdown_024),
         (0.28, "Extra Rápido", "Piezas Grandes / Blindado", 0.71 * flow_slowdown_028),
+    ]
+    specs = [
+        item
+        for item in specs
+        if float(mat_c["min_layer"]) - 1e-6 <= item[0] <= float(mat_c["max_layer"]) + 1e-6
     ]
 
     rec_set = {round(h, 2) for h in recommended_heights}
@@ -1310,25 +1497,29 @@ def _build_6_layer_resolutions(
             sub_spd, sub_temp = _calibrated_speed_and_temp_for_layer(
                 printer_id, mat, nozzle_diameter, lh, high_speed=high_speed, speed_factor=spd_fac
             )
+            sub_opt = AISubOption(
+                id=f"{lh:.2f}__{pid}",
+                label=lbl,
+                description=desc,
+                preset_id=pid,
+                layer_height=lh,
+                calibrated_speed_mms=sub_spd,
+                calibrated_temp_c=sub_temp,
+                estimated_time_str=_format_est_time(sec),
+                estimated_time_seconds=sec,
+            )
             options.append(
-                AISubOption(
-                    id=f"{lh:.2f}__{pid}",
-                    label=lbl,
-                    description=desc,
-                    preset_id=pid,
-                    layer_height=lh,
-                    calibrated_speed_mms=sub_spd,
-                    calibrated_temp_c=sub_temp,
-                    estimated_time_str=_format_est_time(sec),
-                    estimated_time_seconds=sec,
+                validate_recommendation_for_printer_and_material(
+                    sub_opt, printer_id, mat, nozzle_diameter, high_speed
                 )
             )
+        spd_group_eff = options[0].calibrated_speed_mms if options else spd_group
         groups.append(
             AILayerResolutionGroup(
                 layer_height=lh,
                 title=title,
                 subtitle=subtitle,
-                calibrated_speed_mms=spd_group,
+                calibrated_speed_mms=spd_group_eff,
                 calibrated_temp_c=temp_group,
                 estimated_time_str=_format_est_time(base_h_sec),
                 estimated_time_seconds=base_h_sec,
@@ -1337,6 +1528,128 @@ def _build_6_layer_resolutions(
             )
         )
     return groups
+
+
+MATERIAL_SUPPORT_PROFILES: dict[str, dict[str, Any]] = {
+    "petg": {
+        "top_z_quality": 0.26,
+        "top_z_balanced": 0.28,
+        "top_z_speed": 0.30,
+        "top_z_min": 0.26,
+        "top_z_max": 0.32,
+        "bottom_z": 0.25,
+        "xy": 0.70,
+        "xy_min": 0.65,
+        "xy_max": 0.80,
+        "interface_top_layers": 3,
+        "interface_bottom_layers": 2,
+        "interface_spacing_quality": 0.12,
+        "interface_spacing_balanced": 0.15,
+        "threshold_angle": 42,
+        "bridge_speed": 22,
+        "fan_speed": 90,
+    },
+    "pla": {
+        "top_z_quality": 0.18,
+        "top_z_balanced": 0.20,
+        "top_z_speed": 0.20,
+        "top_z_min": 0.18,
+        "top_z_max": 0.22,
+        "bottom_z": 0.20,
+        "xy": 0.60,
+        "xy_min": 0.55,
+        "xy_max": 0.65,
+        "interface_top_layers": 3,
+        "interface_bottom_layers": 2,
+        "interface_spacing_quality": 0.10,
+        "interface_spacing_balanced": 0.15,
+        "threshold_angle": 45,
+        "bridge_speed": 25,
+        "fan_speed": 100,
+    },
+    "abs": {
+        "top_z_quality": 0.24,
+        "top_z_balanced": 0.24,
+        "top_z_speed": 0.26,
+        "top_z_min": 0.22,
+        "top_z_max": 0.28,
+        "bottom_z": 0.22,
+        "xy": 0.65,
+        "xy_min": 0.60,
+        "xy_max": 0.70,
+        "interface_top_layers": 3,
+        "interface_bottom_layers": 2,
+        "interface_spacing_quality": 0.15,
+        "interface_spacing_balanced": 0.15,
+        "threshold_angle": 45,
+        "bridge_speed": 25,
+        "fan_speed": 20,
+    },
+    "tpu": {
+        "top_z_quality": 0.32,
+        "top_z_balanced": 0.32,
+        "top_z_speed": 0.32,
+        "top_z_min": 0.28,
+        "top_z_max": 0.35,
+        "bottom_z": 0.25,
+        "xy": 0.80,
+        "xy_min": 0.70,
+        "xy_max": 0.85,
+        "interface_top_layers": 2,
+        "interface_bottom_layers": 2,
+        "interface_spacing_quality": 0.25,
+        "interface_spacing_balanced": 0.25,
+        "threshold_angle": 50,
+        "bridge_speed": 20,
+        "fan_speed": 70,
+    },
+}
+
+
+def get_material_support_profile(
+    material: str,
+    priority: str = "balanced",
+    is_organic: bool = False,
+) -> dict[str, Any]:
+    """Devuelve la calibración completa de interfaz de soporte por material, prioridad y geometría."""
+    mat = (material or "pla").strip().lower()
+    if mat == "asa":
+        mat = "abs"
+    prof = MATERIAL_SUPPORT_PROFILES.get(mat, MATERIAL_SUPPORT_PROFILES["pla"])
+    prio = (priority or "balanced").strip().lower()
+    is_q = prio in ("quality", "character_faces")
+    top_z = (
+        float(prof["top_z_quality"])
+        if is_q
+        else (float(prof["top_z_speed"]) if prio == "speed" else float(prof["top_z_balanced"]))
+    )
+    spacing = float(prof["interface_spacing_quality"]) if is_q else float(prof["interface_spacing_balanced"])
+    pattern = "concentric" if is_organic else "rectilinear"
+    return {
+        "top_z": top_z,
+        "top_z_min": float(prof["top_z_min"]),
+        "top_z_max": float(prof["top_z_max"]),
+        "bottom_z": float(prof["bottom_z"]),
+        "xy": float(prof["xy"]),
+        "xy_min": float(prof["xy_min"]),
+        "xy_max": float(prof["xy_max"]),
+        "interface_layers": int(prof["interface_top_layers"]),
+        "interface_bottom_layers": int(prof["interface_bottom_layers"]),
+        "interface_spacing": spacing,
+        "interface_pattern": pattern,
+        "threshold_angle": int(prof["threshold_angle"]),
+        "bridge_speed": int(prof["bridge_speed"]),
+        "fan_speed": int(prof["fan_speed"]),
+    }
+
+
+def _material_support_calibration(
+    material: str,
+    priority: str = "balanced",
+    is_organic: bool = False,
+) -> dict[str, Any]:
+    """Wrapper compatible hacia `get_material_support_profile`."""
+    return get_material_support_profile(material, priority=priority, is_organic=is_organic)
 
 
 def _build_contextual_fixed_options(
@@ -1352,53 +1665,90 @@ def _build_contextual_fixed_options(
     hero_face_detected: bool = False,
     current_layer_height: float | None = None,
     color_list: list[str] | None = None,
+    priority: str = "balanced",
+    overhang_ratio: float = 0.0,
+    rot_x: float = 0.0,
+    rot_y: float = 0.0,
+    rot_z: float = 0.0,
+    best_euler: tuple[float, float, float] | None = None,
 ) -> list[AISubOption]:
-    mat = material if material in ("pla", "petg", "abs", "tpu") else "pla"
-    limits = get_machine_thermal_kinematic_limits(printer_id)
-    q_max = float(limits["max_volumetric_speed"].get(mat, 12.0))
+    mat_c = get_material_constraints(material, nozzle_diameter)
+    prt_c = get_printer_constraints(printer_id, material, nozzle_diameter)
+    mat = str(mat_c["material"])
+    q_max = float(prt_c["q_max_mm3_s"])
+    eff_prio = priority if priority in ("quality", "speed", "balanced", "character_faces") else "balanced"
+    sup_cal = get_material_support_profile(
+        mat,
+        priority=eff_prio,
+        is_organic=(category == "character_organic" or hero_face_detected or eff_prio == "character_faces"),
+    )
+    min_mat_lh = float(mat_c["min_layer"])
+    max_mat_lh = float(mat_c["max_layer"])
+    has_rot_candidate = (
+        best_euler is not None
+        and (
+            abs(best_euler[0] - rot_x) > 3.0
+            or abs(best_euler[1] - rot_y) > 3.0
+            or abs(best_euler[2] - rot_z) > 3.0
+        )
+    )
+    rot_list = [round(best_euler[0], 1), round(best_euler[1], 1), round(best_euler[2], 1)] if has_rot_candidate and best_euler else None
 
-    if category == "lithophane_flat":
+    if eff_prio == "speed" and category != "lithophane_flat":
         specs = [
-            ("litho_ultra", "Litofanía Ultra HD (0.08 mm)", "Relleno 100% rectilíneo · Máxima escala de grises.", 0.08, 2.25, 0.70),
-            ("litho_hd", "Litofanía Alta Definición (0.12 mm)", "Relleno 100% rectilíneo · Equilibrada y nítida.", 0.12, 1.62, 0.75),
-            ("litho_vertical", "Litofanía Vertical Estable (0.12 mm)", "Balsa/Brim reforzado anti-oscilación + 5 paredes.", 0.12, 1.66, 0.72),
+            ("turbo_shielded", f"Extra Rápido ({max_mat_lh:.2f} mm)", f"Velocidad <= 90% Q_max ({q_max:.0f} mm³/s) · Relleno 12%.", max_mat_lh, 0.71, 0.95),
+            ("anti_support_fast", "Rápido Funcional Anti-Soportes (0.24 mm)", "Orientación óptima y soportes rápidos · Relleno 12%.", min(max_mat_lh, 0.24), 0.80, 0.90),
+            ("safe_fast", "Estándar Rápido (0.20 mm)", "Relleno ligero 10–12% y paredes optimizadas para ahorrar tiempo.", max(min_mat_lh, 0.20), 0.92, 0.90),
+        ]
+    elif category == "lithophane_flat":
+        specs = [
+            ("litho_ultra", f"Litofanía Ultra HD ({min_mat_lh:.2f} mm)", "Relleno 100% rectilíneo · Máxima escala de grises.", min_mat_lh, 2.25, 0.70),
+            ("litho_hd", "Litofanía Alta Definición (0.12 mm)", "Relleno 100% rectilíneo · Equilibrada y nítida.", max(min_mat_lh, 0.12), 1.62, 0.75),
+            ("litho_vertical", "Litofanía Vertical Estable (0.12 mm)", "Balsa/Brim reforzado anti-oscilación + 5 paredes.", max(min_mat_lh, 0.12), 1.66, 0.72),
         ]
     elif category == "character_organic":
+        ultra_lh = max(min_mat_lh, 0.08)
+        prem_lh = max(min_mat_lh, 0.12)
+        smooth_lh = max(min_mat_lh, 0.16)
         specs = [
-            ("char_premium", "Personaje Premium + Soportes Orgánicos", "0.12 mm · Soportes árbol suaves y pared fina · Relleno 15%.", 0.12, 1.62, 0.75),
-            ("char_ultra", "Ultra Detalle Rostro / Miniatura", "0.08 mm · Máxima definición facial y líneas invisibles · Relleno 15%.", 0.08, 2.20, 0.70),
-            ("char_smooth", "Figura Suave Equilibrada", "0.16 mm · Gran definición con tiempo moderado · Relleno 15%.", 0.16, 1.25, 0.85),
-            ("solid_100", "Relleno Sólido 100% (Bloqueo Luz / Rigidez)", "0.16 mm · Relleno 100% sólido + Arachne · Ideal tarjetas finas, letreros y piezas macizas.", 0.16, 1.35, 0.80),
-            ("fuzzy_skin", "Figura Mate / Piel Difusa", "0.20 mm · Textura orgánica mate exterior · Relleno 15%.", 0.20, 1.08, 0.75),
+            ("char_premium", f"Personaje Premium + Soportes Orgánicos ({prem_lh:.2f} mm)", f"{prem_lh:.2f} mm · Soportes árbol suaves y pared fina · Relleno 15%.", prem_lh, 1.62, 0.75),
+            ("char_ultra", f"Ultra Detalle Rostro / Miniatura ({ultra_lh:.2f} mm)", f"{ultra_lh:.2f} mm · Máxima definición facial en {mat.upper()} · Relleno 15%.", ultra_lh, 2.20 if ultra_lh <= 0.09 else 1.62, 0.70),
+            ("char_smooth", f"Figura Suave Equilibrada ({smooth_lh:.2f} mm)", f"{smooth_lh:.2f} mm · Gran definición con tiempo moderado · Relleno 15%.", smooth_lh, 1.25, 0.85),
+            ("solid_100", f"Relleno Sólido 100% ({smooth_lh:.2f} mm)", f"{smooth_lh:.2f} mm · Relleno 100% sólido + Arachne · Ideal piezas macizas.", smooth_lh, 1.35, 0.80),
+            ("fuzzy_skin", "Figura Mate / Piel Difusa (0.20 mm)", "0.20 mm · Textura orgánica mate exterior · Relleno 15%.", max(min_mat_lh, 0.20), 1.08, 0.75),
         ]
     elif category == "large_enclosure":
         specs = [
-            ("turbo_shielded", "Turbo Blindado Pieza Grande (0.28 mm)", f"Ancho 0.48 mm, +6–8°C, Relleno 12% y velocidad <= 90% Q_max ({q_max:.0f} mm³/s).", 0.28, 0.73, 0.95),
-            ("fuzzy_fast", "Rápido con Piel Difusa (0.24 mm)", "Disimula capas gruesas con acabado texturizado · Relleno 15%.", 0.24, 0.86, 0.85),
+            ("turbo_shielded", f"Turbo Blindado Pieza Grande ({max_mat_lh:.2f} mm)", f"Ancho 0.48 mm, +6–8°C, Relleno 12% y velocidad <= 90% Q_max ({q_max:.0f} mm³/s).", max_mat_lh, 0.73, 0.95),
+            ("fuzzy_fast", "Rápido con Piel Difusa (0.24 mm)", "Disimula capas gruesas con acabado texturizado · Relleno 15%.", min(max_mat_lh, 0.24), 0.86, 0.85),
             ("balanced", "Estándar Limpio (0.20 mm)", "Acabado uniforme para cajas y organizadores · Relleno 15%.", 0.20, 1.00, 0.85),
             ("solid_100", "Relleno Sólido 100% (Máxima Solidez)", "0.20 mm · Relleno 100% sólido para piezas macizas o placas.", 0.20, 1.45, 0.80),
         ]
     else:
         specs = [
             ("structural", "Estructural Reforzado (0.20 mm)", "4 paredes + Gyroid 25% para máxima rigidez.", 0.20, 1.08, 0.80),
-            ("solid_100", "Relleno Sólido 100% (Bloqueo Luz / Pieza Maciza)", "0.16 mm · Relleno 100% sólido + Arachne para máxima resistencia o tarjetas de luz.", 0.16, 1.35, 0.80),
-            ("anti_support_fast", "Rápido Funcional Anti-Soportes (0.24 mm)", "Orientación óptima y ahorro de material · Relleno 15%.", 0.24, 0.82, 0.90),
-            ("turbo_shielded", "Turbo Blindado Pieza Grande (0.28 mm)", f"Seguro anti-delaminación calibrado a Q_max ({q_max:.0f} mm³/s) · Relleno 12%.", 0.28, 0.73, 0.95),
+            ("solid_100", "Relleno Sólido 100% (Bloqueo Luz / Pieza Maciza)", "0.16 mm · Relleno 100% sólido + Arachne para máxima resistencia.", max(min_mat_lh, 0.16), 1.35, 0.80),
+            ("anti_support_fast", "Rápido Funcional Anti-Soportes (0.24 mm)", "Orientación óptima y ahorro de material · Relleno 15%.", min(max_mat_lh, 0.24), 0.82, 0.90),
+            ("turbo_shielded", f"Turbo Blindado Pieza Grande ({max_mat_lh:.2f} mm)", f"Seguro anti-delaminación calibrado a Q_max ({q_max:.0f} mm³/s) · Relleno 12%.", max_mat_lh, 0.73, 0.95),
             ("fuzzy_skin", "Acabado Limpio + Piel Difusa (0.20 mm)", "Textura mate antideslizante en paredes externas · Relleno 15%.", 0.20, 1.08, 0.75),
         ]
 
     out: list[AISubOption] = []
-    # Opciones de mejora real vinculadas a quality_overrides en json_patcher.py
-    eff_lh = round(float(current_layer_height or (0.12 if category == "character_organic" else 0.20)), 2)
+    eff_lh = round(
+        max(min_mat_lh, min(max_mat_lh, float(current_layer_height or (max(min_mat_lh, 0.12) if category == "character_organic" else 0.20)))),
+        2,
+    )
     base_spd, base_temp = _calibrated_speed_and_temp_for_layer(
         printer_id, mat, nozzle_diameter, eff_lh, high_speed=high_speed, speed_factor=0.80
     )
-    if hero_face_detected or category == "character_organic":
+    if eff_prio != "speed" and (hero_face_detected or category == "character_organic"):
+        adap_min = float(mat_c["adaptive_min"])
+        adap_max = float(mat_c["adaptive_max"])
         out.append(
             AISubOption(
                 id="qo_adaptive_layers",
-                label="Capa Adaptativa Rostro/Curvas (0.10–0.24 mm)",
-                description="Suaviza rostro y cúpulas a 0.10–0.12 mm manteniendo velocidad en el cuerpo.",
+                label=f"Capa Adaptativa Rostro/Curvas ({adap_min:.2f}–{adap_max:.2f} mm)",
+                description=f"Suaviza rostro y cúpulas a {adap_min:.2f} mm manteniendo velocidad hasta {adap_max:.2f} mm en el cuerpo.",
                 preset_id="estandar",
                 layer_height=eff_lh,
                 calibrated_speed_mms=base_spd,
@@ -1406,21 +1756,54 @@ def _build_contextual_fixed_options(
                 estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.15)))),
                 estimated_time_seconds=max(120, int(round(base_seconds * 1.15))),
                 quality_overrides=["adaptive_layers"],
+                priority=eff_prio,
+                support_type="tree(auto)",
+                support_style="organic",
+                support_top_z_distance=float(sup_cal["top_z"]),
+                support_bottom_z_distance=float(sup_cal["bottom_z"]),
+                support_object_xy_distance=float(sup_cal["xy"]),
+                support_interface_top_layers=int(sup_cal["interface_layers"]),
+                support_interface_bottom_layers=int(sup_cal["interface_bottom_layers"]),
+                support_interface_spacing=float(sup_cal["interface_spacing"]),
+                support_interface_pattern=str(sup_cal["interface_pattern"]),
+                support_threshold_angle=int(sup_cal["threshold_angle"]),
             )
         )
-    if has_supports or mat == "petg":
+    if has_supports or mat == "petg" or overhang_ratio >= 0.08:
         out.append(
             AISubOption(
                 id="qo_dense_support_interface",
-                label="Soportes Limpios PETG / Anti-Cicatriz",
-                description="Interfaz densa rectilínea 3 capas (0.2 mm), Z 0.16 mm, puente 25 mm/s y 85% fan.",
-                preset_id="estandar",
+                label=f"Soportes Limpios {mat.upper()} / Anti-Cicatriz",
+                description=(
+                    f"Árbol orgánico · Z {sup_cal['top_z']:.2f} mm · Interfaz {sup_cal['interface_layers']} capas "
+                    f"({sup_cal['interface_spacing']:.2f} mm, {sup_cal['interface_pattern']}) · Umbral {sup_cal['threshold_angle']}° · Puente {sup_cal['bridge_speed']} mm/s."
+                ),
+                preset_id="anti_scar_supports",
                 layer_height=eff_lh,
                 calibrated_speed_mms=base_spd,
                 calibrated_temp_c=base_temp,
-                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.05)))),
-                estimated_time_seconds=max(120, int(round(base_seconds * 1.05))),
+                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.04)))),
+                estimated_time_seconds=max(120, int(round(base_seconds * 1.04))),
                 quality_overrides=["dense_support_interface"],
+                priority=eff_prio,
+                support_type="tree(auto)" if eff_prio in ("quality", "character_faces") else "normal(auto)",
+                support_style="organic" if eff_prio in ("quality", "character_faces") else "snug",
+                support_top_z_distance=float(sup_cal["top_z"]),
+                support_bottom_z_distance=float(sup_cal["bottom_z"]),
+                support_object_xy_distance=float(sup_cal["xy"]),
+                support_interface_top_layers=int(sup_cal["interface_layers"]),
+                support_interface_bottom_layers=int(sup_cal["interface_bottom_layers"]),
+                support_interface_spacing=float(sup_cal["interface_spacing"]),
+                support_interface_pattern=str(sup_cal["interface_pattern"]),
+                support_threshold_angle=int(sup_cal["threshold_angle"]),
+                bridge_speed=int(sup_cal["bridge_speed"]),
+                fan_speed=int(sup_cal["fan_speed"]),
+                changed_params=[
+                    f"support_top_z_distance={sup_cal['top_z']:.2f}mm",
+                    f"support_object_xy_distance={sup_cal['xy']:.2f}mm",
+                    f"interfaz={sup_cal['interface_layers']}c/{sup_cal['interface_spacing']:.2f}mm",
+                    f"umbral={sup_cal['threshold_angle']}°",
+                ],
             )
         )
     if is_multicolor or (color_list and len(color_list) > 1):
@@ -1459,6 +1842,16 @@ def _build_contextual_fixed_options(
         spd, temp = _calibrated_speed_and_temp_for_layer(
             printer_id, mat, nozzle_diameter, lh, high_speed=high_speed, speed_factor=spd_fac
         )
+        opt_sup_type = "tree(auto)"
+        opt_sup_style = "organic"
+        if eff_prio == "speed" or pid in ("turbo_shielded", "anti_support_fast", "safe_fast"):
+            opt_sup_style = "tree_slim" if overhang_ratio >= 0.10 else "grid"
+        elif pid in ("structural", "structural_fast", "solid_100"):
+            opt_sup_type = "normal(auto)"
+            opt_sup_style = "snug"
+        elif eff_prio == "balanced":
+            opt_sup_style = "tree_hybrid"
+        opt_rot = rot_list if (pid in ("anti_support_fast", "anti_support_angle") or (eff_prio in ("speed", "character_faces") and has_rot_candidate)) else None
         out.append(
             AISubOption(
                 id=f"ctx_{lh:.2f}__{pid}",
@@ -1470,12 +1863,70 @@ def _build_contextual_fixed_options(
                 calibrated_temp_c=temp,
                 estimated_time_str=_format_est_time(sec),
                 estimated_time_seconds=sec,
+                priority=eff_prio,
+                support_type=opt_sup_type,
+                support_style=opt_sup_style,
+                support_top_z_distance=float(sup_cal["top_z"]),
+                support_bottom_z_distance=float(sup_cal["bottom_z"]),
+                support_object_xy_distance=float(sup_cal["xy"]),
+                support_interface_top_layers=int(sup_cal["interface_layers"]),
+                support_interface_bottom_layers=int(sup_cal["interface_bottom_layers"]),
+                support_interface_spacing=float(sup_cal["interface_spacing"]),
+                support_interface_pattern=str(sup_cal["interface_pattern"]),
+                support_threshold_angle=int(sup_cal["threshold_angle"]),
+                bridge_speed=int(sup_cal["bridge_speed"]),
+                fan_speed=int(sup_cal["fan_speed"]),
+                recommended_rotation=opt_rot,
+                changed_params=[
+                    f"layer_height={lh:.2f}mm",
+                    f"support_style={opt_sup_style}",
+                    f"support_top_z={sup_cal['top_z']:.2f}mm",
+                    *( [f"rot=({opt_rot[0]:.0f}°,{opt_rot[1]:.0f}°,{opt_rot[2]:.0f}°)"] if opt_rot else [] ),
+                ],
             )
         )
+
+    if eff_prio == "speed":
+        out = [
+            item
+            for item in out
+            if item.layer_height >= 0.20 - 1e-6 or item.preset_id in ("turbo_shielded", "anti_support_fast", "safe_fast", "fuzzy_fast")
+        ]
+    elif eff_prio in ("quality", "character_faces"):
+        out = [
+            item
+            for item in out
+            if item.layer_height <= 0.20 + 1e-6
+        ]
+
+    # Priorizar y ordenar estrictamente según el objetivo elegido por el usuario
+    def _priority_score(item: AISubOption) -> tuple[int, float]:
+        pid_low = (item.preset_id or "").lower()
+        if eff_prio == "quality":
+            rank = 0 if pid_low in ("char_ultra", "char_premium", "premium_finish", "aesthetic_max", "anti_scar_supports") or "adaptive_layers" in item.quality_overrides else (1 if item.layer_height <= 0.16 else 2)
+            return (rank, item.layer_height)
+        if eff_prio == "speed":
+            return (0, float(item.estimated_time_seconds))
+        if eff_prio == "character_faces":
+            rank = 0 if pid_low in ("char_premium", "char_ultra", "char_smooth", "anti_scar_supports") or "adaptive_layers" in item.quality_overrides or "full_character_polish" in item.quality_overrides else 1
+            return (rank, item.layer_height)
+        rank = 0 if pid_low in ("balanced", "char_smooth", "structural", "anti_scar_supports") or 0.15 <= item.layer_height <= 0.22 else 1
+        return (rank, abs(item.layer_height - 0.18))
+
+    out = [
+        validate_recommendation_for_printer_and_material(
+            item, printer_id, mat, nozzle_diameter, high_speed
+        )
+        for item in out
+    ]
+    out.sort(key=_priority_score)
     return out
 
 
-def analyze_model_for_ai(req: AIAnalyzeModelRequest) -> AIAnalyzeModelResponse:
+def analyze_model_for_ai(
+    req: AIAnalyzeModelRequest,
+    best_euler: tuple[float, float, float] | None = None,
+) -> AIAnalyzeModelResponse:
     """Fase 1 de Análisis IA: clasifica estrictamente el modelo y filtra resoluciones y opciones."""
     dims = req.dimensions_mm
     max_xy = max(dims.x, dims.y, 1.0)
@@ -1521,17 +1972,35 @@ def analyze_model_for_ai(req: AIAnalyzeModelRequest) -> AIAnalyzeModelResponse:
         category = "mechanical_functional"
         default_summary = "Detectado: Pieza mecánica funcional / soporte estructural"
 
+    mat_c = get_material_constraints(eff_mat, req.nozzle_diameter)
+    prt_c = get_printer_constraints(req.printer_id, eff_mat, req.nozzle_diameter)
+    min_mat_lh = float(mat_c["min_layer"])
+    max_mat_lh = float(mat_c["max_layer"])
+
+    eff_prio = req.priority if req.priority in ("quality", "speed", "balanced", "character_faces") else "balanced"
+    if req.lithophane_mode or category == "lithophane_flat":
+        prio_heights = (0.08, 0.12)
+        prio_rec = [h for h in (min_mat_lh, max(min_mat_lh, 0.12)) if h <= max_mat_lh][:2]
+    elif eff_prio == "speed":
+        prio_heights = (0.28, 0.24, 0.20)
+        prio_rec = [max_mat_lh]
+    elif eff_prio == "quality":
+        prio_heights = (0.08, 0.12, 0.16)
+        prio_rec = [min_mat_lh, max(min_mat_lh, 0.16)]
+    elif eff_prio == "character_faces":
+        prio_heights = (0.08, 0.12, 0.16, 0.20)
+        prio_rec = [max(min_mat_lh, 0.12), max(min_mat_lh, 0.16)]
+    else:
+        prio_heights = (0.20, 0.16, 0.24)
+        prio_rec = [0.20, max(min_mat_lh, 0.16)]
+
     allowed_by_cat: dict[str, tuple[float, ...]] = {
-        "lithophane_flat": (0.08, 0.12),
-        "character_organic": (0.08, 0.12, 0.16, 0.20),
-        "mechanical_functional": (0.16, 0.20, 0.24, 0.28),
-        "large_enclosure": (0.20, 0.24, 0.28),
+        cat_k: tuple(h for h in prio_heights if min_mat_lh - 1e-6 <= h <= max_mat_lh + 1e-6) or (min_mat_lh,)
+        for cat_k in ("lithophane_flat", "character_organic", "mechanical_functional", "large_enclosure")
     }
     rec_by_cat: dict[str, list[float]] = {
-        "lithophane_flat": [0.08, 0.12],
-        "character_organic": [0.12, 0.16],
-        "mechanical_functional": [0.20, 0.24],
-        "large_enclosure": [0.24, 0.28],
+        cat_k: [h for h in prio_rec if min_mat_lh - 1e-6 <= h <= max_mat_lh + 1e-6] or [min_mat_lh]
+        for cat_k in ("lithophane_flat", "character_organic", "mechanical_functional", "large_enclosure")
     }
 
     prompt_ctx = {
@@ -1611,6 +2080,14 @@ def analyze_model_for_ai(req: AIAnalyzeModelRequest) -> AIAnalyzeModelResponse:
         high_speed=req.high_speed_filament,
         recommended_heights=rec_heights,
     )
+    if eff_prio == "speed":
+        all_resolutions.sort(key=lambda g: (g.estimated_time_seconds, -g.layer_height))
+        if all_resolutions:
+            fastest_lh = all_resolutions[0].layer_height
+            all_resolutions = [
+                g.model_copy(update={"is_recommended": abs(g.layer_height - fastest_lh) < 1e-4})
+                for g in all_resolutions
+            ]
     filtered_resolutions = [g for g in all_resolutions if round(g.layer_height, 2) in allowed_set]
     contextual_options = _build_contextual_fixed_options(
         category=category,
@@ -1621,9 +2098,15 @@ def analyze_model_for_ai(req: AIAnalyzeModelRequest) -> AIAnalyzeModelResponse:
         high_speed=req.high_speed_filament,
         has_supports=req.has_supports,
         is_multicolor=req.is_multicolor,
-        hero_face_detected=req.hero_face_detected or (category == "character_organic"),
+        hero_face_detected=req.hero_face_detected or (category == "character_organic") or req.priority == "character_faces",
         current_layer_height=req.layer_height,
         color_list=req.color_list,
+        priority=req.priority,
+        overhang_ratio=req.overhang_ratio,
+        rot_x=req.rot_x,
+        rot_y=req.rot_y,
+        rot_z=req.rot_z,
+        best_euler=best_euler,
     )
 
     min_h = min(allowed_by_cat[category])
@@ -1635,10 +2118,11 @@ def analyze_model_for_ai(req: AIAnalyzeModelRequest) -> AIAnalyzeModelResponse:
         "large_enclosure": "Modo Caja/Prototipo Grande",
     }
     has_flat_base = float(getattr(req, "base_contact_area_mm2", 0.0) or 0.0) >= 40.0
-    base_badge = " · Base Monotónica + Anti-Cicatrices Z-Hop 0.4mm" if has_flat_base else ""
+    base_badge = " · Base Monotónica" if has_flat_base else ""
     filter_note = (
-        f"{cat_labels[category]} detectado: mostrando exclusivamente resoluciones "
-        f"{min_h:.2f}–{max_h:.2f} mm para {printer.display_name} + {eff_mat.upper()}{base_badge}."
+        f"{printer.display_name} ({prt_c['q_max_mm3_s']:.0f} mm³/s) · {eff_mat.upper()} · "
+        f"Rango seguro: {min_mat_lh:.2f}–{max_mat_lh:.2f} mm ({cat_labels[category]}: {min_h:.2f}–{max_h:.2f} mm) · "
+        f"{prt_c['kinematic_note']}{base_badge}."
     )
 
     presets = [
@@ -1677,13 +2161,31 @@ def optimize_slice_with_ai(
         high_speed=req.high_speed_filament,
         nozzle_diameter=req.nozzle_diameter,
     )
-    base_z = DEFAULT_SUPPORT_Z_BY_MATERIAL.get(eff_mat, 0.20)
-    base_xy = compute_default_support_xy(eff_mat, req.nozzle_diameter)
+    sup_cal = get_material_support_profile(
+        eff_mat,
+        priority=req.priority or "balanced",
+        is_organic=(
+            (req.priority or "").lower() == "character_faces"
+            or req.is_multicolor
+            or req.overhang_ratio >= 0.14
+        ),
+    )
+    base_z = float(sup_cal["top_z"])
+    base_bot_z = float(sup_cal["bottom_z"])
+    base_xy = float(sup_cal["xy"])
+    sup_interface_layers = int(sup_cal["interface_layers"])
+    sup_interface_bottom_layers = int(sup_cal["interface_bottom_layers"])
+    sup_interface_spacing = float(sup_cal["interface_spacing"])
+    sup_interface_pattern = str(sup_cal["interface_pattern"])
+    sup_threshold_angle = int(sup_cal["threshold_angle"])
+    bridge_speed = int(sup_cal["bridge_speed"])
+    fan_speed = int(sup_cal["fan_speed"])
     adh_type, brim_w, _ = _compute_adhesion_recommendation(
         eff_mat, req.dimensions_mm.z, req.base_contact_area_mm2
     )
 
     preset = (req.preset_id or "balanced").strip().lower()
+    prio = (req.priority or "balanced").strip().lower()
     notes_low = (req.user_notes or "").lower()
     want_fuzzy = (
         preset in ("fuzzy_skin", "fuzzy_fast")
@@ -1728,10 +2230,16 @@ def optimize_slice_with_ai(
     outer_range = machine_limits["outer_wall_speed_range"].get(eff_mat, (55, 110))
     line_w = round(req.nozzle_diameter * 1.05, 2)
 
-    max_lh = round(min(0.28, req.nozzle_diameter * 0.7), 2)
-    min_lh = round(max(0.08, req.nozzle_diameter * 0.2), 2)
-    layer_height = round(max(min_lh, min(max_lh, target_lh)), 2) if target_lh is not None else 0.20
+    mat_c = get_material_constraints(eff_mat, req.nozzle_diameter)
+    prt_c = get_printer_constraints(req.printer_id, eff_mat, req.nozzle_diameter)
+    max_lh = float(mat_c["max_layer"])
+    min_lh = float(mat_c["min_layer"])
+    layer_height = round(max(min_lh, min(max_lh, target_lh)), 2) if target_lh is not None else max(min_lh, 0.20)
     outer_speed = min(outer_range[1], max(outer_range[0], int(round(max_printer_speed * 0.65))))
+    if prt_c["speed_cap"] is not None:
+        outer_speed = min(outer_speed, int(prt_c["speed_cap"]))
+    if mat_c["speed_cap"] is not None:
+        outer_speed = min(outer_speed, int(mat_c["speed_cap"]))
     flow_ratio = 0.98 if eff_mat in ("petg", "abs") else 1.00
     infill_density = 15
     nozzle_temp = int(temps["nozzle_temp"])
@@ -1739,6 +2247,11 @@ def optimize_slice_with_ai(
     rx, ry, rz = req.rot_x, req.rot_y, req.rot_z
     supports_req = req.overhang_ratio >= 0.08
     sup_type = "tree(auto)"
+    sup_style = (
+        "organic"
+        if prio in ("quality", "character_faces")
+        else ("tree_slim" if prio == "speed" else "tree_hybrid")
+    )
     z_dist = base_z
     explanation = f"Capa {layer_height:.2f} mm calibrada con límites físicos de {printer.display_name}."
 
@@ -1752,15 +2265,19 @@ def optimize_slice_with_ai(
             adh_type = "brim"
             brim_w = 10.0
         explanation = f"Litofanía {layer_height:.2f} mm, relleno 100% rectilíneo y {outer_speed} mm/s anti-ghosting."
-    elif preset in ("premium_finish", "aesthetic_max", "char_premium", "char_ultra", "char_smooth"):
-        if target_lh is None:
+    elif preset in ("premium_finish", "aesthetic_max", "char_premium", "char_ultra", "char_smooth", "anti_scar_supports"):
+        if target_lh is None and preset != "anti_scar_supports":
             layer_height = 0.08 if preset == "char_ultra" else (0.16 if preset == "char_smooth" else 0.12)
         outer_speed = max(35, min(outer_range[1], int(round(outer_range[0] * 0.85))))
-        z_dist = round(max(0.14, base_z - 0.04), 2)
-        if preset == "char_premium":
+        z_dist = base_z
+        if preset in ("char_premium", "anti_scar_supports"):
             supports_req = req.overhang_ratio >= 0.06
             sup_type = "tree(auto)"
-        explanation = f"Capa {layer_height:.2f} mm, pared externa a {outer_speed} mm/s y Z de soporte reducido para detalle fino."
+            sup_style = "organic"
+        explanation = (
+            f"Capa {layer_height:.2f} mm, pared externa a {outer_speed} mm/s y "
+            f"soporte {sup_style} (Z {z_dist:.2f} mm, XY {base_xy:.2f} mm, puente {bridge_speed} mm/s)."
+        )
     elif preset in ("fuzzy_skin", "fuzzy_fast"):
         if target_lh is None:
             layer_height = 0.24 if preset == "fuzzy_fast" else 0.20
@@ -1772,6 +2289,8 @@ def optimize_slice_with_ai(
         outer_speed = max(40, min(outer_range[1], int(round(outer_range[0] * 0.90))))
         infill_density = 100
         supports_req = req.overhang_ratio >= 0.10
+        sup_type = "normal(auto)"
+        sup_style = "snug"
         explanation = f"Capa {layer_height:.2f} mm con relleno 100% sólido para bloqueo total de luz y máxima rigidez en trazos finos."
     elif preset in ("speed_opt", "safe_fast", "structural_fast", "structural", "turbo_shielded"):
         if target_lh is None:
@@ -1779,6 +2298,9 @@ def optimize_slice_with_ai(
         outer_speed = outer_range[1]
         infill_density = 25 if preset == "structural" else (20 if preset == "structural_fast" else 12)
         supports_req = req.overhang_ratio >= 0.14
+        sup_style = "snug" if preset in ("structural", "structural_fast") else "tree_slim"
+        if preset in ("structural", "structural_fast"):
+            sup_type = "normal(auto)"
         explanation = f"Capa {layer_height:.2f} mm protegida por 0.90·Q_max ({q_max_mat:.0f} mm³/s) y compensación térmica."
     elif preset in ("anti_support_angle", "anti_support_fast"):
         if best_euler is not None and (
@@ -1787,12 +2309,18 @@ def optimize_slice_with_ai(
             apply_rot = True
             rx, ry, rz = best_euler
             supports_req = req.overhang_ratio >= 0.18
+            sup_style = "tree_slim"
             explanation = f"Orientación optimizada a ({rx:.1f}°, {ry:.1f}°, {rz:.1f}°) en {layer_height:.2f} mm para reducir soportes."
         else:
             apply_rot = True
             rx = round((req.rot_x + 35.0) % 360.0, 1)
             supports_req = False if req.overhang_ratio < 0.14 else True
             explanation = f"Inclinación estratégica ({rx:.1f}°) en {layer_height:.2f} mm para evitar voladizos."
+
+    if not apply_rot and best_euler is not None and prio in ("speed", "character_faces") and req.overhang_ratio >= 0.12:
+        if abs(best_euler[0] - req.rot_x) > 5.0 or abs(best_euler[1] - req.rot_y) > 5.0:
+            apply_rot = True
+            rx, ry, rz = best_euler
 
     prompt_ctx = {
         "printer_id": req.printer_id,
@@ -1930,9 +2458,36 @@ def optimize_slice_with_ai(
         high_speed=req.high_speed_filament,
     )
     outer_speed = int(flow_guard["clamped_speeds"]["outer_wall_speed"])
+    if prt_c["speed_cap"] is not None:
+        outer_speed = min(outer_speed, int(prt_c["speed_cap"]))
+    if mat_c["speed_cap"] is not None:
+        outer_speed = min(outer_speed, int(mat_c["speed_cap"]))
     temp_boost = int(flow_guard.get("temp_boost_c") or 0)
     if temp_boost > 0:
         nozzle_temp = min(300, nozzle_temp + temp_boost)
+
+    # Blindar calibración anti-cicatriz por material (nunca soldar PETG)
+    if preset == "anti_scar_supports" or prio in ("quality", "character_faces"):
+        z_dist = float(sup_cal["top_z"])
+    else:
+        z_dist = round(max(float(sup_cal["top_z_min"]), min(float(sup_cal["top_z_max"]), z_dist)), 2)
+    xy_dist = round(max(float(sup_cal["xy_min"]), min(float(sup_cal["xy_max"]), base_xy)), 2)
+
+    changed_params: list[str] = []
+    cur_prof = req.current_profile or {}
+    cur_sup = req.current_support_config or {}
+    if apply_rot:
+        changed_params.append(f"Rotación 3D ({rx:.0f}°, {ry:.0f}°, {rz:.0f}°)")
+    if cur_prof.get("layer_height") is not None and abs(float(cur_prof["layer_height"]) - layer_height) >= 0.01:
+        changed_params.append(f"Altura de capa: {layer_height:.2f} mm")
+    if cur_sup.get("support_top_z_distance") is None or abs(float(cur_sup.get("support_top_z_distance") or 0) - z_dist) >= 0.01:
+        changed_params.append(f"Soporte Z sup: {z_dist:.2f} mm")
+    if cur_sup.get("support_object_xy_distance") is None or abs(float(cur_sup.get("support_object_xy_distance") or 0) - xy_dist) >= 0.02:
+        changed_params.append(f"Soporte XY: {xy_dist:.2f} mm")
+    if str(cur_sup.get("support_style") or "") != sup_style:
+        changed_params.append(f"Estilo soporte: {sup_style}")
+    if want_fuzzy:
+        changed_params.append("Piel Difusa ON")
 
     return AIOptimizeSliceResponse(
         strategy_label=strategy_label,
@@ -1943,9 +2498,18 @@ def optimize_slice_with_ai(
         rot_z=round(rz, 2),
         supports_required=supports_req,
         support_type=sup_type,  # type: ignore[arg-type]
+        support_style=sup_style,
         support_on_build_plate_only=sup_plate_only,
         support_z_distance=z_dist,
-        support_xy_distance=base_xy,
+        support_bottom_z_distance=base_bot_z,
+        support_xy_distance=xy_dist,
+        support_interface_top_layers=sup_interface_layers,
+        support_interface_bottom_layers=sup_interface_bottom_layers,
+        support_interface_spacing=sup_interface_spacing,
+        support_interface_pattern=sup_interface_pattern,
+        support_threshold_angle=sup_threshold_angle,
+        bridge_speed=bridge_speed,
+        fan_speed=fan_speed,
         adhesion_type=adh_type,  # type: ignore[arg-type]
         brim_width_mm=brim_w,
         layer_height=layer_height,
@@ -1956,6 +2520,7 @@ def optimize_slice_with_ai(
         fuzzy_skin=want_fuzzy,
         fuzzy_skin_thickness=fuzzy_thick,
         fuzzy_skin_point_distance=fuzzy_dist,
+        changed_params=changed_params,
         provider=provider,  # type: ignore[arg-type]
     )
 

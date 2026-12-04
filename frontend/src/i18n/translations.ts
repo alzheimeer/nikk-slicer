@@ -190,6 +190,20 @@ export interface TranslationSchema {
     sliceReady: string;
     aiAnalysis: string;
     sliceFirstForAi: string;
+    aiPriorityTitle: string;
+    aiPriorityQuality: string;
+    aiPriorityQualityDesc: string;
+    aiPrioritySpeed: string;
+    aiPrioritySpeedDesc: string;
+    aiPriorityBalanced: string;
+    aiPriorityBalancedDesc: string;
+    aiPriorityCharacter: string;
+    aiPriorityCharacterDesc: string;
+    aiGenerateBtn: string;
+    aiRegenerateBtn: string;
+    aiResliceWithOption: string;
+    aiRestoreOriginal: string;
+    aiPreviewActiveBadge: string;
     saleCalculator: string;
     uploadOnly: string;
     uploadAndPrint: string;
@@ -428,6 +442,20 @@ export const translations: Record<Language, TranslationSchema> = {
       sliceReady: 'Laminado listo',
       aiAnalysis: 'Análisis IA',
       sliceFirstForAi: 'Lamina primero para activar Análisis IA',
+      aiPriorityTitle: 'Elige tu prioridad para optimizar',
+      aiPriorityQuality: 'Calidad / Acabado Superficial',
+      aiPriorityQualityDesc: 'Minimiza marcas de soporte, mejora puentes y capas visibles.',
+      aiPrioritySpeed: 'Tiempo / Máxima Velocidad',
+      aiPrioritySpeedDesc: 'Reduce tiempo total, altura optimizada y soportes mínimos.',
+      aiPriorityBalanced: 'Equilibrado',
+      aiPriorityBalancedDesc: 'Balance óptimo entre velocidad, resistencia y limpieza.',
+      aiPriorityCharacter: 'Óptimo para Personajes con Rostros',
+      aiPriorityCharacterDesc: 'Protege facciones frontales, prioriza Árbol orgánico y capa fina en rostro.',
+      aiGenerateBtn: 'Generar Recomendaciones IA',
+      aiRegenerateBtn: 'Recalcular con esta prioridad',
+      aiResliceWithOption: 'Relaminar con esta opción',
+      aiRestoreOriginal: 'Restaurar original',
+      aiPreviewActiveBadge: 'Previsualizando en Vista STL / 3MF y Perfil',
       saleCalculator: 'Calculadora de Venta',
       uploadOnly: 'Subir sin Imprimir',
       uploadAndPrint: 'Subir e Imprimir Ahora',
@@ -740,6 +768,20 @@ export const translations: Record<Language, TranslationSchema> = {
       sliceReady: 'Slice ready',
       aiAnalysis: 'AI Analysis',
       sliceFirstForAi: 'Slice first to enable AI Analysis',
+      aiPriorityTitle: 'Choose your optimization priority',
+      aiPriorityQuality: 'Quality / Surface Finish',
+      aiPriorityQualityDesc: 'Minimizes support scars, improves bridges and visible layers.',
+      aiPrioritySpeed: 'Time / Maximum Speed',
+      aiPrioritySpeedDesc: 'Reduces total time, optimizes layer height and minimizes supports.',
+      aiPriorityBalanced: 'Balanced',
+      aiPriorityBalancedDesc: 'Optimal balance between speed, strength and clean supports.',
+      aiPriorityCharacter: 'Optimal for Characters with Faces',
+      aiPriorityCharacterDesc: 'Protects facial features, prioritizes Organic Tree and fine layers.',
+      aiGenerateBtn: 'Generate AI Recommendations',
+      aiRegenerateBtn: 'Recalculate with this priority',
+      aiResliceWithOption: 'Re-slice with this option',
+      aiRestoreOriginal: 'Restore original',
+      aiPreviewActiveBadge: 'Previewing in STL / 3MF View & Profile',
       saleCalculator: 'Quote Calculator',
       uploadOnly: 'Upload without Printing',
       uploadAndPrint: 'Upload & Print Now',

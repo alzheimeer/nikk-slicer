@@ -136,6 +136,7 @@ interface Viewport3DProps {
   partExtruderMap?: Record<string, number>;
   gcodeText: string | null;
   slicedEstimatedTimeSec?: number | null;
+  forceViewModeSignal?: { mode: 'stl' | 'gcode'; seq: number } | null;
   isAnalyzing?: boolean;
   layerPauses?: LayerPauseItem[];
   onAddLayerPause?: (layer: number, zMm: number, note: string) => void;
@@ -2506,6 +2507,7 @@ export function Viewport3D({
   partExtruderMap,
   gcodeText,
   slicedEstimatedTimeSec = null,
+  forceViewModeSignal = null,
   isAnalyzing = false,
   layerPauses = [],
   onAddLayerPause,
@@ -2952,6 +2954,14 @@ export function Viewport3D({
       setIsSimulatingLayer(false);
     }
   }, [parsedGcode, isCreatorPrinter]);
+
+  useEffect(() => {
+    if (!forceViewModeSignal) return;
+    setViewMode(forceViewModeSignal.mode);
+    if (forceViewModeSignal.mode === 'stl') {
+      setIsSimulatingLayer(false);
+    }
+  }, [forceViewModeSignal]);
 
   const activeSimLayer =
     parsedGcode && parsedGcode.layers.length > 0

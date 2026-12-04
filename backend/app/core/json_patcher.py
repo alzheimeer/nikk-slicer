@@ -157,24 +157,76 @@ def _apply_ai_quality_overrides(
         raw |= {"adaptive_layers", "dense_support_interface", "high_contrast_purge"}
 
     if "adaptive_layers" in raw:
+        mat_low = str(getattr(request, "material", "pla") or "pla").strip().lower()
+        adap_min = "0.12" if mat_low in ("petg", "abs", "asa") else ("0.16" if mat_low == "tpu" else "0.08")
+        adap_max = "0.20" if mat_low in ("petg", "pla") else "0.24"
         process_data["adaptive_layer_height"] = "1"
         machine_data["adaptive_layer_height"] = "1"
         if isinstance(machine_data.get("min_layer_height"), list) and machine_data["min_layer_height"]:
-            machine_data["min_layer_height"] = ["0.10" for _ in machine_data["min_layer_height"]]
+            machine_data["min_layer_height"] = [adap_min for _ in machine_data["min_layer_height"]]
         if isinstance(machine_data.get("max_layer_height"), list) and machine_data["max_layer_height"]:
-            machine_data["max_layer_height"] = ["0.24" for _ in machine_data["max_layer_height"]]
+            machine_data["max_layer_height"] = [adap_max for _ in machine_data["max_layer_height"]]
 
     if "dense_support_interface" in raw:
-        process_data["support_interface_top_layers"] = "3"
-        process_data["support_interface_pattern"] = "rectilinear"
-        process_data["support_interface_spacing"] = "0.2"
-        process_data["support_top_z_distance"] = "0.16"
-        process_data["bridge_speed"] = "25"
+        mat_low = str(getattr(request, "material", "pla") or "pla").strip().lower()
+        sup_style_low = str(getattr(request, "support_style", "") or "").strip().lower()
+        is_org = sup_style_low in ("organic", "tree_hybrid") or "tree" in str(getattr(request, "support_type", "")).lower()
+        eff_pat = "concentric" if is_org else "rectilinear"
+        if mat_low == "petg":
+            eff_top_z = max(0.26, min(0.32, float(getattr(request, "support_z_distance", 0.28) or 0.28)))
+            eff_bot_z = 0.25
+            eff_xy = max(0.65, min(0.80, float(getattr(request, "support_xy_distance", 0.70) or 0.70)))
+            eff_top_layers = 3
+            eff_bot_layers = 2
+            eff_spacing = 0.12
+            eff_angle = 42
+            eff_bridge = 22
+            eff_fan = 90
+        elif mat_low in ("abs", "asa"):
+            eff_top_z = max(0.22, min(0.28, float(getattr(request, "support_z_distance", 0.24) or 0.24)))
+            eff_bot_z = 0.22
+            eff_xy = max(0.60, float(getattr(request, "support_xy_distance", 0.65) or 0.65))
+            eff_top_layers = 3
+            eff_bot_layers = 2
+            eff_spacing = 0.15
+            eff_angle = 45
+            eff_bridge = 25
+            eff_fan = 20
+        elif mat_low == "tpu":
+            eff_top_z = max(0.28, float(getattr(request, "support_z_distance", 0.32) or 0.32))
+            eff_bot_z = 0.25
+            eff_xy = max(0.75, float(getattr(request, "support_xy_distance", 0.80) or 0.80))
+            eff_top_layers = 2
+            eff_bot_layers = 2
+            eff_spacing = 0.25
+            eff_angle = 50
+            eff_bridge = 20
+            eff_fan = 70
+        else:
+            eff_top_z = max(0.18, min(0.22, float(getattr(request, "support_z_distance", 0.18) or 0.18)))
+            eff_bot_z = 0.20
+            eff_xy = max(0.55, min(0.65, float(getattr(request, "support_xy_distance", 0.60) or 0.60)))
+            eff_top_layers = 3
+            eff_bot_layers = 2
+            eff_spacing = 0.10
+            eff_angle = 45
+            eff_bridge = 25
+            eff_fan = 100
+
+        process_data["support_interface_top_layers"] = str(eff_top_layers)
+        process_data["support_interface_bottom_layers"] = str(eff_bot_layers)
+        process_data["support_interface_pattern"] = eff_pat
+        process_data["support_interface_spacing"] = _fmt_num(eff_spacing, 2)
+        process_data["support_threshold_angle"] = str(eff_angle)
+        process_data["support_top_z_distance"] = _fmt_num(eff_top_z, 2)
+        process_data["support_bottom_z_distance"] = _fmt_num(eff_bot_z, 2)
+        process_data["support_object_xy_distance"] = _fmt_num(eff_xy, 2)
+        process_data["bridge_speed"] = str(eff_bridge)
         for f_path in filament_jsons:
             try:
                 f_data = _load_json(f_path)
-                f_data["overhang_fan_speed"] = ["85"]
-                f_data["bridge_fan_speed"] = ["85"]
+                f_data["overhang_fan_speed"] = [str(eff_fan)]
+                f_data["bridge_fan_speed"] = [str(eff_fan)]
                 _save_json(f_path, f_data)
             except Exception:
                 pass
@@ -857,11 +909,21 @@ def patch_profiles_for_job(
         process_data["support_on_build_plate_only"] = (
             "1" if request.support_on_build_plate_only else "0"
         )
+        mat_sup_low = str(getattr(request, "material", "pla") or "pla").strip().lower()
+        sup_bot_z = 0.25 if mat_sup_low in ("petg", "tpu") else (0.22 if mat_sup_low in ("abs", "asa") else 0.20)
+        sup_top_layers = "2" if mat_sup_low == "tpu" else "3"
+        sup_bot_layers = "2"
+        sup_spacing = "0.25" if mat_sup_low == "tpu" else "0.15"
+        sup_angle = "42" if mat_sup_low == "petg" else ("50" if mat_sup_low == "tpu" else "45")
+        sup_pattern = "concentric" if (str(getattr(request, "support_style", "") or "").lower() == "organic" or str(base_sup_type).startswith("tree")) else "rectilinear"
         process_data["support_top_z_distance"] = f"{z_dist:.2f}"
-        process_data["support_bottom_z_distance"] = f"{z_dist:.2f}"
+        process_data["support_bottom_z_distance"] = f"{sup_bot_z:.2f}"
         process_data["support_object_xy_distance"] = f"{xy_dist:.2f}"
-        process_data["support_interface_top_layers"] = "2"
-        process_data["support_interface_spacing"] = "0.25"
+        process_data["support_interface_top_layers"] = sup_top_layers
+        process_data["support_interface_bottom_layers"] = sup_bot_layers
+        process_data["support_interface_spacing"] = sup_spacing
+        process_data["support_interface_pattern"] = sup_pattern
+        process_data["support_threshold_angle"] = sup_angle
     else:
         process_data["enable_support"] = "0"
 
