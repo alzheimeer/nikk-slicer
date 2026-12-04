@@ -264,6 +264,28 @@ export interface TranslationSchema {
     copied: string;
     close: string;
   };
+  specialSettings: {
+    title: string;
+    supportActiveFilament: string;
+    fuzzySkinLabel: string;
+    fuzzyNone: string;
+    fuzzyExternal: string;
+    fuzzyAll: string;
+    fuzzyAllWalls: string;
+    fuzzyThickness: string;
+    fuzzyPointDistance: string;
+    slicingMode: string;
+    slicingRegular: string;
+    slicingEvenOdd: string;
+    slicingCloseHoles: string;
+    printSequence: string;
+    seqByLayer: string;
+    seqByObject: string;
+    printOrder: string;
+    orderDefault: string;
+    orderAsObjList: string;
+    spiralVase: string;
+  };
 }
 
 export const translations: Record<Language, TranslationSchema> = {
@@ -592,6 +614,28 @@ export const translations: Record<Language, TranslationSchema> = {
       copied: 'Copiado',
       close: 'Cerrar',
     },
+    specialSettings: {
+      title: 'Ajustes especiales',
+      supportActiveFilament: 'Auto · Mismo filamento activo (sin manchas)',
+      fuzzySkinLabel: 'Superficie rugosa',
+      fuzzyNone: 'Desactivado',
+      fuzzyExternal: 'Contorno',
+      fuzzyAll: 'Contorno y agujero',
+      fuzzyAllWalls: 'Todas las paredes',
+      fuzzyThickness: 'Grosor (mm)',
+      fuzzyPointDistance: 'Distancia (mm)',
+      slicingMode: 'Modo de laminado',
+      slicingRegular: 'Normal',
+      slicingEvenOdd: 'Par-impar',
+      slicingCloseHoles: 'Cerrar orificios',
+      printSequence: 'Secuencia de impresión',
+      seqByLayer: 'Por capa',
+      seqByObject: 'Por objeto',
+      printOrder: 'Orden dentro de la capa',
+      orderDefault: 'Por defecto',
+      orderAsObjList: 'Como lista de objetos',
+      spiralVase: 'Vaso en espiral',
+    },
   },
   en: {
     header: {
@@ -917,6 +961,28 @@ export const translations: Record<Language, TranslationSchema> = {
       copyMcpJson: 'Copy MCP JSON Config',
       copied: 'Copied',
       close: 'Close',
+    },
+    specialSettings: {
+      title: 'Special Settings',
+      supportActiveFilament: 'Auto · Active filament (no color bleed)',
+      fuzzySkinLabel: 'Fuzzy Skin',
+      fuzzyNone: 'None',
+      fuzzyExternal: 'Contour',
+      fuzzyAll: 'Contour and hole',
+      fuzzyAllWalls: 'All walls',
+      fuzzyThickness: 'Thickness (mm)',
+      fuzzyPointDistance: 'Point distance (mm)',
+      slicingMode: 'Slicing mode',
+      slicingRegular: 'Normal',
+      slicingEvenOdd: 'Even-odd',
+      slicingCloseHoles: 'Close holes',
+      printSequence: 'Print sequence',
+      seqByLayer: 'By layer',
+      seqByObject: 'By object',
+      printOrder: 'Intra-layer order',
+      orderDefault: 'Default',
+      orderAsObjList: 'As object list',
+      spiralVase: 'Spiral vase',
     },
   },
 };

@@ -86,8 +86,13 @@ class PlateProfile(BaseModel):
     outer_wall_speed: float | None = None
     flow_ratio: float | None = None
     fuzzy_skin: bool = False
+    fuzzy_skin_mode: Literal["none", "external", "all", "allwalls"] = "external"
     fuzzy_skin_thickness: float = 0.25
     fuzzy_skin_point_distance: float = 0.4
+    slicing_mode: Literal["regular", "even_odd", "close_holes"] = "regular"
+    print_sequence: Literal["by layer", "by object"] = "by layer"
+    print_order: Literal["default", "as_obj_list"] = "default"
+    spiral_mode: bool = False
     auto_leveling: bool = False
     enable_timelapse: bool = False
     layer_pauses: list[dict[str, Any]] = Field(default_factory=list)
@@ -326,8 +331,13 @@ class SliceRequest(BaseModel):
     flow_ratio_override: float | None = Field(default=None, ge=0.7, le=1.3)
     infill_density_override: int | None = Field(default=None, ge=0, le=100)
     fuzzy_skin: bool = False
+    fuzzy_skin_mode: Literal["none", "external", "all", "allwalls"] = "external"
     fuzzy_skin_thickness: float = Field(default=0.25, ge=0.05, le=1.0)
     fuzzy_skin_point_distance: float = Field(default=0.4, ge=0.1, le=2.0)
+    slicing_mode: Literal["regular", "even_odd", "close_holes"] = "regular"
+    print_sequence: Literal["by layer", "by object"] = "by layer"
+    print_order: Literal["default", "as_obj_list"] = "default"
+    spiral_mode: bool = False
     ai_strategy_label: str | None = None
     model_filename: str | None = None
     prime_tower_mode: Literal["auto", "off", "ultra_save"] = "auto"
@@ -350,7 +360,7 @@ class SliceRequest(BaseModel):
     instances: list[ModelInstanceTransform] = Field(default_factory=list)
     extruders_config: list[ExtruderSlotConfig] | None = None
     model_extruder: int = Field(default=0, ge=0, le=3)
-    support_extruder: int = Field(default=0, ge=0, le=3)
+    support_extruder: int = Field(default=-1, ge=-1, le=3)
     z_color_ranges: list[ZColorRange] = Field(default_factory=list)
     part_extruder_map: dict[str, int] = Field(default_factory=dict)
     layer_pauses: list["LayerPauseItem"] = Field(default_factory=list)
@@ -705,8 +715,13 @@ class AIOptimizeSliceResponse(BaseModel):
     nozzle_temp: int | None = None
     infill_density: int | None = None
     fuzzy_skin: bool = False
+    fuzzy_skin_mode: Literal["none", "external", "all", "allwalls"] = "external"
     fuzzy_skin_thickness: float = 0.25
     fuzzy_skin_point_distance: float = 0.4
+    slicing_mode: Literal["regular", "even_odd", "close_holes"] = "regular"
+    print_sequence: Literal["by layer", "by object"] = "by layer"
+    print_order: Literal["default", "as_obj_list"] = "default"
+    spiral_mode: bool = False
     changed_params: list[str] = Field(default_factory=list)
     provider: Literal["GEMINI_API", "DEEPSEEK_API", "HEURISTICA_LOCAL"] = "HEURISTICA_LOCAL"
 

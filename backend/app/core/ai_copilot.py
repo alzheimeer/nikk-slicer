@@ -1482,13 +1482,13 @@ def _build_6_layer_resolutions(
         elif abs(lh - 0.20) < 0.01:
             sub_specs = [
                 ("balanced", "Equilibrado General", "Balance óptimo de resistencia, calidad y velocidad.", 1.00, 0.85),
-                ("fuzzy_skin", "Piel Difusa (Fuzzy Skin)", "Textura mate exterior que disimula líneas de capa.", 1.08, 0.75),
+                ("fuzzy_skin", "Superficie Rugosa (Fuzzy Skin)", "Textura mate exterior que disimula líneas de capa.", 1.08, 0.75),
                 ("anti_support_angle", "Ángulo Anti-Soportes", "Evalúa rotación para eliminar o reducir soportes.", 0.93, 0.85),
             ]
         else:
             sub_specs = [
                 ("safe_fast", "Rápido Seguro (Anti-Delaminación)", f"Velocidad <= 0.90·Q_max ({q_max:.0f} mm³/s) + comp. térmica.", 1.00, 0.95),
-                ("fuzzy_fast", "Rápido + Piel Difusa", "Disimula líneas de capa gruesa con textura exterior.", 1.06, 0.85),
+                ("fuzzy_fast", "Rápido + Superficie Rugosa", "Disimula líneas de capa gruesa con textura exterior.", 1.06, 0.85),
                 ("structural_fast", "Rápido Estructural", "Mayor solapamiento de línea y relleno reforzado.", 1.03, 0.90),
             ]
 
@@ -1716,12 +1716,12 @@ def _build_contextual_fixed_options(
             ("char_ultra", f"Ultra Detalle Rostro / Miniatura ({ultra_lh:.2f} mm)", f"{ultra_lh:.2f} mm · Máxima definición facial en {mat.upper()} · Relleno 15%.", ultra_lh, 2.20 if ultra_lh <= 0.09 else 1.62, 0.70),
             ("char_smooth", f"Figura Suave Equilibrada ({smooth_lh:.2f} mm)", f"{smooth_lh:.2f} mm · Gran definición con tiempo moderado · Relleno 15%.", smooth_lh, 1.25, 0.85),
             ("solid_100", f"Relleno Sólido 100% ({smooth_lh:.2f} mm)", f"{smooth_lh:.2f} mm · Relleno 100% sólido + Arachne · Ideal piezas macizas.", smooth_lh, 1.35, 0.80),
-            ("fuzzy_skin", "Figura Mate / Piel Difusa (0.20 mm)", "0.20 mm · Textura orgánica mate exterior · Relleno 15%.", max(min_mat_lh, 0.20), 1.08, 0.75),
+            ("fuzzy_skin", "Figura Mate / Superficie Rugosa (0.20 mm)", "0.20 mm · Textura orgánica mate exterior · Relleno 15%.", max(min_mat_lh, 0.20), 1.08, 0.75),
         ]
     elif category == "large_enclosure":
         specs = [
             ("turbo_shielded", f"Turbo Blindado Pieza Grande ({max_mat_lh:.2f} mm)", f"Ancho 0.48 mm, +6–8°C, Relleno 12% y velocidad <= 90% Q_max ({q_max:.0f} mm³/s).", max_mat_lh, 0.73, 0.95),
-            ("fuzzy_fast", "Rápido con Piel Difusa (0.24 mm)", "Disimula capas gruesas con acabado texturizado · Relleno 15%.", min(max_mat_lh, 0.24), 0.86, 0.85),
+            ("fuzzy_fast", "Rápido con Superficie Rugosa (0.24 mm)", "Disimula capas gruesas con acabado texturizado · Relleno 15%.", min(max_mat_lh, 0.24), 0.86, 0.85),
             ("balanced", "Estándar Limpio (0.20 mm)", "Acabado uniforme para cajas y organizadores · Relleno 15%.", 0.20, 1.00, 0.85),
             ("solid_100", "Relleno Sólido 100% (Máxima Solidez)", "0.20 mm · Relleno 100% sólido para piezas macizas o placas.", 0.20, 1.45, 0.80),
         ]
@@ -1731,7 +1731,7 @@ def _build_contextual_fixed_options(
             ("solid_100", "Relleno Sólido 100% (Bloqueo Luz / Pieza Maciza)", "0.16 mm · Relleno 100% sólido + Arachne para máxima resistencia.", max(min_mat_lh, 0.16), 1.35, 0.80),
             ("anti_support_fast", "Rápido Funcional Anti-Soportes (0.24 mm)", "Orientación óptima y ahorro de material · Relleno 15%.", min(max_mat_lh, 0.24), 0.82, 0.90),
             ("turbo_shielded", f"Turbo Blindado Pieza Grande ({max_mat_lh:.2f} mm)", f"Seguro anti-delaminación calibrado a Q_max ({q_max:.0f} mm³/s) · Relleno 12%.", max_mat_lh, 0.73, 0.95),
-            ("fuzzy_skin", "Acabado Limpio + Piel Difusa (0.20 mm)", "Textura mate antideslizante en paredes externas · Relleno 15%.", 0.20, 1.08, 0.75),
+            ("fuzzy_skin", "Acabado Limpio + Superficie Rugosa (0.20 mm)", "Textura mate antideslizante en paredes externas · Relleno 15%.", 0.20, 1.08, 0.75),
         ]
 
     out: list[AISubOption] = []
@@ -2217,8 +2217,8 @@ def optimize_slice_with_ai(
     strategy_labels = {
         "aesthetic_max": "Acabado Estético Máximo",
         "premium_finish": "Acabado Premium",
-        "fuzzy_skin": "Piel Difusa (Fuzzy Skin)",
-        "fuzzy_fast": "Rápido + Piel Difusa",
+        "fuzzy_skin": "Superficie Rugosa (Fuzzy Skin)",
+        "fuzzy_fast": "Rápido + Superficie Rugosa",
         "safe_fast": "Rápido Seguro (Anti-Delaminación)",
         "structural_fast": "Rápido Estructural",
         "structural": "Estructural Reforzado",
@@ -2301,7 +2301,7 @@ def optimize_slice_with_ai(
         if target_lh is None:
             layer_height = 0.24 if preset == "fuzzy_fast" else 0.20
         outer_speed = max(45, min(outer_range[1], int(round(outer_range[0] * 0.95))))
-        explanation = f"Piel Difusa exterior en {layer_height:.2f} mm para disimular líneas de capa con textura uniforme."
+        explanation = f"Superficie Rugosa exterior en {layer_height:.2f} mm para disimular líneas de capa con textura uniforme."
     elif preset == "solid_100":
         if target_lh is None:
             layer_height = 0.16
@@ -2506,7 +2506,7 @@ def optimize_slice_with_ai(
     if str(cur_sup.get("support_style") or "") != sup_style:
         changed_params.append(f"Estilo soporte: {sup_style}")
     if want_fuzzy:
-        changed_params.append("Piel Difusa ON")
+        changed_params.append("Superficie Rugosa ON")
 
     return AIOptimizeSliceResponse(
         strategy_label=strategy_label,

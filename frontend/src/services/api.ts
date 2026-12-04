@@ -73,8 +73,13 @@ export interface PlateProfile {
   outer_wall_speed: number | null;
   flow_ratio: number | null;
   fuzzy_skin: boolean;
+  fuzzy_skin_mode?: 'none' | 'external' | 'all' | 'allwalls';
   fuzzy_skin_thickness: number;
   fuzzy_skin_point_distance: number;
+  slicing_mode?: 'regular' | 'even_odd' | 'close_holes';
+  print_sequence?: 'by layer' | 'by object';
+  print_order?: 'default' | 'as_obj_list';
+  spiral_mode?: boolean;
   auto_leveling: boolean;
   enable_timelapse: boolean;
   layer_pauses: LayerPauseItem[];
@@ -386,8 +391,13 @@ export interface SlicePayload {
   flow_ratio_override?: number;
   infill_density_override?: number;
   fuzzy_skin?: boolean;
+  fuzzy_skin_mode?: 'none' | 'external' | 'all' | 'allwalls';
   fuzzy_skin_thickness?: number;
   fuzzy_skin_point_distance?: number;
+  slicing_mode?: 'regular' | 'even_odd' | 'close_holes';
+  print_sequence?: 'by layer' | 'by object';
+  print_order?: 'default' | 'as_obj_list';
+  spiral_mode?: boolean;
   ai_strategy_label?: string;
   model_filename?: string;
   prime_tower_mode?: 'auto' | 'off' | 'ultra_save';
@@ -1513,8 +1523,13 @@ export interface AIOptimizeSliceResponse {
   nozzle_temp?: number | null;
   infill_density?: number | null;
   fuzzy_skin: boolean;
+  fuzzy_skin_mode?: 'none' | 'external' | 'all' | 'allwalls';
   fuzzy_skin_thickness: number;
   fuzzy_skin_point_distance: number;
+  slicing_mode?: 'regular' | 'even_odd' | 'close_holes';
+  print_sequence?: 'by layer' | 'by object';
+  print_order?: 'default' | 'as_obj_list';
+  spiral_mode?: boolean;
   changed_params?: string[];
   provider: 'GEMINI_API' | 'DEEPSEEK_API' | 'HEURISTICA_LOCAL';
 }
@@ -1745,11 +1760,26 @@ export async function sliceModel(
   if (payload.fuzzy_skin !== undefined) {
     form.append('fuzzy_skin', String(payload.fuzzy_skin));
   }
+  if (payload.fuzzy_skin_mode !== undefined) {
+    form.append('fuzzy_skin_mode', payload.fuzzy_skin_mode);
+  }
   if (payload.fuzzy_skin_thickness !== undefined) {
     form.append('fuzzy_skin_thickness', String(payload.fuzzy_skin_thickness));
   }
   if (payload.fuzzy_skin_point_distance !== undefined) {
     form.append('fuzzy_skin_point_distance', String(payload.fuzzy_skin_point_distance));
+  }
+  if (payload.slicing_mode !== undefined) {
+    form.append('slicing_mode', payload.slicing_mode);
+  }
+  if (payload.print_sequence !== undefined) {
+    form.append('print_sequence', payload.print_sequence);
+  }
+  if (payload.print_order !== undefined) {
+    form.append('print_order', payload.print_order);
+  }
+  if (payload.spiral_mode !== undefined) {
+    form.append('spiral_mode', String(payload.spiral_mode));
   }
   if (payload.ai_strategy_label) {
     form.append('ai_strategy_label', payload.ai_strategy_label);

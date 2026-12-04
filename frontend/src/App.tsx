@@ -439,8 +439,13 @@ export function App() {
   const [flowRatioOverride, setFlowRatioOverride] = useState<number | null>(null);
   const [infillDensityOverride, setInfillDensityOverride] = useState<number | null>(null);
   const [fuzzySkin, setFuzzySkin] = useState(false);
+  const [fuzzySkinMode, setFuzzySkinMode] = useState<'none' | 'external' | 'all' | 'allwalls'>('external');
   const [fuzzySkinThickness, setFuzzySkinThickness] = useState(0.25);
   const [fuzzySkinPointDistance, setFuzzySkinPointDistance] = useState(0.4);
+  const [slicingMode, setSlicingMode] = useState<'regular' | 'even_odd' | 'close_holes'>('regular');
+  const [printSequence, setPrintSequence] = useState<'by layer' | 'by object'>('by layer');
+  const [printOrder, setPrintOrder] = useState<'default' | 'as_obj_list'>('default');
+  const [spiralMode, setSpiralMode] = useState(false);
   const [aiStrategyLabel, setAiStrategyLabel] = useState<string | null>(null);
 
   const [initialSliceSnapshot, setInitialSliceSnapshot] = useState<{
@@ -540,10 +545,10 @@ export function App() {
   );
   const [supportExtruder, setSupportExtruder] = useState<number>(() =>
     typeof initialPrefs.supportExtruder === 'number' &&
-      initialPrefs.supportExtruder >= 0 &&
+      initialPrefs.supportExtruder >= -1 &&
       initialPrefs.supportExtruder <= 3
       ? initialPrefs.supportExtruder
-      : 0,
+      : -1,
   );
   const [zColorRanges, setZColorRanges] = useState<ZColorRange[]>([]);
   const [layerPauses, setLayerPauses] = useState<LayerPauseItem[]>([]);
@@ -809,7 +814,7 @@ export function App() {
         if (typeof p.modelExtruder === 'number' && p.modelExtruder >= 0 && p.modelExtruder <= 3) {
           setModelExtruder(p.modelExtruder);
         }
-        if (typeof p.supportExtruder === 'number' && p.supportExtruder >= 0 && p.supportExtruder <= 3) {
+        if (typeof p.supportExtruder === 'number' && p.supportExtruder >= -1 && p.supportExtruder <= 3) {
           setSupportExtruder(p.supportExtruder);
         }
         if (
@@ -979,7 +984,7 @@ export function App() {
       }
     }
 
-    const supportSlot = extrudersConfig[supportExtruder];
+    const supportSlot = supportExtruder >= 0 ? extrudersConfig[supportExtruder] : undefined;
     const supMat = supportSlot?.material ?? effBodyMat;
     const syncKey = `${supMat}_${effBodyMat}_${nozzleDiameter}`;
     if (!lithophaneMode && lastSupportSyncKeyRef.current !== syncKey) {
@@ -1568,8 +1573,13 @@ export function App() {
       outer_wall_speed: outerWallSpeedOverride,
       flow_ratio: flowRatioOverride,
       fuzzy_skin: fuzzySkin,
+      fuzzy_skin_mode: fuzzySkinMode,
       fuzzy_skin_thickness: fuzzySkinThickness,
       fuzzy_skin_point_distance: fuzzySkinPointDistance,
+      slicing_mode: slicingMode,
+      print_sequence: printSequence,
+      print_order: printOrder,
+      spiral_mode: spiralMode,
       auto_leveling: autoLeveling,
       enable_timelapse: enableTimelapse,
       layer_pauses: [...layerPauses],
@@ -1599,8 +1609,13 @@ export function App() {
       outerWallSpeedOverride,
       flowRatioOverride,
       fuzzySkin,
+      fuzzySkinMode,
       fuzzySkinThickness,
       fuzzySkinPointDistance,
+      slicingMode,
+      printSequence,
+      printOrder,
+      spiralMode,
       autoLeveling,
       enableTimelapse,
       layerPauses,
@@ -1670,12 +1685,34 @@ export function App() {
     setOuterWallSpeedOverride(prof.outer_wall_speed ?? null);
     setFlowRatioOverride(prof.flow_ratio ?? null);
     setFuzzySkin(Boolean(prof.fuzzy_skin));
+    if (
+      prof.fuzzy_skin_mode === 'none' ||
+      prof.fuzzy_skin_mode === 'external' ||
+      prof.fuzzy_skin_mode === 'all' ||
+      prof.fuzzy_skin_mode === 'allwalls'
+    ) {
+      setFuzzySkinMode(prof.fuzzy_skin_mode);
+    }
     if (typeof prof.fuzzy_skin_thickness === 'number') {
       setFuzzySkinThickness(prof.fuzzy_skin_thickness);
     }
     if (typeof prof.fuzzy_skin_point_distance === 'number') {
       setFuzzySkinPointDistance(prof.fuzzy_skin_point_distance);
     }
+    if (
+      prof.slicing_mode === 'regular' ||
+      prof.slicing_mode === 'even_odd' ||
+      prof.slicing_mode === 'close_holes'
+    ) {
+      setSlicingMode(prof.slicing_mode);
+    }
+    if (prof.print_sequence === 'by layer' || prof.print_sequence === 'by object') {
+      setPrintSequence(prof.print_sequence);
+    }
+    if (prof.print_order === 'default' || prof.print_order === 'as_obj_list') {
+      setPrintOrder(prof.print_order);
+    }
+    setSpiralMode(Boolean(prof.spiral_mode));
     setAutoLeveling(Boolean(prof.auto_leveling));
     setEnableTimelapse(Boolean(prof.enable_timelapse));
     setLayerPauses(Array.isArray(prof.layer_pauses) ? [...prof.layer_pauses] : []);
@@ -2523,8 +2560,13 @@ export function App() {
       ...(effFlow !== null ? { flow_ratio_override: effFlow } : {}),
       ...(effInfill !== null ? { infill_density_override: effInfill } : {}),
       fuzzy_skin: effFuzzy,
+      fuzzy_skin_mode: fuzzySkinMode,
       fuzzy_skin_thickness: effFuzzyThick,
       fuzzy_skin_point_distance: effFuzzyDist,
+      slicing_mode: slicingMode,
+      print_sequence: printSequence,
+      print_order: printOrder,
+      spiral_mode: spiralMode,
       ...(effStrategy ? { ai_strategy_label: effStrategy } : {}),
       ...(stlFile?.name ? { model_filename: stlFile.name } : {}),
       prime_tower_mode: primeTowerEnabled ? 'ultra_save' : 'off',
@@ -5476,6 +5518,22 @@ export function App() {
             }}
             autoLeveling={autoLeveling}
             onToggleAutoLeveling={setAutoLeveling}
+            fuzzySkin={fuzzySkin}
+            onChangeFuzzySkin={setFuzzySkin}
+            fuzzySkinMode={fuzzySkinMode}
+            onChangeFuzzySkinMode={setFuzzySkinMode}
+            fuzzySkinThickness={fuzzySkinThickness}
+            onChangeFuzzySkinThickness={setFuzzySkinThickness}
+            fuzzySkinPointDistance={fuzzySkinPointDistance}
+            onChangeFuzzySkinPointDistance={setFuzzySkinPointDistance}
+            slicingMode={slicingMode}
+            onChangeSlicingMode={setSlicingMode}
+            printSequence={printSequence}
+            onChangePrintSequence={setPrintSequence}
+            printOrder={printOrder}
+            onChangePrintOrder={setPrintOrder}
+            spiralMode={spiralMode}
+            onChangeSpiralMode={setSpiralMode}
             onSendToPrinter={handleSendToPrinter}
             uploadActionMode={uploadActionMode}
             liveUploadProgress={liveUploadProgress}

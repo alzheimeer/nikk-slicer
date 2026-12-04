@@ -623,6 +623,22 @@ interface SlicerWizardProps {
   onToggleEnableTimelapse: (enabled: boolean) => void;
   autoLeveling: boolean;
   onToggleAutoLeveling: (enabled: boolean) => void;
+  fuzzySkin?: boolean;
+  onChangeFuzzySkin?: (enabled: boolean) => void;
+  fuzzySkinMode?: 'none' | 'external' | 'all' | 'allwalls';
+  onChangeFuzzySkinMode?: (mode: 'none' | 'external' | 'all' | 'allwalls') => void;
+  fuzzySkinThickness?: number;
+  onChangeFuzzySkinThickness?: (val: number) => void;
+  fuzzySkinPointDistance?: number;
+  onChangeFuzzySkinPointDistance?: (val: number) => void;
+  slicingMode?: 'regular' | 'even_odd' | 'close_holes';
+  onChangeSlicingMode?: (mode: 'regular' | 'even_odd' | 'close_holes') => void;
+  printSequence?: 'by layer' | 'by object';
+  onChangePrintSequence?: (seq: 'by layer' | 'by object') => void;
+  printOrder?: 'default' | 'as_obj_list';
+  onChangePrintOrder?: (order: 'default' | 'as_obj_list') => void;
+  spiralMode?: boolean;
+  onChangeSpiralMode?: (enabled: boolean) => void;
   onSendToPrinter: (
     mode: 'network' | 'usb_serial' | 'sd_volume',
     sdPath?: string,
@@ -795,6 +811,22 @@ export function SlicerWizard({
   onToggleEnableTimelapse,
   autoLeveling,
   onToggleAutoLeveling,
+  fuzzySkin = false,
+  onChangeFuzzySkin,
+  fuzzySkinMode = 'external',
+  onChangeFuzzySkinMode,
+  fuzzySkinThickness = 0.25,
+  onChangeFuzzySkinThickness,
+  fuzzySkinPointDistance = 0.4,
+  onChangeFuzzySkinPointDistance,
+  slicingMode = 'regular',
+  onChangeSlicingMode,
+  printSequence = 'by layer',
+  onChangePrintSequence,
+  printOrder = 'default',
+  onChangePrintOrder,
+  spiralMode = false,
+  onChangeSpiralMode,
   onSendToPrinter,
   uploadActionMode,
   liveUploadProgress = null,
@@ -1269,6 +1301,7 @@ export function SlicerWizard({
   const activeFlowLimit = highSpeedFilament ? hsLimit : standardLimit;
   const effSupportMatKey: MaterialType =
     selectedProfileId === 'creator5_pro' &&
+    supportExtruder >= 0 &&
     extrudersConfig[supportExtruder]?.material &&
     extrudersConfig[supportExtruder].material !== 'soporte' &&
     extrudersConfig[supportExtruder].material in MATERIAL_DEFAULTS
@@ -1276,6 +1309,7 @@ export function SlicerWizard({
       : material;
   const recommendedSupportZ =
     selectedProfileId === 'creator5_pro' &&
+    supportExtruder >= 0 &&
     extrudersConfig[supportExtruder]?.material === 'soporte'
       ? 0.15
       : MATERIAL_DEFAULTS[effSupportMatKey].defaultSupportZ;
@@ -1453,8 +1487,8 @@ export function SlicerWizard({
       },
       {
         id: 'piel_difusa',
-        label: `${shortMachine} · ${matTag} · Piel Difusa / Textura (${h.toFixed(2)} mm)`,
-        desc: `${fuzzySpeed} mm/s · ${thickTemp}°C · Fuzzy Skin 0.15/0.40 mm · ${resolveInfillLabel('piel_difusa', 12)}`,
+        label: `${shortMachine} · ${matTag} · ${t.specialSettings.fuzzySkinLabel} (${h.toFixed(2)} mm)`,
+        desc: `${fuzzySpeed} mm/s · ${thickTemp}°C · ${t.specialSettings.fuzzySkinLabel} 0.15/0.40 mm · ${resolveInfillLabel('piel_difusa', 12)}`,
         speedMmS: fuzzySpeed,
         layerHeight: h,
         shielded: isThick,
@@ -3520,6 +3554,7 @@ export function SlicerWizard({
                     onChange={(e) => onChangeSupportExtruder(Number(e.target.value))}
                     className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
                   >
+                    <option value={-1}>{t.specialSettings.supportActiveFilament}</option>
                     {[0, 1, 2, 3].map((i) => (
                       <option key={i} value={i}>
                         Slot {i + 1} (T{i}) · {extrudersConfig[i]?.material.toUpperCase()}
@@ -3984,6 +4019,143 @@ export function SlicerWizard({
                     </button>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* Ajustes especiales (Superficie rugosa, Modo de laminado, Secuencia, Orden, Vaso en espiral) */}
+          {(onChangeFuzzySkin || onChangeSlicingMode || onChangePrintSequence || onChangeSpiralMode) && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-[11px]"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-200">{t.specialSettings.title}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {onChangeFuzzySkin && (
+                  <label className="col-span-2 flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-400">{t.specialSettings.fuzzySkinLabel}</span>
+                    <select
+                      disabled={isSlicing}
+                      value={fuzzySkin ? (fuzzySkinMode === 'none' ? 'external' : fuzzySkinMode) : 'none'}
+                      onChange={(e) => {
+                        const v = e.target.value as 'none' | 'external' | 'all' | 'allwalls';
+                        if (v === 'none') {
+                          onChangeFuzzySkin(false);
+                        } else {
+                          onChangeFuzzySkin(true);
+                          onChangeFuzzySkinMode?.(v);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="none">{t.specialSettings.fuzzyNone}</option>
+                      <option value="external">{t.specialSettings.fuzzyExternal}</option>
+                      <option value="all">{t.specialSettings.fuzzyAll}</option>
+                      <option value="allwalls">{t.specialSettings.fuzzyAllWalls}</option>
+                    </select>
+                  </label>
+                )}
+                {fuzzySkin && onChangeFuzzySkinThickness && onChangeFuzzySkinPointDistance && (
+                  <>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-slate-400">{t.specialSettings.fuzzyThickness}</span>
+                      <input
+                        type="number"
+                        min={0.05}
+                        max={1.0}
+                        step={0.05}
+                        disabled={isSlicing}
+                        value={fuzzySkinThickness}
+                        onChange={(e) =>
+                          onChangeFuzzySkinThickness(
+                            Math.max(0.05, Math.min(1.0, Number(e.target.value) || 0.25)),
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-cyan-200 disabled:opacity-40"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-slate-400">{t.specialSettings.fuzzyPointDistance}</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        max={2.0}
+                        step={0.05}
+                        disabled={isSlicing}
+                        value={fuzzySkinPointDistance}
+                        onChange={(e) =>
+                          onChangeFuzzySkinPointDistance(
+                            Math.max(0.1, Math.min(2.0, Number(e.target.value) || 0.4)),
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-cyan-200 disabled:opacity-40"
+                      />
+                    </label>
+                  </>
+                )}
+                {onChangeSlicingMode && (
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-400">{t.specialSettings.slicingMode}</span>
+                    <select
+                      disabled={isSlicing}
+                      value={slicingMode}
+                      onChange={(e) =>
+                        onChangeSlicingMode(e.target.value as 'regular' | 'even_odd' | 'close_holes')
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="regular">{t.specialSettings.slicingRegular}</option>
+                      <option value="even_odd">{t.specialSettings.slicingEvenOdd}</option>
+                      <option value="close_holes">{t.specialSettings.slicingCloseHoles}</option>
+                    </select>
+                  </label>
+                )}
+                {onChangePrintSequence && (
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-400">{t.specialSettings.printSequence}</span>
+                    <select
+                      disabled={isSlicing}
+                      value={printSequence}
+                      onChange={(e) =>
+                        onChangePrintSequence(e.target.value as 'by layer' | 'by object')
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="by layer">{t.specialSettings.seqByLayer}</option>
+                      <option value="by object">{t.specialSettings.seqByObject}</option>
+                    </select>
+                  </label>
+                )}
+                {onChangePrintOrder && (
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-400">{t.specialSettings.printOrder}</span>
+                    <select
+                      disabled={isSlicing}
+                      value={printOrder}
+                      onChange={(e) =>
+                        onChangePrintOrder(e.target.value as 'default' | 'as_obj_list')
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="default">{t.specialSettings.orderDefault}</option>
+                      <option value="as_obj_list">{t.specialSettings.orderAsObjList}</option>
+                    </select>
+                  </label>
+                )}
+                {onChangeSpiralMode && (
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-900/80 px-2 py-1">
+                    <span className="text-[11px] text-slate-200">{t.specialSettings.spiralVase}</span>
+                    <input
+                      type="checkbox"
+                      disabled={isSlicing}
+                      checked={spiralMode}
+                      onChange={(e) => onChangeSpiralMode(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-cyan-500 disabled:opacity-40"
+                    />
+                  </label>
+                )}
               </div>
             </div>
           )}
@@ -4509,7 +4681,7 @@ export function SlicerWizard({
                 </span>
                 <span className="font-mono text-[9px] text-emerald-300">
                   Capa {aiOptimizeComparison.after.layerHeight}mm
-                  {aiOptimizeComparison.after.fuzzySkin ? ' · Piel Difusa' : ''}
+                  {aiOptimizeComparison.after.fuzzySkin ? ` · ${t.specialSettings.fuzzySkinLabel}` : ''}
                 </span>
               </div>
               <p className="leading-snug text-slate-300">{aiOptimizeComparison.explanation}</p>
@@ -4550,6 +4722,143 @@ export function SlicerWizard({
                 >
                   Volver al inicio sin laminar
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Ajustes especiales (Superficie rugosa, Modo de laminado, Secuencia, Orden, Vaso en espiral) */}
+          {(onChangeFuzzySkin || onChangeSlicingMode || onChangePrintSequence || onChangeSpiralMode) && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2 text-[11px]"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-200">{t.specialSettings.title}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {onChangeFuzzySkin && (
+                  <label className="col-span-2 flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-400">{t.specialSettings.fuzzySkinLabel}</span>
+                    <select
+                      disabled={isSlicing}
+                      value={fuzzySkin ? (fuzzySkinMode === 'none' ? 'external' : fuzzySkinMode) : 'none'}
+                      onChange={(e) => {
+                        const v = e.target.value as 'none' | 'external' | 'all' | 'allwalls';
+                        if (v === 'none') {
+                          onChangeFuzzySkin(false);
+                        } else {
+                          onChangeFuzzySkin(true);
+                          onChangeFuzzySkinMode?.(v);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="none">{t.specialSettings.fuzzyNone}</option>
+                      <option value="external">{t.specialSettings.fuzzyExternal}</option>
+                      <option value="all">{t.specialSettings.fuzzyAll}</option>
+                      <option value="allwalls">{t.specialSettings.fuzzyAllWalls}</option>
+                    </select>
+                  </label>
+                )}
+                {fuzzySkin && onChangeFuzzySkinThickness && onChangeFuzzySkinPointDistance && (
+                  <>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-slate-400">{t.specialSettings.fuzzyThickness}</span>
+                      <input
+                        type="number"
+                        min={0.05}
+                        max={1.0}
+                        step={0.05}
+                        disabled={isSlicing}
+                        value={fuzzySkinThickness}
+                        onChange={(e) =>
+                          onChangeFuzzySkinThickness(
+                            Math.max(0.05, Math.min(1.0, Number(e.target.value) || 0.25)),
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-cyan-200 disabled:opacity-40"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="text-[10px] text-slate-400">{t.specialSettings.fuzzyPointDistance}</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        max={2.0}
+                        step={0.05}
+                        disabled={isSlicing}
+                        value={fuzzySkinPointDistance}
+                        onChange={(e) =>
+                          onChangeFuzzySkinPointDistance(
+                            Math.max(0.1, Math.min(2.0, Number(e.target.value) || 0.4)),
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-cyan-200 disabled:opacity-40"
+                      />
+                    </label>
+                  </>
+                )}
+                {onChangeSlicingMode && (
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-400">{t.specialSettings.slicingMode}</span>
+                    <select
+                      disabled={isSlicing}
+                      value={slicingMode}
+                      onChange={(e) =>
+                        onChangeSlicingMode(e.target.value as 'regular' | 'even_odd' | 'close_holes')
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="regular">{t.specialSettings.slicingRegular}</option>
+                      <option value="even_odd">{t.specialSettings.slicingEvenOdd}</option>
+                      <option value="close_holes">{t.specialSettings.slicingCloseHoles}</option>
+                    </select>
+                  </label>
+                )}
+                {onChangePrintSequence && (
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-400">{t.specialSettings.printSequence}</span>
+                    <select
+                      disabled={isSlicing}
+                      value={printSequence}
+                      onChange={(e) =>
+                        onChangePrintSequence(e.target.value as 'by layer' | 'by object')
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="by layer">{t.specialSettings.seqByLayer}</option>
+                      <option value="by object">{t.specialSettings.seqByObject}</option>
+                    </select>
+                  </label>
+                )}
+                {onChangePrintOrder && (
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-400">{t.specialSettings.printOrder}</span>
+                    <select
+                      disabled={isSlicing}
+                      value={printOrder}
+                      onChange={(e) =>
+                        onChangePrintOrder(e.target.value as 'default' | 'as_obj_list')
+                      }
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-40"
+                    >
+                      <option value="default">{t.specialSettings.orderDefault}</option>
+                      <option value="as_obj_list">{t.specialSettings.orderAsObjList}</option>
+                    </select>
+                  </label>
+                )}
+                {onChangeSpiralMode && (
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-800 bg-slate-900/80 px-2 py-1">
+                    <span className="text-[11px] text-slate-200">{t.specialSettings.spiralVase}</span>
+                    <input
+                      type="checkbox"
+                      disabled={isSlicing}
+                      checked={spiralMode}
+                      onChange={(e) => onChangeSpiralMode(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-cyan-500 disabled:opacity-40"
+                    />
+                  </label>
+                )}
               </div>
             </div>
           )}

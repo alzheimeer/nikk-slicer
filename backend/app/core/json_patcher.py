@@ -270,11 +270,11 @@ def _apply_ai_quality_overrides(
         process_data["support_interface_top_layers"] = str(eff_top_layers)
         process_data["support_interface_bottom_layers"] = str(eff_bot_layers)
         process_data["support_interface_pattern"] = eff_pat
-        process_data["support_interface_spacing"] = _fmt_num(eff_spacing, 2)
+        process_data["support_interface_spacing"] = _fmt(eff_spacing, 2)
         process_data["support_threshold_angle"] = str(eff_angle)
-        process_data["support_top_z_distance"] = _fmt_num(eff_top_z, 2)
-        process_data["support_bottom_z_distance"] = _fmt_num(eff_bot_z, 2)
-        process_data["support_object_xy_distance"] = _fmt_num(eff_xy, 2)
+        process_data["support_top_z_distance"] = _fmt(eff_top_z, 2)
+        process_data["support_bottom_z_distance"] = _fmt(eff_bot_z, 2)
+        process_data["support_object_xy_distance"] = _fmt(eff_xy, 2)
         process_data["bridge_speed"] = str(eff_bridge)
         for f_path in filament_jsons:
             try:
@@ -301,15 +301,15 @@ def _apply_ai_quality_overrides(
         process_data["flush_multiplier"] = f"{max(cur_fm, 1.20):.2f}"
         if str(process_data.get("enable_prime_tower", "0")) == "1":
             try:
-                cur_pv = float(str(process_data.get("prime_volume", "20") or "20"))
+                cur_pv = float(str(process_data.get("prime_volume", "5") or "5"))
             except ValueError:
-                cur_pv = 20.0
-            process_data["prime_volume"] = _fmt(min(cur_pv, 22.0), 0)
+                cur_pv = 5.0
+            process_data["prime_volume"] = _fmt(min(cur_pv, 8.0), 0)
             try:
-                cur_pw = float(str(process_data.get("prime_tower_width", "24") or "24"))
+                cur_pw = float(str(process_data.get("prime_tower_width", "10") or "10"))
             except ValueError:
-                cur_pw = 24.0
-            process_data["prime_tower_width"] = _fmt(min(cur_pw, 25.0), 1)
+                cur_pw = 10.0
+            process_data["prime_tower_width"] = _fmt(min(cur_pw, 14.0), 1)
 
 
 def _validate_and_normalize_process_data(process_data: dict[str, Any]) -> None:
@@ -485,6 +485,7 @@ def _apply_anti_stringing_and_tower_positioning(
         process_data["travel_speed"] = "280"
 
     if is_multicolor:
+        is_independent_multi = profile_id == "creator5_pro"
         if str(process_data.get("enable_prime_tower", "0")) == "1":
             process_data["ooze_prevention"] = "1"
         # Nunca purgar filamento oscuro dentro del relleno de piezas claras (evita manchas/sangrado en blanco)
@@ -495,6 +496,7 @@ def _apply_anti_stringing_and_tower_positioning(
         for f_idx, f_path in enumerate(filament_jsons):
             try:
                 f_data = _load_json(f_path)
+                changed_fil = False
                 slot_mat = (
                     request.extruders_config[f_idx].material
                     if (request.extruders_config and f_idx < len(request.extruders_config))
@@ -506,22 +508,33 @@ def _apply_anti_stringing_and_tower_positioning(
                     if isinstance(raw_t, list) and raw_t:
                         cur_t = int(float(raw_t[0]))
                         f_data["nozzle_temperature"] = [str(max(225, cur_t - 5))]
-                    f_data["filament_minimal_purge_on_wipe_tower"] = ["45"]
+                    f_data["filament_minimal_purge_on_wipe_tower"] = ["5"] if is_independent_multi else ["20"]
                     f_data["retraction_length"] = ["1.2"]
                     f_data["wipe"] = ["1"]
                     f_data["wipe_distance"] = ["2.5"]
                     f_data["retract_before_wipe"] = ["70%"]
                     f_data["z_hop"] = ["0.6"]
+                    changed_fil = True
+                elif is_independent_multi and str(process_data.get("enable_prime_tower", "0")) == "1":
+                    try:
+                        cur_min_p = float((f_data.get("filament_minimal_purge_on_wipe_tower") or ["15"])[0])
+                    except (TypeError, ValueError, IndexError):
+                        cur_min_p = 15.0
+                    if cur_min_p > 5.0:
+                        f_data["filament_minimal_purge_on_wipe_tower"] = ["5"]
+                        changed_fil = True
+                if changed_fil:
                     _save_json(f_path, f_data)
             except Exception:
                 pass
-        try:
-            cur_fm = float(str(process_data.get("flush_multiplier", "1.0") or "1.0"))
-        except ValueError:
-            cur_fm = 1.0
-        target_fm = 1.8 if has_petg else 1.5
-        if cur_fm < target_fm:
-            process_data["flush_multiplier"] = f"{target_fm:.2f}"
+        if not is_independent_multi:
+            try:
+                cur_fm = float(str(process_data.get("flush_multiplier", "1.0") or "1.0"))
+            except ValueError:
+                cur_fm = 1.0
+            target_fm = 1.8 if has_petg else 1.5
+            if cur_fm < target_fm:
+                process_data["flush_multiplier"] = f"{target_fm:.2f}"
 
     if process_data.get("enable_prime_tower") == "1":
         printer = get_printer_config(request.printer_id)
@@ -581,9 +594,9 @@ def _apply_prime_tower_anti_detachment(
 
     if max_z_mm > 85.0:
         # Solo activar refuerzo/expansión de base en torres altas (Z > 85 mm)
-        process_data["prime_tower_brim_width"] = _fmt(max(cur_brim_w, 8.0), 1)
-        process_data["prime_tower_width"] = _fmt(max(cur_tower_w, 32.0), 1)
-        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 18.0), 22.0), 0)
+        process_data["prime_tower_brim_width"] = _fmt(max(cur_brim_w, 6.0), 1)
+        process_data["prime_tower_width"] = _fmt(max(cur_tower_w, 18.0), 1)
+        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 5.0), 8.0), 0)
         try:
             cur_cone = float(str(process_data.get("wipe_tower_cone_angle", "0")).strip() or "0")
         except ValueError:
@@ -594,17 +607,21 @@ def _apply_prime_tower_anti_detachment(
         process_data["wipe_tower_extra_rib_length"] = "8"
         process_data["wipe_tower_fillet_wall"] = "1"
     else:
-        # Torre compacta estilo Flash Studio (solo cebado de presión, sin aletas salientes)
-        compact_w = 24.0 if cur_tower_w <= 0.0 else min(max(cur_tower_w, 22.0), 25.0)
-        compact_brim = 3.5 if cur_brim_w <= 0.0 else min(cur_brim_w, 4.5)
+        # Torre compacta estilo Flash Studio (10 mm ancho, 5 mm³ volumen, Rectángulo, 165% gap, sin refuerzos)
+        compact_w = 10.0 if cur_tower_w <= 0.0 else min(max(cur_tower_w, 10.0), 14.0)
+        compact_brim = 2.5 if cur_brim_w <= 0.0 else min(cur_brim_w, 3.0)
         process_data["prime_tower_width"] = _fmt(compact_w, 1)
         process_data["prime_tower_brim_width"] = _fmt(compact_brim, 1)
-        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 15.0), 22.0), 0)
+        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 5.0), 8.0), 0)
         process_data["wipe_tower_cone_angle"] = "0"
         process_data["wipe_tower_rib_width"] = "0"
         process_data["prime_tower_rib_width"] = "0"
         process_data["wipe_tower_extra_rib_length"] = "0"
         process_data["wipe_tower_fillet_wall"] = "0"
+        process_data["wipe_tower_wall_type"] = "rectangle"
+        process_data["prime_tower_infill_gap"] = "165%"
+        process_data["prime_tower_skip_points"] = "1"
+        process_data["prime_tower_enable_framework"] = "0"
 
     if "wipe_tower_bridging" not in process_data:
         process_data["wipe_tower_bridging"] = "10"
@@ -742,7 +759,7 @@ def patch_profiles_for_job(
                 active_slot_indices = {0, 1, 2, 3}
         else:
             active_slot_indices = {request.model_extruder}
-        if request.supports:
+        if request.supports and request.support_extruder >= 0:
             active_slot_indices.add(request.support_extruder)
         for zr in request.z_color_ranges:
             active_slot_indices.add(zr.extruder_index)
@@ -917,7 +934,7 @@ def patch_profiles_for_job(
 
         has_multi_sources = (
             multimaterial_3mf
-            or (request.supports and request.support_extruder != request.model_extruder)
+            or (request.supports and request.support_extruder >= 0 and request.support_extruder != request.model_extruder)
             or len(request.z_color_ranges) > 0
         )
         if request.enable_prime_tower is not None:
@@ -930,21 +947,26 @@ def patch_profiles_for_job(
             # Modo 'auto': desactivada por defecto en 4 cabezales independientes salvo contraste explícito
             use_tower = False
 
+        machine_data["purge_in_prime_tower"] = "0"
         process_data["enable_prime_tower"] = "1" if use_tower else "0"
         process_data["flush_into_infill"] = "0"
         process_data["flush_into_objects"] = "0"
         if use_tower:
             max_z_est = float(model_dimensions_mm[2]) if (model_dimensions_mm and len(model_dimensions_mm) >= 3) else 0.0
             if max_z_est > 85.0:
-                process_data["prime_tower_width"] = "32"
-                process_data["prime_volume"] = "20"
-                process_data["prime_tower_brim_width"] = "8"
+                process_data["prime_tower_width"] = "18"
+                process_data["prime_volume"] = "8"
+                process_data["prime_tower_brim_width"] = "6"
             else:
-                process_data["prime_tower_width"] = "24"
-                process_data["prime_volume"] = "20"
-                process_data["prime_tower_brim_width"] = "3.5"
+                process_data["prime_tower_width"] = "10"
+                process_data["prime_volume"] = "5"
+                process_data["prime_tower_brim_width"] = "2.5"
+            process_data["wipe_tower_wall_type"] = "rectangle"
+            process_data["prime_tower_infill_gap"] = "165%"
+            process_data["prime_tower_skip_points"] = "1"
+            process_data["prime_tower_enable_framework"] = "0"
 
-        sup_fil = str(request.support_extruder + 1)
+        sup_fil = "0" if request.support_extruder < 0 else str(request.support_extruder + 1)
         process_data["support_filament"] = sup_fil
         process_data["support_interface_filament"] = sup_fil
 
@@ -1070,10 +1092,26 @@ def patch_profiles_for_job(
     if request.ai_strategy_label and "estructural" in request.ai_strategy_label.lower():
         process_data["wall_loops"] = "4"
     if request.fuzzy_skin:
-        process_data["fuzzy_skin"] = "outside"
+        eff_fuzzy = (
+            request.fuzzy_skin_mode
+            if getattr(request, "fuzzy_skin_mode", "external") in ("external", "all", "allwalls")
+            else "external"
+        )
+        process_data["fuzzy_skin"] = eff_fuzzy
         process_data["fuzzy_skin_first_layer"] = "0"
         process_data["fuzzy_skin_thickness"] = f"{float(request.fuzzy_skin_thickness):.2f}"
         process_data["fuzzy_skin_point_distance"] = f"{float(request.fuzzy_skin_point_distance):.2f}"
+    else:
+        process_data["fuzzy_skin"] = "none"
+
+    process_data["slicing_mode"] = str(getattr(request, "slicing_mode", "regular") or "regular")
+    process_data["print_sequence"] = str(getattr(request, "print_sequence", "by layer") or "by layer")
+    process_data["print_order"] = str(getattr(request, "print_order", "default") or "default")
+    if getattr(request, "spiral_mode", False):
+        process_data["spiral_mode"] = "1"
+        process_data["enable_prime_tower"] = "0"
+    else:
+        process_data["spiral_mode"] = "0"
 
     # 4. Aceleraciones, blindaje en capas extremas y seguro matemático de caudal volumétrico
     machine_limits = get_machine_thermal_kinematic_limits(request.printer_id)
@@ -1173,7 +1211,7 @@ def patch_profiles_for_job(
             is_multicolor
             or multimaterial_3mf
             or len(request.z_color_ranges) > 0
-            or (request.supports and request.support_extruder != request.model_extruder)
+            or (request.supports and request.support_extruder >= 0 and request.support_extruder != request.model_extruder)
         ),
     )
     _apply_ai_quality_overrides(process_data, machine_data, filament_jsons, request)

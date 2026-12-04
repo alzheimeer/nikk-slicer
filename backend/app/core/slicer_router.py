@@ -264,7 +264,7 @@ def apply_multiextruder_and_z_painting(
             out.append(ln)
             target_tool = (
                 request.support_extruder
-                if (is_sup and request.supports)
+                if (is_sup and request.supports and request.support_extruder >= 0)
                 else _extruder_for_z(cur_z, request)
             )
             switch_to(target_tool)
@@ -376,7 +376,7 @@ def apply_creator5_pro_chamber_gcode(
             used_indices = {max(0, min(3, int(ext) - 1)) for ext in request.part_extruder_map.values()}
         else:
             used_indices = {request.model_extruder}
-        if request.supports:
+        if request.supports and request.support_extruder >= 0:
             used_indices.add(request.support_extruder)
         for zr in request.z_color_ranges:
             used_indices.add(zr.extruder_index)

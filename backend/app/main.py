@@ -1214,8 +1214,13 @@ def _filter_and_normalize_active_plate(req: SliceRequest, printer: PrinterConfig
                     "adhesion_type": prof.adhesion_type,
                     "brim_width_mm": prof.brim_width_mm,
                     "fuzzy_skin": prof.fuzzy_skin,
+                    "fuzzy_skin_mode": prof.fuzzy_skin_mode,
                     "fuzzy_skin_thickness": prof.fuzzy_skin_thickness,
                     "fuzzy_skin_point_distance": prof.fuzzy_skin_point_distance,
+                    "slicing_mode": prof.slicing_mode,
+                    "print_sequence": prof.print_sequence,
+                    "print_order": prof.print_order,
+                    "spiral_mode": prof.spiral_mode,
                     "auto_leveling": prof.auto_leveling,
                     "enable_timelapse": prof.enable_timelapse,
                 }
@@ -1846,8 +1851,13 @@ async def slice_endpoint(
     flow_ratio_override: float | None = Form(None),
     infill_density_override: int | None = Form(None),
     fuzzy_skin: bool = Form(False),
+    fuzzy_skin_mode: str = Form("external"),
     fuzzy_skin_thickness: float = Form(0.25),
     fuzzy_skin_point_distance: float = Form(0.4),
+    slicing_mode: str = Form("regular"),
+    print_sequence: str = Form("by layer"),
+    print_order: str = Form("default"),
+    spiral_mode: bool = Form(False),
     ai_strategy_label: str | None = Form(None),
     model_filename: str | None = Form(None),
     prime_tower_mode: str = Form("auto"),
@@ -1872,7 +1882,7 @@ async def slice_endpoint(
     plates_json: str | None = Form(None),
     extruders_config_json: str | None = Form(None),
     model_extruder: int = Form(0),
-    support_extruder: int = Form(0),
+    support_extruder: int = Form(-1),
     z_color_ranges_json: str | None = Form(None),
     part_extruder_map_json: str | None = Form(None),
     layer_pauses_json: str | None = Form(None),
@@ -2012,8 +2022,13 @@ async def slice_endpoint(
             flow_ratio_override=flow_ratio_override,
             infill_density_override=infill_density_override,
             fuzzy_skin=fuzzy_skin,
+            fuzzy_skin_mode=fuzzy_skin_mode if fuzzy_skin_mode in ("none", "external", "all", "allwalls") else "external",  # type: ignore[arg-type]
             fuzzy_skin_thickness=fuzzy_skin_thickness,
             fuzzy_skin_point_distance=fuzzy_skin_point_distance,
+            slicing_mode=slicing_mode if slicing_mode in ("regular", "even_odd", "close_holes") else "regular",  # type: ignore[arg-type]
+            print_sequence=print_sequence if print_sequence in ("by layer", "by object") else "by layer",  # type: ignore[arg-type]
+            print_order=print_order if print_order in ("default", "as_obj_list") else "default",  # type: ignore[arg-type]
+            spiral_mode=spiral_mode,
             ai_strategy_label=ai_strategy_label,
             model_filename=model_filename,
             prime_tower_mode=prime_tower_mode if prime_tower_mode in ("auto", "off", "ultra_save") else "auto",  # type: ignore[arg-type]
