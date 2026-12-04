@@ -816,7 +816,7 @@ def patch_profiles_for_job(
             ]
             slot_data["filament_is_support"] = ["1" if is_support_mat else "0"]
             slot_data["idle_temperature"] = ["155" if eff_slot_mat in ("petg", "abs") else "140"]
-            slot_data["activate_chamber_temp_control"] = ["1"]
+            slot_data["activate_chamber_temp_control"] = ["0"]
             slot_data["chamber_temperature"] = [str(chamber_cfg["target_temp"])]
             if request.lithophane_mode:
                 slot_data["fan_min_speed"] = ["85"]
