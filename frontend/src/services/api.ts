@@ -459,6 +459,11 @@ export interface SlicedProfileSnapshot {
     infill_line_width?: number;
     support_line_width?: number;
     wall_generator: string;
+    min_wall_width?: string;
+    min_feature_size?: string;
+    precise_wall?: boolean;
+    only_one_wall_top?: boolean;
+    slow_down_for_layer_cooling?: boolean;
     seam_position: string;
     ironing_type: string;
     top_surface_pattern: string;
@@ -486,6 +491,15 @@ export interface SlicedProfileSnapshot {
     travel_speed: number;
     max_volumetric_speed_qmax: number;
     acceleration_print: number;
+    retraction_length?: number;
+    retraction_speed?: number;
+    deretraction_speed?: number;
+    z_hop?: string;
+    wipe?: boolean;
+    wipe_distance?: number;
+    ooze_prevention?: boolean;
+    standby_temperature_delta?: number;
+    preheat_time?: number;
   };
   support: {
     enable_support: boolean;
@@ -494,6 +508,11 @@ export interface SlicedProfileSnapshot {
   active_plate_id?: string;
   plates?: PlateItem[];
     support_threshold_angle: number;
+    support_on_build_plate_only?: boolean;
+    support_remove_small_overhang?: boolean;
+    support_expansion?: number;
+    support_base_pattern?: string;
+    support_base_pattern_spacing?: number;
     support_top_z_distance: number;
     support_bottom_z_distance: number;
     support_object_xy_distance: number;
@@ -501,6 +520,18 @@ export interface SlicedProfileSnapshot {
     support_interface_bottom_layers?: number;
     support_interface_spacing: number;
     support_interface_pattern: string;
+    bridge_no_support?: boolean;
+    support_interface_ironing?: boolean;
+    support_interface_ironing_pattern?: string;
+    support_interface_ironing_flow?: string;
+    support_interface_ironing_spacing?: number;
+    tree_support_tip_diameter?: number;
+    tree_support_branch_distance?: number;
+    tree_support_branch_density?: string;
+    tree_support_branch_diameter?: number;
+    tree_support_branch_diameter_angle?: number;
+    tree_support_branch_angle?: number;
+    tree_support_preferred_branch_angle?: number;
     per_object_overrides?: Array<{
       name: string;
       enable_support?: 'inherit' | boolean;
@@ -511,14 +542,23 @@ export interface SlicedProfileSnapshot {
     active_tools: string[];
     tool_mapping: Record<string, number>;
     enable_prime_tower: boolean;
+    prime_tower_skip_points?: boolean;
+    enable_prime_tower_interface?: boolean;
     flush_into_infill?: boolean;
+    flush_into_support?: boolean;
     prime_volume?: number;
     prime_tower_width: number;
     prime_tower_brim_width?: number;
+    prime_tower_infill_gap?: string;
+    wipe_tower_wall_type?: string;
     wipe_tower_cone_angle?: number;
     prime_tower_rib_width?: number;
     prime_tower_anti_detachment?: boolean;
     flush_volumes: unknown;
+    wall_filament?: number;
+    sparse_infill_filament?: number;
+    solid_infill_filament?: number;
+    support_filament?: number;
     support_interface_filament: number;
     z_color_changes: ZColorRange[];
   };
@@ -1276,6 +1316,10 @@ export interface OrientationOption {
   is_recommended: boolean;
   quaternion?: number[] | null;
   per_object_rotations?: Record<string, OrientationRotation>;
+  visible_face_support_pct?: number;
+  aesthetic_status?: 'protected' | 'caution' | 'exposed';
+  aesthetic_badge?: string | null;
+  bed_stability_score?: number;
 }
 
 export interface AIOrientationsResponse {
@@ -1285,6 +1329,8 @@ export interface AIOrientationsResponse {
   multicolor_parts_count: number;
   hero_face_detected?: boolean;
   hero_face_normal?: number[] | null;
+  object_category?: string;
+  semantic_summary?: string | null;
   ai_provider: 'GEMINI_API' | 'DEEPSEEK_API' | 'HEURISTICA_LOCAL';
   recommended_id: string;
   target_object_id?: string | null;

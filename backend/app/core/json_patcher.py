@@ -288,6 +288,7 @@ def _apply_ai_quality_overrides(
     if "high_contrast_purge" in raw:
         process_data["avoid_crossing_perimeters"] = "1"
         process_data["flush_into_infill"] = "0"
+        process_data["flush_into_support"] = "1"
         process_data["flush_into_objects"] = "0"
         slot_colors = [
             str(getattr(s, "color", "") or "")
@@ -301,15 +302,15 @@ def _apply_ai_quality_overrides(
         process_data["flush_multiplier"] = f"{max(cur_fm, 1.20):.2f}"
         if str(process_data.get("enable_prime_tower", "0")) == "1":
             try:
-                cur_pv = float(str(process_data.get("prime_volume", "5") or "5"))
+                cur_pv = float(str(process_data.get("prime_volume", "30") or "30"))
             except ValueError:
-                cur_pv = 5.0
-            process_data["prime_volume"] = _fmt(min(cur_pv, 8.0), 0)
+                cur_pv = 30.0
+            process_data["prime_volume"] = _fmt(max(cur_pv, 30.0), 0)
             try:
-                cur_pw = float(str(process_data.get("prime_tower_width", "10") or "10"))
+                cur_pw = float(str(process_data.get("prime_tower_width", "35") or "35"))
             except ValueError:
-                cur_pw = 10.0
-            process_data["prime_tower_width"] = _fmt(min(cur_pw, 14.0), 1)
+                cur_pw = 35.0
+            process_data["prime_tower_width"] = _fmt(max(cur_pw, 35.0), 1)
 
 
 def _validate_and_normalize_process_data(process_data: dict[str, Any]) -> None:
@@ -480,16 +481,23 @@ def _apply_anti_stringing_and_tower_positioning(
     is_multicolor: bool,
     model_dimensions_mm: tuple[float, float, float] | None,
 ) -> None:
-    """Optimiza viajes rápidos, moderación térmica en PETG multicolor y posición cercana de torre de purga."""
-    if profile_id in ("creator5_pro", "flsun_v400", "flsun_t1_pro"):
-        process_data["travel_speed"] = "280"
+    """Optimiza viajes rápidos, anti-pelillos en PETG (estilo Flash Studio / Creator 5 Pro) y posición de torre."""
+    if profile_id == "creator5_pro":
+        process_data["travel_speed"] = "500"
+    elif profile_id in ("flsun_v400", "flsun_t1_pro"):
+        process_data["travel_speed"] = "320"
 
     if is_multicolor:
         is_independent_multi = profile_id == "creator5_pro"
         if str(process_data.get("enable_prime_tower", "0")) == "1":
             process_data["ooze_prevention"] = "1"
-        # Nunca purgar filamento oscuro dentro del relleno de piezas claras (evita manchas/sangrado en blanco)
+            if is_independent_multi:
+                process_data["standby_temperature_delta"] = "-100"
+                process_data["preheat_time"] = "20"
+                process_data["preheat_steps"] = "1"
+        # Nunca purgar filamento oscuro dentro del relleno (evita manchas); sí purgar en soportes
         process_data["flush_into_infill"] = "0"
+        process_data["flush_into_support"] = "1"
         process_data["flush_into_objects"] = "0"
         process_data["avoid_crossing_perimeters"] = "1"
         has_petg = False
@@ -504,25 +512,41 @@ def _apply_anti_stringing_and_tower_positioning(
                 )
                 if slot_mat == "petg":
                     has_petg = True
-                    raw_t = f_data.get("nozzle_temperature")
-                    if isinstance(raw_t, list) and raw_t:
-                        cur_t = int(float(raw_t[0]))
-                        f_data["nozzle_temperature"] = [str(max(225, cur_t - 5))]
-                    f_data["filament_minimal_purge_on_wipe_tower"] = ["5"] if is_independent_multi else ["20"]
-                    f_data["retraction_length"] = ["1.2"]
-                    f_data["wipe"] = ["1"]
-                    f_data["wipe_distance"] = ["2.5"]
-                    f_data["retract_before_wipe"] = ["70%"]
-                    f_data["z_hop"] = ["0.6"]
+                    if is_independent_multi:
+                        # Valores exactos Flash Studio / Orca-Flashforge para Creator 5 Pro + PETG
+                        f_data["retraction_length"] = ["0.8"]
+                        f_data["retract_length_toolchange"] = ["2"]
+                        f_data["retraction_speed"] = ["30"]
+                        f_data["deretraction_speed"] = ["30"]
+                        f_data["z_hop"] = ["0.4"]
+                        f_data["z_hop_types"] = ["Auto Lift"]
+                        f_data["wipe"] = ["1"]
+                        f_data["wipe_distance"] = ["2"]
+                        f_data["retract_before_wipe"] = ["100%"]
+                        f_data["retract_when_changing_layer"] = ["1"]
+                        f_data["fan_min_speed"] = ["40"]
+                        f_data["fan_max_speed"] = ["70"]
+                        f_data["overhang_fan_speed"] = ["90"]
+                        f_data["overhang_fan_threshold"] = ["10%"]
+                        f_data["slow_down_for_layer_cooling"] = ["1"]
+                        f_data["slow_down_layer_time"] = ["8"]
+                        f_data["slow_down_min_speed"] = ["15"]
+                        f_data["filament_minimal_purge_on_wipe_tower"] = ["30"]
+                    else:
+                        raw_t = f_data.get("nozzle_temperature")
+                        if isinstance(raw_t, list) and raw_t:
+                            cur_t = int(float(raw_t[0]))
+                            f_data["nozzle_temperature"] = [str(max(225, cur_t - 5))]
+                        f_data["filament_minimal_purge_on_wipe_tower"] = ["20"]
+                        f_data["retraction_length"] = ["1.0"]
+                        f_data["wipe"] = ["1"]
+                        f_data["wipe_distance"] = ["2.0"]
+                        f_data["retract_before_wipe"] = ["70%"]
+                        f_data["z_hop"] = ["0.4"]
                     changed_fil = True
                 elif is_independent_multi and str(process_data.get("enable_prime_tower", "0")) == "1":
-                    try:
-                        cur_min_p = float((f_data.get("filament_minimal_purge_on_wipe_tower") or ["15"])[0])
-                    except (TypeError, ValueError, IndexError):
-                        cur_min_p = 15.0
-                    if cur_min_p > 5.0:
-                        f_data["filament_minimal_purge_on_wipe_tower"] = ["5"]
-                        changed_fil = True
+                    f_data["filament_minimal_purge_on_wipe_tower"] = ["30"]
+                    changed_fil = True
                 if changed_fil:
                     _save_json(f_path, f_data)
             except Exception:
@@ -593,27 +617,28 @@ def _apply_prime_tower_anti_detachment(
         cur_prime_vol = 20.0
 
     if max_z_mm > 85.0:
-        # Solo activar refuerzo/expansión de base en torres altas (Z > 85 mm)
         process_data["prime_tower_brim_width"] = _fmt(max(cur_brim_w, 6.0), 1)
-        process_data["prime_tower_width"] = _fmt(max(cur_tower_w, 18.0), 1)
-        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 5.0), 8.0), 0)
+        process_data["prime_tower_width"] = _fmt(max(cur_tower_w, 35.0), 1)
+        process_data["prime_volume"] = _fmt(max(cur_prime_vol, 30.0), 0)
         try:
-            cur_cone = float(str(process_data.get("wipe_tower_cone_angle", "0")).strip() or "0")
+            cur_cone = float(str(process_data.get("wipe_tower_cone_angle", "12")).strip() or "12")
         except ValueError:
-            cur_cone = 0.0
-        process_data["wipe_tower_cone_angle"] = _fmt(max(cur_cone, 10.0), 0)
+            cur_cone = 12.0
+        process_data["wipe_tower_cone_angle"] = _fmt(max(cur_cone, 12.0), 0)
         process_data["wipe_tower_rib_width"] = "6.0"
         process_data["prime_tower_rib_width"] = "6.0"
         process_data["wipe_tower_extra_rib_length"] = "8"
         process_data["wipe_tower_fillet_wall"] = "1"
     else:
-        # Torre compacta estilo Flash Studio (10 mm ancho, 5 mm³ volumen, Rectángulo, 165% gap, sin refuerzos)
-        compact_w = 10.0 if cur_tower_w <= 0.0 else min(max(cur_tower_w, 10.0), 14.0)
-        compact_brim = 2.5 if cur_brim_w <= 0.0 else min(cur_brim_w, 3.0)
-        process_data["prime_tower_width"] = _fmt(compact_w, 1)
-        process_data["prime_tower_brim_width"] = _fmt(compact_brim, 1)
-        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 5.0), 8.0), 0)
-        process_data["wipe_tower_cone_angle"] = "0"
+        # Torre estable estilo Flash Studio (35 mm ancho, 30 mm³ volumen, ángulo cono 12°, Rectángulo, 165% gap)
+        target_w = max(cur_tower_w, 35.0)
+        process_data["prime_tower_width"] = _fmt(target_w, 1)
+        if str(process_data.get("prime_tower_brim_width", "")).strip() == "-1":
+            process_data["prime_tower_brim_width"] = "-1"
+        else:
+            process_data["prime_tower_brim_width"] = _fmt(cur_brim_w if cur_brim_w > 0 else -1.0, 1)
+        process_data["prime_volume"] = _fmt(max(cur_prime_vol, 30.0), 0)
+        process_data["wipe_tower_cone_angle"] = "12"
         process_data["wipe_tower_rib_width"] = "0"
         process_data["prime_tower_rib_width"] = "0"
         process_data["wipe_tower_extra_rib_length"] = "0"
@@ -950,20 +975,18 @@ def patch_profiles_for_job(
         machine_data["purge_in_prime_tower"] = "0"
         process_data["enable_prime_tower"] = "1" if use_tower else "0"
         process_data["flush_into_infill"] = "0"
+        process_data["flush_into_support"] = "1"
         process_data["flush_into_objects"] = "0"
         if use_tower:
-            max_z_est = float(model_dimensions_mm[2]) if (model_dimensions_mm and len(model_dimensions_mm) >= 3) else 0.0
-            if max_z_est > 85.0:
-                process_data["prime_tower_width"] = "18"
-                process_data["prime_volume"] = "8"
-                process_data["prime_tower_brim_width"] = "6"
-            else:
-                process_data["prime_tower_width"] = "10"
-                process_data["prime_volume"] = "5"
-                process_data["prime_tower_brim_width"] = "2.5"
+            process_data["prime_tower_width"] = "35"
+            process_data["prime_volume"] = "30"
+            process_data["prime_tower_brim_width"] = "-1"
             process_data["wipe_tower_wall_type"] = "rectangle"
             process_data["prime_tower_infill_gap"] = "165%"
             process_data["prime_tower_skip_points"] = "1"
+            process_data["enable_prime_tower_interface"] = "1"
+            process_data["wipe_tower_cone_angle"] = "12"
+            process_data["wipe_tower_max_purge_speed"] = "90"
             process_data["prime_tower_enable_framework"] = "0"
 
         sup_fil = "0" if request.support_extruder < 0 else str(request.support_extruder + 1)
@@ -1027,11 +1050,21 @@ def patch_profiles_for_job(
         )
         mat_sup_low = str(getattr(request, "material", "pla") or "pla").strip().lower()
         sup_bot_z = 0.25 if mat_sup_low in ("petg", "tpu") else (0.22 if mat_sup_low in ("abs", "asa") else 0.20)
+        if profile_id == "creator5_pro" and request.support_z_distance is None and mat_sup_low == "petg":
+            z_dist = 0.28
         sup_top_layers = "2" if mat_sup_low == "tpu" else "3"
         sup_bot_layers = "2"
-        sup_spacing = "0.25" if mat_sup_low == "tpu" else "0.15"
+        sup_spacing = "0.25" if mat_sup_low == "tpu" else ("0" if profile_id == "creator5_pro" else "0.15")
         sup_angle = "42" if mat_sup_low == "petg" else ("50" if mat_sup_low == "tpu" else "45")
-        sup_pattern = "concentric" if (str(getattr(request, "support_style", "") or "").lower() == "organic" or str(base_sup_type).startswith("tree")) else "rectilinear"
+        sup_pattern = (
+            "rectilinear"
+            if profile_id == "creator5_pro"
+            else (
+                "concentric"
+                if (str(getattr(request, "support_style", "") or "").lower() == "organic" or str(base_sup_type).startswith("tree"))
+                else "rectilinear"
+            )
+        )
         process_data["support_top_z_distance"] = f"{z_dist:.2f}"
         process_data["support_bottom_z_distance"] = f"{sup_bot_z:.2f}"
         process_data["support_object_xy_distance"] = f"{xy_dist:.2f}"
@@ -1040,6 +1073,20 @@ def patch_profiles_for_job(
         process_data["support_interface_spacing"] = sup_spacing
         process_data["support_interface_pattern"] = sup_pattern
         process_data["support_threshold_angle"] = sup_angle
+        process_data["support_base_pattern"] = "rectilinear" if profile_id == "creator5_pro" else str(process_data.get("support_base_pattern", "default"))
+        process_data["support_base_pattern_spacing"] = "1.5" if profile_id == "creator5_pro" else str(process_data.get("support_base_pattern_spacing", "2.5"))
+        process_data["support_remove_small_overhang"] = "1"
+        process_data.setdefault("support_expansion", "0")
+        if profile_id == "creator5_pro":
+            process_data["bridge_no_support"] = "0"
+        if str(base_sup_type).startswith("tree"):
+            process_data.setdefault("tree_support_tip_diameter", "0.8")
+            process_data.setdefault("tree_support_branch_distance", "1")
+            process_data.setdefault("tree_support_branch_density", "30%")
+            process_data.setdefault("tree_support_branch_diameter", "2")
+            process_data.setdefault("tree_support_branch_diameter_angle", "5")
+            process_data.setdefault("tree_support_branch_angle", "45" if profile_id == "creator5_pro" else "40")
+            process_data.setdefault("tree_support_preferred_branch_angle", "25")
     else:
         process_data["enable_support"] = "0"
 
@@ -1120,10 +1167,23 @@ def patch_profiles_for_job(
 
     eff_lh = float(process_data.get("layer_height", "0.20") or 0.20)
     if eff_lh <= 0.12:
-        # Capas ultra finas (0.08 / 0.12 mm): primera capa segura >= 0.16 mm y menor aceleración anti-ringing
+        # Capas ultra finas (0.08 / 0.12 mm): Arachne + pared exterior 0.40 mm para nitidez de rostro
         cur_init = float(process_data.get("initial_layer_print_height", "0.20") or 0.20)
-        process_data["initial_layer_print_height"] = f"{max(0.16, min(0.20, cur_init)):.2f}"
-        outer_accel = max(800, int(round(outer_accel * 0.65)))
+        process_data["initial_layer_print_height"] = f"{max(0.16, min(0.25, cur_init)):.2f}"
+        if profile_id == "creator5_pro":
+            process_data["wall_generator"] = "arachne"
+            process_data["outer_wall_line_width"] = "0.40"
+            process_data["min_wall_width"] = "70%"
+            process_data["min_feature_size"] = "20%"
+            process_data["precise_wall"] = "1"
+            process_data["seam_position"] = "aligned"
+            process_data["only_one_wall_top"] = "1"
+            process_data["slow_down_for_layer_cooling"] = "1"
+            cur_ow = float(str(process_data.get("outer_wall_speed", "160")).rstrip("%") or 160)
+            if cur_ow < 150 and nozzle_d >= 0.35 and not any(m == "tpu" for m in active_slot_mats):
+                process_data["outer_wall_speed"] = "160"
+        else:
+            outer_accel = max(800, int(round(outer_accel * 0.65)))
     elif eff_lh >= 0.24 and nozzle_d <= 0.45:
         # Capas gruesas (0.24 / 0.28 mm): ancho 0.46-0.48 mm para mayor solapamiento
         thick_lw = 0.48 if eff_lh >= 0.27 else 0.46
@@ -1287,6 +1347,11 @@ def _apply_profile_overrides(
         "infill_line_width": ("internal_solid_infill_line_width", "float"),
         "support_line_width": ("support_line_width", "float"),
         "wall_generator": ("wall_generator", "str"),
+        "min_wall_width": ("min_wall_width", "pct"),
+        "min_feature_size": ("min_feature_size", "pct"),
+        "precise_wall": ("precise_wall", "bool"),
+        "only_one_wall_top": ("only_one_wall_top", "bool"),
+        "slow_down_for_layer_cooling": ("slow_down_for_layer_cooling", "bool"),
         "seam_position": ("seam_position", "str"),
         "ironing_type": ("ironing_type", "str"),
         "top_surface_pattern": ("top_surface_pattern", "str"),
@@ -1305,10 +1370,18 @@ def _apply_profile_overrides(
         "bridge_speed": ("bridge_speed", "float"),
         "travel_speed": ("travel_speed", "float"),
         "acceleration_print": ("default_acceleration", "float"),
+        "ooze_prevention": ("ooze_prevention", "bool"),
+        "standby_temperature_delta": ("standby_temperature_delta", "int"),
+        "preheat_time": ("preheat_time", "int"),
         "enable_support": ("enable_support", "bool"),
         "support_type": ("support_type", "str"),
         "support_style": ("support_style", "str"),
         "support_threshold_angle": ("support_threshold_angle", "float"),
+        "support_on_build_plate_only": ("support_on_build_plate_only", "bool"),
+        "support_remove_small_overhang": ("support_remove_small_overhang", "bool"),
+        "support_expansion": ("support_expansion", "float"),
+        "support_base_pattern": ("support_base_pattern", "str"),
+        "support_base_pattern_spacing": ("support_base_pattern_spacing", "float"),
         "support_top_z_distance": ("support_top_z_distance", "float"),
         "support_bottom_z_distance": ("support_bottom_z_distance", "float"),
         "support_object_xy_distance": ("support_object_xy_distance", "float"),
@@ -1316,21 +1389,72 @@ def _apply_profile_overrides(
         "support_interface_bottom_layers": ("support_interface_bottom_layers", "int"),
         "support_interface_spacing": ("support_interface_spacing", "float"),
         "support_interface_pattern": ("support_interface_pattern", "str"),
+        "bridge_no_support": ("bridge_no_support", "bool"),
+        "support_interface_ironing": ("support_interface_ironing", "bool"),
+        "support_interface_ironing_pattern": ("support_interface_ironing_pattern", "str"),
+        "support_interface_ironing_flow": ("support_interface_ironing_flow", "pct"),
+        "support_interface_ironing_spacing": ("support_interface_ironing_spacing", "float"),
+        "tree_support_tip_diameter": ("tree_support_tip_diameter", "float"),
+        "tree_support_branch_distance": ("tree_support_branch_distance", "float"),
+        "tree_support_branch_density": ("tree_support_branch_density", "pct"),
+        "tree_support_branch_diameter": ("tree_support_branch_diameter", "float"),
+        "tree_support_branch_diameter_angle": ("tree_support_branch_diameter_angle", "float"),
+        "tree_support_branch_angle": ("tree_support_branch_angle", "float"),
+        "tree_support_preferred_branch_angle": ("tree_support_preferred_branch_angle", "float"),
         "enable_prime_tower": ("enable_prime_tower", "bool"),
+        "prime_tower_skip_points": ("prime_tower_skip_points", "bool"),
+        "enable_prime_tower_interface": ("enable_prime_tower_interface", "bool"),
+        "prime_volume": ("prime_volume", "float"),
         "prime_tower_width": ("prime_tower_width", "float"),
         "prime_tower_brim_width": ("prime_tower_brim_width", "float"),
+        "prime_tower_infill_gap": ("prime_tower_infill_gap", "pct"),
+        "wipe_tower_wall_type": ("wipe_tower_wall_type", "str"),
         "wipe_tower_cone_angle": ("wipe_tower_cone_angle", "float"),
         "prime_tower_rib_width": ("wipe_tower_rib_width", "float"),
         "wipe_tower_rib_width": ("wipe_tower_rib_width", "float"),
+        "flush_into_infill": ("flush_into_infill", "bool"),
+        "flush_into_support": ("flush_into_support", "bool"),
+        "wall_filament": ("wall_filament", "int"),
+        "sparse_infill_filament": ("sparse_infill_filament", "int"),
+        "solid_infill_filament": ("solid_infill_filament", "int"),
+        "support_filament": ("support_filament", "int"),
         "support_interface_filament": ("support_interface_filament", "int"),
         "brim_type": ("brim_type", "str"),
         "brim_width": ("brim_width", "float"),
         "skirt_loops": ("skirt_loops", "int"),
     }
 
+    machine_key_map = {
+        "retraction_length": ("retraction_length", "float"),
+        "retraction_speed": ("retraction_speed", "int"),
+        "deretraction_speed": ("deretraction_speed", "int"),
+        "z_hop": ("z_hop", "str"),
+        "wipe": ("wipe", "bool"),
+        "wipe_distance": ("wipe_distance", "float"),
+    }
+
     for k, raw_val in ov.items():
         if k == "filaments" or raw_val is None:
             continue
+        mspec = machine_key_map.get(k)
+        if mspec:
+            mkey, mkind = mspec
+            try:
+                if mkind == "bool":
+                    mval = "1" if bool(raw_val) and str(raw_val).lower() not in ("0", "false") else "0"
+                elif mkind == "int":
+                    mval = str(int(round(float(raw_val))))
+                elif mkind == "float":
+                    mval = _fmt(float(raw_val), 2)
+                else:
+                    mval = str(raw_val)
+                if isinstance(machine_data.get(mkey), list):
+                    n_slots = max(1, len(machine_data[mkey]))
+                    machine_data[mkey] = [mval] * n_slots
+                else:
+                    machine_data[mkey] = mval
+            except Exception:
+                pass
         spec = process_key_map.get(k)
         if not spec:
             continue
@@ -1534,6 +1658,11 @@ def build_sliced_profile_snapshot(
             "infill_line_width": _as_float(proc.get("internal_solid_infill_line_width") or proc.get("sparse_infill_line_width"), 0.45),
             "support_line_width": _as_float(proc.get("support_line_width"), 0.42),
             "wall_generator": _as_str(proc.get("wall_generator"), "arachne"),
+            "min_wall_width": _as_str(proc.get("min_wall_width"), "70%"),
+            "min_feature_size": _as_str(proc.get("min_feature_size"), "20%"),
+            "precise_wall": _as_str(proc.get("precise_wall"), "0") == "1",
+            "only_one_wall_top": _as_str(proc.get("only_one_wall_top"), "0") == "1",
+            "slow_down_for_layer_cooling": _as_str(proc.get("slow_down_for_layer_cooling"), "1") == "1",
             "seam_position": _as_str(proc.get("seam_position"), "aligned"),
             "ironing_type": _as_str(proc.get("ironing_type"), "no ironing"),
             "top_surface_pattern": _as_str(proc.get("top_surface_pattern"), "monotonicline"),
@@ -1558,36 +1687,71 @@ def build_sliced_profile_snapshot(
             "overhang_3_4_speed": _as_float(proc.get("overhang_3_4_speed"), 20.0),
             "overhang_4_4_speed": _as_float(proc.get("overhang_4_4_speed"), 15.0),
             "bridge_speed": _as_float(proc.get("bridge_speed"), 35.0),
-            "travel_speed": _as_float(proc.get("travel_speed"), 300.0),
+            "travel_speed": _as_float(proc.get("travel_speed"), 500.0),
             "max_volumetric_speed_qmax": qmax,
             "acceleration_print": _as_float(proc.get("default_acceleration"), 5000.0),
+            "retraction_length": _as_float(mach.get("retraction_length"), 0.8),
+            "retraction_speed": _as_float(mach.get("retraction_speed"), 30.0),
+            "deretraction_speed": _as_float(mach.get("deretraction_speed"), 30.0),
+            "z_hop": _as_str(mach.get("z_hop"), "0.4 Auto Lift"),
+            "wipe": _as_str(mach.get("wipe"), "1") == "1",
+            "wipe_distance": _as_float(mach.get("wipe_distance"), 2.0),
+            "ooze_prevention": _as_str(proc.get("ooze_prevention"), "1") == "1",
+            "standby_temperature_delta": _as_int(proc.get("standby_temperature_delta"), -100),
+            "preheat_time": _as_int(proc.get("preheat_time"), 20),
         },
         "support": {
             "enable_support": _as_str(proc.get("enable_support"), "0") == "1",
             "support_type": _as_str(proc.get("support_type"), "tree(auto)"),
             "support_style": _as_str(proc.get("support_style"), "default"),
-            "support_threshold_angle": _as_float(proc.get("support_threshold_angle"), 30.0),
-            "support_top_z_distance": _as_float(proc.get("support_top_z_distance"), 0.2),
-            "support_bottom_z_distance": _as_float(proc.get("support_bottom_z_distance"), 0.2),
-            "support_object_xy_distance": _as_float(proc.get("support_object_xy_distance"), 0.5),
-            "support_interface_top_layers": _as_int(proc.get("support_interface_top_layers"), 2),
+            "support_threshold_angle": _as_float(proc.get("support_threshold_angle"), 42.0),
+            "support_on_build_plate_only": _as_str(proc.get("support_on_build_plate_only"), "0") == "1",
+            "support_remove_small_overhang": _as_str(proc.get("support_remove_small_overhang"), "1") == "1",
+            "support_expansion": _as_float(proc.get("support_expansion"), 0.0),
+            "support_base_pattern": _as_str(proc.get("support_base_pattern"), "rectilinear"),
+            "support_base_pattern_spacing": _as_float(proc.get("support_base_pattern_spacing"), 1.5),
+            "support_top_z_distance": _as_float(proc.get("support_top_z_distance"), 0.28),
+            "support_bottom_z_distance": _as_float(proc.get("support_bottom_z_distance"), 0.25),
+            "support_object_xy_distance": _as_float(proc.get("support_object_xy_distance"), 0.7),
+            "support_interface_top_layers": _as_int(proc.get("support_interface_top_layers"), 3),
             "support_interface_bottom_layers": _as_int(proc.get("support_interface_bottom_layers"), 2),
-            "support_interface_spacing": _as_float(proc.get("support_interface_spacing"), 0.5),
+            "support_interface_spacing": _as_float(proc.get("support_interface_spacing"), 0.0),
             "support_interface_pattern": _as_str(proc.get("support_interface_pattern"), "rectilinear"),
+            "bridge_no_support": _as_str(proc.get("bridge_no_support"), "0") == "1",
+            "support_interface_ironing": _as_str(proc.get("support_interface_ironing"), "0") == "1",
+            "support_interface_ironing_pattern": _as_str(proc.get("support_interface_ironing_pattern"), "rectilinear"),
+            "support_interface_ironing_flow": _as_str(proc.get("support_interface_ironing_flow"), "10%"),
+            "support_interface_ironing_spacing": _as_float(proc.get("support_interface_ironing_spacing"), 0.1),
+            "tree_support_tip_diameter": _as_float(proc.get("tree_support_tip_diameter"), 0.8),
+            "tree_support_branch_distance": _as_float(proc.get("tree_support_branch_distance"), 1.0),
+            "tree_support_branch_density": _as_str(proc.get("tree_support_branch_density"), "30%"),
+            "tree_support_branch_diameter": _as_float(proc.get("tree_support_branch_diameter"), 2.0),
+            "tree_support_branch_diameter_angle": _as_float(proc.get("tree_support_branch_diameter_angle"), 5.0),
+            "tree_support_branch_angle": _as_float(proc.get("tree_support_branch_angle"), 45.0),
+            "tree_support_preferred_branch_angle": _as_float(proc.get("tree_support_preferred_branch_angle"), 25.0),
             "per_object_overrides": per_object_support_overrides,
         },
         "multimaterial": {
             "active_tools": active_tools,
             "tool_mapping": dict(request.part_extruder_map or {}),
             "enable_prime_tower": _as_str(proc.get("enable_prime_tower"), "0") == "1",
+            "prime_tower_skip_points": _as_str(proc.get("prime_tower_skip_points"), "1") == "1",
+            "enable_prime_tower_interface": _as_str(proc.get("enable_prime_tower_interface"), "1") == "1",
             "flush_into_infill": _as_str(proc.get("flush_into_infill"), "0") == "1",
-            "prime_volume": _as_float(proc.get("prime_volume"), 20.0),
-            "prime_tower_width": _as_float(proc.get("prime_tower_width"), 24.0),
-            "prime_tower_brim_width": _as_float(proc.get("prime_tower_brim_width"), 3.5),
-            "wipe_tower_cone_angle": _as_float(proc.get("wipe_tower_cone_angle"), 0.0),
+            "flush_into_support": _as_str(proc.get("flush_into_support"), "1") == "1",
+            "prime_volume": _as_float(proc.get("prime_volume"), 30.0),
+            "prime_tower_width": _as_float(proc.get("prime_tower_width"), 35.0),
+            "prime_tower_brim_width": _as_float(proc.get("prime_tower_brim_width"), -1.0),
+            "prime_tower_infill_gap": _as_str(proc.get("prime_tower_infill_gap"), "165%"),
+            "wipe_tower_wall_type": _as_str(proc.get("wipe_tower_wall_type"), "rectangle"),
+            "wipe_tower_cone_angle": _as_float(proc.get("wipe_tower_cone_angle"), 12.0),
             "prime_tower_rib_width": _as_float(proc.get("wipe_tower_rib_width") or proc.get("prime_tower_rib_width"), 0.0),
             "prime_tower_anti_detachment": _as_str(proc.get("enable_prime_tower"), "0") == "1",
             "flush_volumes": proc.get("flush_volumes_matrix") or proc.get("flush_multiplier") or "1.0",
+            "wall_filament": _as_int(proc.get("wall_filament"), 0),
+            "sparse_infill_filament": _as_int(proc.get("sparse_infill_filament"), 0),
+            "solid_infill_filament": _as_int(proc.get("solid_infill_filament"), 0),
+            "support_filament": _as_int(proc.get("support_filament"), 0),
             "support_interface_filament": _as_int(proc.get("support_interface_filament"), 0),
             "z_color_changes": [z.model_dump() for z in (request.z_color_ranges or [])],
         },

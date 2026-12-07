@@ -6522,6 +6522,11 @@ export function Viewport3D({
                 <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] text-slate-400">
                   {orientationsData.ai_provider}
                 </span>
+                {orientationsData.semantic_summary && (
+                  <span className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200">
+                    {orientationsData.semantic_summary}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -6569,6 +6574,19 @@ export function Viewport3D({
                       <p className="line-clamp-2 text-[10px] leading-snug text-slate-400">
                         {opt.explanation}
                       </p>
+                      {opt.aesthetic_badge && (
+                        <p
+                          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium ${
+                            opt.aesthetic_status === 'protected'
+                              ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200'
+                              : opt.aesthetic_status === 'exposed'
+                                ? 'border-rose-500/40 bg-rose-500/12 text-rose-200'
+                                : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                          }`}
+                        >
+                          {opt.aesthetic_badge}
+                        </p>
+                      )}
                       {opt.stability_warning && (
                         <p className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-medium text-amber-200">
                           {opt.stability_warning}
@@ -6584,7 +6602,11 @@ export function Viewport3D({
                       </div>
                       <div className="flex items-center justify-between text-slate-400">
                         <span>Z: {opt.z_height_mm} mm</span>
-                        <span>Voladizos: {opt.overhang_ratio_pct}%</span>
+                        <span>
+                          {opt.overhang_ratio_pct === 0
+                            ? '0.0% · Sin Soportes'
+                            : `Voladizos: ${opt.overhang_ratio_pct}%`}
+                        </span>
                       </div>
                       <div
                         className={`text-[10px] font-semibold ${opt.estimated_time_delta_pct.startsWith('-')

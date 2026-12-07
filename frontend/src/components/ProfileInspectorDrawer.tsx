@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Flame,
   Layers,
   Palette,
@@ -39,6 +41,7 @@ type FieldInputType = 'number' | 'text' | 'boolean' | 'select' | 'readonly';
 
 interface FieldSpec {
   tab: Exclude<InspectorTab, 'filaments'>;
+  group?: string;
   key: string;
   type: FieldInputType;
   step?: number;
@@ -46,19 +49,24 @@ interface FieldSpec {
 }
 
 const SECTION_FIELDS: FieldSpec[] = [
-  // Calidad
-  { tab: 'quality', key: 'layer_height', type: 'number', step: 0.02 },
-  { tab: 'quality', key: 'initial_layer_height', type: 'number', step: 0.02 },
-  { tab: 'quality', key: 'line_width', type: 'number', step: 0.02 },
-  { tab: 'quality', key: 'outer_wall_line_width', type: 'number', step: 0.02 },
-  { tab: 'quality', key: 'inner_wall_line_width', type: 'number', step: 0.02 },
-  { tab: 'quality', key: 'top_surface_line_width', type: 'number', step: 0.02 },
-  { tab: 'quality', key: 'infill_line_width', type: 'number', step: 0.02 },
-  { tab: 'quality', key: 'support_line_width', type: 'number', step: 0.02 },
-  { tab: 'quality', key: 'wall_generator', type: 'select', options: ['arachne', 'classic'] },
-  { tab: 'quality', key: 'seam_position', type: 'select', options: ['aligned', 'nearest', 'back', 'random'] },
-  { tab: 'quality', key: 'ironing_type', type: 'select', options: ['no ironing', 'topmost', 'top', 'all'] },
-  { tab: 'quality', key: 'top_surface_pattern', type: 'select', options: ['monotonicline', 'monotonic', 'rectilinear', 'concentric'] },
+  // Calidad y Definición de Paredes
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'layer_height', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'initial_layer_height', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'line_width', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'outer_wall_line_width', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'inner_wall_line_width', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'top_surface_line_width', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'infill_line_width', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'support_line_width', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'wall_generator', type: 'select', options: ['arachne', 'classic'] },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'min_wall_width', type: 'text' },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'min_feature_size', type: 'text' },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'precise_wall', type: 'boolean' },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'only_one_wall_top', type: 'boolean' },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'slow_down_for_layer_cooling', type: 'boolean' },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'seam_position', type: 'select', options: ['aligned', 'nearest', 'back', 'random'] },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'ironing_type', type: 'select', options: ['no ironing', 'topmost', 'top', 'all'] },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'top_surface_pattern', type: 'select', options: ['monotonicline', 'monotonic', 'rectilinear', 'concentric'] },
   // Fuerza
   { tab: 'strength', key: 'wall_loops', type: 'number', step: 1 },
   { tab: 'strength', key: 'top_shell_layers', type: 'number', step: 1 },
@@ -67,43 +75,83 @@ const SECTION_FIELDS: FieldSpec[] = [
   { tab: 'strength', key: 'sparse_infill_pattern', type: 'select', options: ['gyroid', 'grid', 'rectilinear', 'cubic', 'triangles', 'honeycomb'] },
   { tab: 'strength', key: 'infill_wall_overlap', type: 'text' },
   // Velocidad
-  { tab: 'speed', key: 'outer_wall_speed', type: 'number', step: 5 },
-  { tab: 'speed', key: 'inner_wall_speed', type: 'number', step: 5 },
-  { tab: 'speed', key: 'initial_layer_speed', type: 'number', step: 5 },
-  { tab: 'speed', key: 'sparse_infill_speed', type: 'number', step: 10 },
-  { tab: 'speed', key: 'top_surface_speed', type: 'number', step: 5 },
-  { tab: 'speed', key: 'overhang_speed', type: 'number', step: 5 },
-  { tab: 'speed', key: 'overhang_1_4_speed', type: 'readonly' },
-  { tab: 'speed', key: 'overhang_2_4_speed', type: 'readonly' },
-  { tab: 'speed', key: 'overhang_3_4_speed', type: 'readonly' },
-  { tab: 'speed', key: 'overhang_4_4_speed', type: 'readonly' },
-  { tab: 'speed', key: 'bridge_speed', type: 'number', step: 5 },
-  { tab: 'speed', key: 'travel_speed', type: 'number', step: 10 },
-  { tab: 'speed', key: 'max_volumetric_speed_qmax', type: 'readonly' },
-  { tab: 'speed', key: 'acceleration_print', type: 'number', step: 250 },
-  // Soportes
-  { tab: 'support', key: 'enable_support', type: 'boolean' },
-  { tab: 'support', key: 'support_type', type: 'select', options: ['tree(auto)', 'normal(auto)', 'tree(manual)', 'normal(manual)'] },
-  { tab: 'support', key: 'support_style', type: 'select', options: ['default', 'tree_slim', 'tree_strong', 'tree_hybrid', 'organic', 'grid', 'snug'] },
-  { tab: 'support', key: 'support_threshold_angle', type: 'number', step: 5 },
-  { tab: 'support', key: 'support_top_z_distance', type: 'number', step: 0.02 },
-  { tab: 'support', key: 'support_bottom_z_distance', type: 'number', step: 0.02 },
-  { tab: 'support', key: 'support_object_xy_distance', type: 'number', step: 0.05 },
-  { tab: 'support', key: 'support_interface_top_layers', type: 'number', step: 1 },
-  { tab: 'support', key: 'support_interface_bottom_layers', type: 'number', step: 1 },
-  { tab: 'support', key: 'support_interface_spacing', type: 'number', step: 0.05 },
-  { tab: 'support', key: 'support_interface_pattern', type: 'select', options: ['auto', 'rectilinear', 'concentric', 'rectilinear_interlaced', 'grid'] },
-  // Multimaterial
-  { tab: 'multimaterial', key: 'active_tools', type: 'readonly' },
-  { tab: 'multimaterial', key: 'tool_mapping', type: 'readonly' },
-  { tab: 'multimaterial', key: 'enable_prime_tower', type: 'boolean' },
-  { tab: 'multimaterial', key: 'prime_tower_width', type: 'number', step: 1 },
-  { tab: 'multimaterial', key: 'prime_tower_brim_width', type: 'number', step: 1 },
-  { tab: 'multimaterial', key: 'wipe_tower_cone_angle', type: 'number', step: 1 },
-  { tab: 'multimaterial', key: 'prime_tower_rib_width', type: 'readonly' },
-  { tab: 'multimaterial', key: 'flush_volumes', type: 'readonly' },
-  { tab: 'multimaterial', key: 'support_interface_filament', type: 'number', step: 1 },
-  { tab: 'multimaterial', key: 'z_color_changes', type: 'readonly' },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'outer_wall_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'inner_wall_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'initial_layer_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'sparse_infill_speed', type: 'number', step: 10 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'top_surface_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'overhang_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'overhang_1_4_speed', type: 'readonly' },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'overhang_2_4_speed', type: 'readonly' },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'overhang_3_4_speed', type: 'readonly' },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'overhang_4_4_speed', type: 'readonly' },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'bridge_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'travel_speed', type: 'number', step: 10 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'max_volumetric_speed_qmax', type: 'readonly' },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'acceleration_print', type: 'number', step: 250 },
+  // Retracción y Prevención de Rezumado
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'retraction_length', type: 'number', step: 0.1 },
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'retraction_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'deretraction_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'z_hop', type: 'select', options: ['0.4 Auto Lift', '0.4 Slope Lift', '0.6 Slope Lift', '0.2 Auto Lift', '0.4 Normal Lift', '0'] },
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'wipe', type: 'boolean' },
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'wipe_distance', type: 'number', step: 0.2 },
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'ooze_prevention', type: 'boolean' },
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'standby_temperature_delta', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'preheat_time', type: 'number', step: 1 },
+  // Soportes Avanzados
+  { tab: 'support', group: 'Soportes Avanzados', key: 'enable_support', type: 'boolean' },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_type', type: 'select', options: ['tree(auto)', 'normal(auto)', 'tree(manual)', 'normal(manual)'] },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_style', type: 'select', options: ['default', 'tree_slim', 'tree_strong', 'tree_hybrid', 'organic', 'grid', 'snug'] },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_threshold_angle', type: 'number', step: 2 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_on_build_plate_only', type: 'boolean' },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_remove_small_overhang', type: 'boolean' },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_expansion', type: 'number', step: 0.1 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_base_pattern', type: 'select', options: ['default', 'rectilinear', 'rectilinear-grid', 'honeycomb', 'lightning', 'hollow'] },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_base_pattern_spacing', type: 'number', step: 0.25 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_top_z_distance', type: 'number', step: 0.02 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_bottom_z_distance', type: 'number', step: 0.02 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_object_xy_distance', type: 'number', step: 0.05 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_interface_top_layers', type: 'number', step: 1 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_interface_bottom_layers', type: 'number', step: 1 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_interface_spacing', type: 'number', step: 0.05 },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_interface_pattern', type: 'select', options: ['auto', 'rectilinear', 'concentric', 'rectilinear_interlaced', 'grid'] },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'bridge_no_support', type: 'boolean' },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_interface_ironing', type: 'boolean' },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_interface_ironing_pattern', type: 'select', options: ['rectilinear', 'concentric'] },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_interface_ironing_flow', type: 'text' },
+  { tab: 'support', group: 'Soportes Avanzados', key: 'support_interface_ironing_spacing', type: 'number', step: 0.05 },
+  // Soportes de Árbol
+  { tab: 'support', group: 'Soportes de Árbol (Tree)', key: 'tree_support_tip_diameter', type: 'number', step: 0.1 },
+  { tab: 'support', group: 'Soportes de Árbol (Tree)', key: 'tree_support_branch_distance', type: 'number', step: 0.2 },
+  { tab: 'support', group: 'Soportes de Árbol (Tree)', key: 'tree_support_branch_density', type: 'text' },
+  { tab: 'support', group: 'Soportes de Árbol (Tree)', key: 'tree_support_branch_diameter', type: 'number', step: 0.5 },
+  { tab: 'support', group: 'Soportes de Árbol (Tree)', key: 'tree_support_branch_diameter_angle', type: 'number', step: 1 },
+  { tab: 'support', group: 'Soportes de Árbol (Tree)', key: 'tree_support_branch_angle', type: 'number', step: 5 },
+  { tab: 'support', group: 'Soportes de Árbol (Tree)', key: 'tree_support_preferred_branch_angle', type: 'number', step: 5 },
+  // Multimaterial, Torre de Purga y Opciones de Purgado
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'active_tools', type: 'readonly' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'tool_mapping', type: 'readonly' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'enable_prime_tower', type: 'boolean' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'prime_tower_skip_points', type: 'boolean' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'enable_prime_tower_interface', type: 'boolean' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'prime_volume', type: 'number', step: 1 },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'prime_tower_width', type: 'number', step: 1 },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'prime_tower_brim_width', type: 'number', step: 0.5 },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'prime_tower_infill_gap', type: 'text' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'wipe_tower_wall_type', type: 'select', options: ['rectangle', 'cone', 'triangle'] },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'wipe_tower_cone_angle', type: 'number', step: 1 },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'prime_tower_rib_width', type: 'readonly' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'flush_into_infill', type: 'boolean' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'flush_into_support', type: 'boolean' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'flush_volumes', type: 'readonly' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'z_color_changes', type: 'readonly' },
+  // Filamento por Característica
+  { tab: 'multimaterial', group: 'Filamento por Característica', key: 'wall_filament', type: 'number', step: 1 },
+  { tab: 'multimaterial', group: 'Filamento por Característica', key: 'sparse_infill_filament', type: 'number', step: 1 },
+  { tab: 'multimaterial', group: 'Filamento por Característica', key: 'solid_infill_filament', type: 'number', step: 1 },
+  { tab: 'multimaterial', group: 'Filamento por Característica', key: 'support_filament', type: 'number', step: 1 },
+  { tab: 'multimaterial', group: 'Filamento por Característica', key: 'support_interface_filament', type: 'number', step: 1 },
   // Otros
   { tab: 'others', key: 'brim_type', type: 'select', options: ['no_brim', 'outer_only', 'inner_only', 'outer_and_inner'] },
   { tab: 'others', key: 'brim_width', type: 'number', step: 1 },
@@ -172,6 +220,11 @@ export function ProfileInspectorDrawer({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [draftEdits, setDraftEdits] = useState<Record<string, unknown>>({});
   const [draftFilaments, setDraftFilaments] = useState<Record<number, Record<string, unknown>>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  const toggleGroup = (groupName: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }));
+  };
 
   useEffect(() => {
     setDraftEdits({});
@@ -385,83 +438,121 @@ export function ProfileInspectorDrawer({
             </div>
           )}
         {(activeTab !== 'filaments' || Boolean(normalizedQuery)) &&
-          visibleFields.map((spec) => {
-            const val = getFieldValue(spec);
-            const label = t.profileInspector.fields[spec.key] ?? spec.key;
-            const isDirty = spec.key in draftEdits;
-            return (
-              <div
-                key={`${spec.tab}-${spec.key}`}
-                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
-                  isDirty
-                    ? 'border-amber-500/50 bg-amber-500/10'
-                    : 'border-slate-800 bg-slate-950/60'
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  {normalizedQuery && (
-                    <span className="mb-0.5 inline-block rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
-                      {t.profileInspector.tabs[spec.tab]}
-                    </span>
-                  )}
-                  <p className="truncate text-[11px] font-medium text-slate-200">{label}</p>
-                  <p className="truncate font-mono text-[9px] text-slate-500">{spec.key}</p>
-                </div>
+          (() => {
+            const renderFieldRow = (spec: FieldSpec) => {
+              const val = getFieldValue(spec);
+              const label = t.profileInspector.fields[spec.key] ?? spec.key;
+              const isDirty = spec.key in draftEdits;
+              return (
+                <div
+                  key={`${spec.tab}-${spec.key}`}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                    isDirty
+                      ? 'border-amber-500/50 bg-amber-500/10'
+                      : 'border-slate-800 bg-slate-950/60'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    {normalizedQuery && (
+                      <span className="mb-0.5 inline-block rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
+                        {t.profileInspector.tabs[spec.tab]}
+                      </span>
+                    )}
+                    <p className="truncate text-[11px] font-medium text-slate-200">{label}</p>
+                    <p className="truncate font-mono text-[9px] text-slate-500">{spec.key}</p>
+                  </div>
 
-                {spec.type === 'readonly' ? (
-                  <span className="max-w-[165px] truncate rounded-md bg-slate-900 px-2 py-1 font-mono text-[10px] text-slate-300">
-                    {formatReadonlyValue(val)}
-                  </span>
-                ) : spec.type === 'boolean' ? (
+                  {spec.type === 'readonly' ? (
+                    <span className="max-w-[165px] truncate rounded-md bg-slate-900 px-2 py-1 font-mono text-[10px] text-slate-300">
+                      {formatReadonlyValue(val)}
+                    </span>
+                  ) : spec.type === 'boolean' ? (
+                    <button
+                      type="button"
+                      onClick={() => setFieldValue(spec.key, !Boolean(val))}
+                      className={`rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold transition ${
+                        Boolean(val)
+                          ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {Boolean(val) ? 'ON' : 'OFF'}
+                    </button>
+                  ) : spec.type === 'select' ? (
+                    <select
+                      value={String(val ?? '')}
+                      onChange={(e) => setFieldValue(spec.key, e.target.value)}
+                      className="w-36 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
+                    >
+                      {(spec.key === 'support_style'
+                        ? String(
+                            'support_type' in draftEdits
+                              ? draftEdits.support_type
+                              : snapshot.support.support_type ?? 'tree(auto)',
+                          ).startsWith('normal')
+                          ? ['default', 'grid', 'snug']
+                          : ['default', 'tree_slim', 'tree_strong', 'tree_hybrid', 'organic']
+                        : (spec.options ?? [])
+                      ).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {OPTION_LABELS[opt] ?? opt}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type={spec.type === 'number' ? 'number' : 'text'}
+                      step={spec.step ?? 0.1}
+                      value={String(val ?? '')}
+                      onChange={(e) =>
+                        setFieldValue(
+                          spec.key,
+                          spec.type === 'number' ? Number(e.target.value) : e.target.value,
+                        )
+                      }
+                      className="w-24 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-right font-mono text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
+                    />
+                  )}
+                </div>
+              );
+            };
+
+            if (normalizedQuery || !visibleFields.some((f) => f.group)) {
+              return visibleFields.map(renderFieldRow);
+            }
+
+            const grouped: Array<{ name: string; items: FieldSpec[] }> = [];
+            for (const f of visibleFields) {
+              const gName = f.group ?? 'General';
+              const last = grouped[grouped.length - 1];
+              if (last && last.name === gName) {
+                last.items.push(f);
+              } else {
+                grouped.push({ name: gName, items: [f] });
+              }
+            }
+
+            return grouped.map((grp) => {
+              const isCollapsed = Boolean(collapsedGroups[grp.name]);
+              return (
+                <div key={grp.name} className="space-y-1.5">
                   <button
                     type="button"
-                    onClick={() => setFieldValue(spec.key, !Boolean(val))}
-                    className={`rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold transition ${
-                      Boolean(val)
-                        ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
+                    onClick={() => toggleGroup(grp.name)}
+                    className="flex w-full items-center justify-between rounded-lg border border-slate-800/80 bg-slate-950/90 px-2.5 py-1.5 text-left text-[10px] font-bold tracking-wide text-cyan-300 uppercase hover:border-slate-700"
                   >
-                    {Boolean(val) ? 'ON' : 'OFF'}
+                    <span>{grp.name}</span>
+                    {isCollapsed ? (
+                      <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                    )}
                   </button>
-                ) : spec.type === 'select' ? (
-                  <select
-                    value={String(val ?? '')}
-                    onChange={(e) => setFieldValue(spec.key, e.target.value)}
-                    className="w-36 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
-                  >
-                    {(spec.key === 'support_style'
-                      ? String(
-                          'support_type' in draftEdits
-                            ? draftEdits.support_type
-                            : snapshot.support.support_type ?? 'tree(auto)',
-                        ).startsWith('normal')
-                        ? ['default', 'grid', 'snug']
-                        : ['default', 'tree_slim', 'tree_strong', 'tree_hybrid', 'organic']
-                      : (spec.options ?? [])
-                    ).map((opt) => (
-                      <option key={opt} value={opt}>
-                        {OPTION_LABELS[opt] ?? opt}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type={spec.type === 'number' ? 'number' : 'text'}
-                    step={spec.step ?? 0.1}
-                    value={String(val ?? '')}
-                    onChange={(e) =>
-                      setFieldValue(
-                        spec.key,
-                        spec.type === 'number' ? Number(e.target.value) : e.target.value,
-                      )
-                    }
-                    className="w-24 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-right font-mono text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
-                  />
-                )}
-              </div>
-            );
-          })}
+                  {!isCollapsed && <div className="space-y-1.5">{grp.items.map(renderFieldRow)}</div>}
+                </div>
+              );
+            });
+          })()}
 
         {activeTab === 'support' &&
           Array.isArray(snapshot.support.per_object_overrides) &&
