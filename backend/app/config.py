@@ -256,20 +256,25 @@ def resolve_cli_binary(printer_id: str, catalog_binary: str | None = None) -> Pa
         "",
     )
 
-    # creator5_pro: Flash Studio es el motor oficial para FlashForge 4 cabezales
+    # creator5_pro usaba Flash Studio; OrcaSlicer también tiene perfiles oficiales
+    # Creator 5 Pro y soporta todos los flags (--load-filament-ids, --no-check, etc.)
+    # además de activate_chamber_temp_control, idle_temperature y machine_tool_change_time.
+    # OrcaSlicer genera gcode compatible (klipper-flavor, T0-T3 nativos).
     if resolved_profile == "creator5_pro":
+        orca_det = get_detected_slicer_executable("orcaslicer")
+        if orca_det is not None:
+            return orca_det
+        if ORCA_SLICER_CLI.exists():
+            return ORCA_SLICER_CLI
+        # Fallback a Flash Studio si OrcaSlicer no está instalado
         ff_det = get_detected_slicer_executable("orca_flashforge")
         if ff_det is not None:
             return ff_det
         if FLASH_STUDIO_CLI.exists():
             return FLASH_STUDIO_CLI
-        # Fallback a OrcaSlicer si Flash Studio no está
-        orca_det = get_detected_slicer_executable("orcaslicer")
-        if orca_det is not None:
-            return orca_det
         raise FileNotFoundError(
-            "No se encontró Orca-Flashforge / Flash Studio para Creator 5 Pro. "
-            "Instálalo desde https://www.flashforge.com/download-center"
+            "No se encontró OrcaSlicer para Creator 5 Pro. "
+            "Instálalo desde https://github.com/SoftFever/OrcaSlicer/releases/latest"
         )
 
     # Printers con catálogo personalizado (OrcaSlicer catalog): respetar binario explícito
