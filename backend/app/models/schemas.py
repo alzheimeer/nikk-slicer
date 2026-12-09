@@ -176,6 +176,9 @@ class AutoOrientResponse(BaseModel):
     scale_percent: float = 100.0
     message: str
     analysis: MeshAnalysisResponse
+    object_category: str | None = None
+    semantic_summary: str | None = None
+    aesthetic_badge: str | None = None
 
 
 class ObjectPrintOverrides(BaseModel):
@@ -768,6 +771,9 @@ class OrientationOption(BaseModel):
     is_recommended: bool = False
     quaternion: list[float] | None = None
     per_object_rotations: dict[str, OrientationRotation] = Field(default_factory=dict)
+    visible_face_support_pct: float | None = None
+    aesthetic_status: str | None = None   # 'protected' | 'caution' | 'exposed'
+    aesthetic_badge: str | None = None
 
 
 class AIOrientationsResponse(BaseModel):
@@ -780,6 +786,8 @@ class AIOrientationsResponse(BaseModel):
     ai_provider: Literal["GEMINI_API", "DEEPSEEK_API", "HEURISTICA_LOCAL"] = "HEURISTICA_LOCAL"
     hero_face_detected: bool = False
     hero_face_normal: list[float] | None = None
+    object_category: str | None = None
+    semantic_summary: str | None = None
     recommended_id: str = "original"
     target_object_id: str | None = None
     flat_base_preserved_ids: list[str] = Field(default_factory=list)

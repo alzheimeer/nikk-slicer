@@ -1508,14 +1508,107 @@ def _execute_slice_job_sync(
                 drop_to_bed=req.drop_to_bed,
                 instances=req.instances,
             )
-            stl_for_slicer = job_dir / "input_prepared.stl"
-            exported_stl = mesh.export(file_type="stl")
-            stl_bytes = (
-                exported_stl
-                if isinstance(exported_stl, (bytes, bytearray))
-                else str(exported_stl).encode("utf-8")
-            )
-            _atomic_write_bytes(stl_for_slicer, bytes(stl_bytes))
+
+            if not req.drop_to_bed and float(req.offset_z or 0.0) < -0.05:
+                # Z < 0 (hundido): recortar malla en Z=0 y pasar como STL.
+                # ensure_on_bed() del CLI no moverá nada porque min_z≈0
+                # → se lamina solo la geometría que queda encima de la cama.
+                try:
+                    clipped = mesh.slice_plane(
+                        plane_origin=[0, 0, 0],
+                        plane_normal=[0, 0, 1],
+                        cap=True,
+                    )
+                    if clipped is not None and len(clipped.vertices) > 0:
+                        mesh = clipped
+                except Exception:
+                    pass  # Si falla el corte, usar malla completa (mínimo Z aún negativo)
+                stl_for_slicer = job_dir / "input_prepared.stl"
+                exported_stl = mesh.export(file_type="stl")
+                stl_bytes = (
+                    exported_stl
+                    if isinstance(exported_stl, (bytes, bytearray))
+                    else str(exported_stl).encode("utf-8")
+                )
+                _atomic_write_bytes(stl_for_slicer, bytes(stl_bytes))
+                model_input = stl_for_slicer
+
+            elif not req.drop_to_bed and float(req.offset_z or 0.0) > 0.05:
+                # Z > 0 (elevado): necesita 3MF con Application=OrcaSlicer para que
+                # el CLI no llame ensure_on_bed() per-objeto.
+                # Solo funciona con OrcaSlicer CLI (no Flash Studio).
+                import zipfile as _zf, io as _io
+                input_3mf_path = job_dir / "input_prepared.3mf"
+                verts = mesh.vertices
+                faces = mesh.faces
+                v_lines = "\n".join(
+                    f'   <vertex x="{v[0]:.5f}" y="{v[1]:.5f}" z="{v[2]:.5f}"/>'
+                    for v in verts
+                )
+                f_lines = "\n".join(
+                    f'   <triangle v1="{int(f[0])}" v2="{int(f[1])}" v3="{int(f[2])}"/>'
+                    for f in faces
+                )
+                model_xml = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<model unit="millimeter" xml:lang="en-US" '
+                    'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+                    'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">\n'
+                    '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
+                    '  <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
+                    "  <resources>\n"
+                    '    <object id="1" type="model">\n'
+                    "      <mesh>\n"
+                    "        <vertices>\n"
+                    + v_lines + "\n"
+                    "        </vertices>\n"
+                    "        <triangles>\n"
+                    + f_lines + "\n"
+                    "        </triangles>\n"
+                    "      </mesh>\n"
+                    "    </object>\n"
+                    "  </resources>\n"
+                    '  <build>\n'
+                    '    <item objectid="1" printable="1"/>\n'
+                    "  </build>\n"
+                    "</model>\n"
+                )
+                model_settings = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    "<config>\n"
+                    '  <object id="1"><metadata key="name" value="model"/></object>\n'
+                    "</config>\n"
+                )
+                buf = _io.BytesIO()
+                with _zf.ZipFile(buf, "w", compression=_zf.ZIP_DEFLATED) as zout:
+                    zout.writestr("[Content_Types].xml", (
+                        '<?xml version="1.0" encoding="UTF-8"?>\n'
+                        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+                        '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
+                        '  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
+                        '  <Default Extension="config" ContentType="text/xml"/>\n'
+                        '</Types>\n'
+                    ).encode("utf-8"))
+                    zout.writestr("_rels/.rels", (
+                        '<?xml version="1.0" encoding="UTF-8"?>\n'
+                        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+                        '  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2015/02/3dmodel"/>\n'
+                        '</Relationships>\n'
+                    ).encode("utf-8"))
+                    zout.writestr("3D/3dmodel.model", model_xml.encode("utf-8"))
+                    zout.writestr("Metadata/model_settings.config", model_settings.encode("utf-8"))
+                _atomic_write_bytes(input_3mf_path, buf.getvalue())
+                model_input = input_3mf_path
+            else:
+                stl_for_slicer = job_dir / "input_prepared.stl"
+                exported_stl = mesh.export(file_type="stl")
+                stl_bytes = (
+                    exported_stl
+                    if isinstance(exported_stl, (bytes, bytearray))
+                    else str(exported_stl).encode("utf-8")
+                )
+                _atomic_write_bytes(stl_for_slicer, bytes(stl_bytes))
+                model_input = stl_for_slicer
             patched = patch_profiles_for_job(
                 req,
                 job_dir,
@@ -1526,7 +1619,6 @@ def _execute_slice_job_sync(
                     analysis.dimensions_mm.z,
                 ),
             )
-            model_input = stl_for_slicer
             f_ids = None
 
     if req.support_blockers:
@@ -3456,19 +3548,29 @@ def poll_live_ui_commands() -> dict[str, Any]:
 try:
     from app.mcp_server import get_mcp_asgi_app
 
-    class _MCPPathRewriteMiddleware:
+    _mcp_asgi_handler = get_mcp_asgi_app()
+
+    class _MCPMiddleware:
+        """Intercepta /mcp y /mcp/* y los reenvía al handler MCP ASGI sin pasar
+        por el catch-all SPA. El sub-app recibe el path completo (/mcp/...)."""
+
         def __init__(self, asgi_app):
-            self.asgi_app = asgi_app
+            self._next = asgi_app
+            self._mcp = _mcp_asgi_handler
 
         async def __call__(self, scope, receive, send):
-            if scope.get("type") == "http" and scope.get("path") == "/mcp":
-                scope = dict(scope, path="/mcp/")
-            await self.asgi_app(scope, receive, send)
+            if scope.get("type") == "http":
+                path = scope.get("path", "")
+                if path == "/mcp" or path.startswith("/mcp/"):
+                    # Pasar el path completo al sub-app MCP (FastMCP usa Route en /mcp)
+                    await self._mcp(scope, receive, send)
+                    return
+            await self._next(scope, receive, send)
 
-    app.add_middleware(_MCPPathRewriteMiddleware)
-    app.mount("/mcp", get_mcp_asgi_app())
-except Exception:
-    pass
+    app.add_middleware(_MCPMiddleware)
+except Exception as _mcp_err:
+    import logging as _log
+    _log.getLogger("slicerhub").warning("MCP no disponible: %s", _mcp_err)
 
 
 FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"

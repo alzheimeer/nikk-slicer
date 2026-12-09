@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.fastmcp import FastMCP as MCPServer
 
 # Asegurar que `app.*` sea importable tanto desde `backend/` como desde la raíz del repo
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -655,7 +655,7 @@ def nikk_update_live_profile(
 
 def get_mcp_asgi_app():
     """Devuelve la sub-aplicación ASGI Streamable HTTP de MCP para montar en `/mcp`."""
-    return mcp.streamable_http_app(streamable_http_path="/")
+    return mcp.streamable_http_app()
 
 
 if __name__ == "__main__":

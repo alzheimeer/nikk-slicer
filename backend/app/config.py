@@ -235,32 +235,70 @@ PROFILE_PROTOCOL_DEFAULTS: dict[str, tuple[str, int]] = {
 
 
 def resolve_cli_binary(printer_id: str, catalog_binary: str | None = None) -> Path:
-    """Resuelve el binario CLI disponible en macOS o Windows mediante auto-detección multiplataforma."""
+    """Resuelve el binario CLI disponible en macOS o Windows mediante auto-detección multiplataforma.
+
+    Estrategia:
+    - creator5_pro → Flash Studio / Orca-Flashforge (diseñado para FlashForge 4 cabezales)
+    - flsun_* / ender3_s1_pro / OrcaSlicer catalog → OrcaSlicer (Klipper nativo, BBL 3MF estable)
+    - Fallback: cualquier CLI disponible
+    """
     from app.core.platform_detector import get_detected_slicer_executable
 
-    if printer_id == "ender3_s1_pro":
+    # Determinar profile_id sin llamar resolve_profile_id (evitar forward reference)
+    _PROFILE_MAP: dict[str, str] = {
+        "flsun_v400": "flsun_v400", "flsun_t1_pro": "flsun_t1_pro",
+        "flsun_sr": "flsun_sr", "creator5_pro": "creator5_pro",
+        "ender3_s1_pro": "ender3_s1_pro",
+    }
+    _pid = (printer_id or "").lower()
+    resolved_profile = next(
+        (p for key, p in _PROFILE_MAP.items() if _pid == key or _pid.startswith(key + "_")),
+        "",
+    )
+
+    # creator5_pro: Flash Studio es el motor oficial para FlashForge 4 cabezales
+    if resolved_profile == "creator5_pro":
+        ff_det = get_detected_slicer_executable("orca_flashforge")
+        if ff_det is not None:
+            return ff_det
+        if FLASH_STUDIO_CLI.exists():
+            return FLASH_STUDIO_CLI
+        # Fallback a OrcaSlicer si Flash Studio no está
         orca_det = get_detected_slicer_executable("orcaslicer")
         if orca_det is not None:
             return orca_det
-        if ORCA_SLICER_CLI.exists():
-            return ORCA_SLICER_CLI
+        raise FileNotFoundError(
+            "No se encontró Orca-Flashforge / Flash Studio para Creator 5 Pro. "
+            "Instálalo desde https://www.flashforge.com/download-center"
+        )
+
+    # Printers con catálogo personalizado (OrcaSlicer catalog): respetar binario explícito
     if catalog_binary:
         candidate = Path(catalog_binary)
         if candidate.exists():
             return candidate
-    ff_det = get_detected_slicer_executable("orca_flashforge")
-    if ff_det is not None:
-        return ff_det
-    if FLASH_STUDIO_CLI.exists():
-        return FLASH_STUDIO_CLI
+
+    # Todos los demás perfiles (FLSUN, Ender 3, custom) → OrcaSlicer primero
+    # OrcaSlicer: maneja BBL 3MF sin crashear, soporta Z < 0 y Z > 0 nativos,
+    # es el motor de referencia para Klipper/Moonraker.
     orca_det = get_detected_slicer_executable("orcaslicer")
     if orca_det is not None:
         return orca_det
     if ORCA_SLICER_CLI.exists():
         return ORCA_SLICER_CLI
+
+    # Fallback secundario: FlsunSlicer (solo si OrcaSlicer no está)
     flsun_det = get_detected_slicer_executable("flsun_slicer")
     if flsun_det is not None:
         return flsun_det
+
+    # Último fallback: Flash Studio (puede no soportar todos los casos)
+    ff_det = get_detected_slicer_executable("orca_flashforge")
+    if ff_det is not None:
+        return ff_det
+    if FLASH_STUDIO_CLI.exists():
+        return FLASH_STUDIO_CLI
+
     raise FileNotFoundError(
         "No se encontró un binario CLI compatible (OrcaSlicer / Orca-Flashforge / FLSun Slicer). "
         "Configúralo desde Entorno del Sistema."

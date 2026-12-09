@@ -816,7 +816,8 @@ def apply_transform_to_mesh(
     cy = float((bounds[0][1] + bounds[1][1]) / 2.0)
     min_z = float(bounds[0][2])
     target_cx, target_cy = _bed_center_xy(printer)
-    z_lift = 0.0 if drop_to_bed else max(0.0, float(offset_z))
+    # Cuando drop_to_bed=False, offset_z puede ser negativo (hundir) o positivo (elevar)
+    z_lift = 0.0 if drop_to_bed else float(offset_z)
     target.apply_translation(
         [target_cx + float(offset_x) - cx, target_cy + float(offset_y) - cy, -min_z + z_lift]
     )
@@ -867,6 +868,8 @@ def transform_and_export_3mf_parts(
     model_chunks: list[str] = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">',
+        ' <metadata name="Application">OrcaSlicer-2.2.0</metadata>',
+        ' <metadata name="BambuStudio:3mfVersion">1</metadata>',
         " <resources>",
     ]
     all_part_settings: list[tuple[int, str, int]] = []
@@ -907,7 +910,8 @@ def transform_and_export_3mf_parts(
 
         g_min = np.min(np.vstack(min_pts), axis=0)
         g_max = np.max(np.vstack(max_pts), axis=0)
-        z_lift = 0.0 if inst.drop_to_bed else max(0.0, float(inst.offset_z))
+        # offset_z puede ser negativo (hundir bajo la cama) — no clampear a 0
+        z_lift = 0.0 if inst.drop_to_bed else float(inst.offset_z)
         shift = [
             target_cx + float(inst.offset_x) - float((g_min[0] + g_max[0]) / 2.0),
             target_cy + float(inst.offset_y) - float((g_min[1] + g_max[1]) / 2.0),
@@ -1153,6 +1157,7 @@ def prepare_painted_3mf_for_slicer(
     model_chunks: list[str] = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">',
+        ' <metadata name="Application">OrcaSlicer-2.2.0</metadata>',
         ' <metadata name="BambuStudio:3mfVersion">1</metadata>',
         ' <metadata name="BambuStudio:MmPaintingVersion">1</metadata>',
         " <resources>",
@@ -1193,7 +1198,8 @@ def prepare_painted_3mf_for_slicer(
 
         g_min = np.min(np.vstack(min_pts), axis=0)
         g_max = np.max(np.vstack(max_pts), axis=0)
-        z_lift = 0.0 if inst.drop_to_bed else max(0.0, float(inst.offset_z))
+        # offset_z puede ser negativo (hundir bajo la cama) — no clampear a 0
+        z_lift = 0.0 if inst.drop_to_bed else float(inst.offset_z)
         shift = np.array(
             [
                 target_cx + float(inst.offset_x) - float((g_min[0] + g_max[0]) / 2.0),
@@ -2346,6 +2352,14 @@ def auto_orient_mesh(
         multimaterial_parts=parts_info,
     )
 
+    # Clasificación semántica para enriquecer la respuesta del botón Auto-orientar
+    _auto_geom_class = _classify_mesh_geometry(
+        raw_mesh, parts_info if is_3mf else [], is_3mf,
+        is_3mf and (len(parts_info) > 1),
+        model_path.stem,
+        scale_percent / 100.0,
+    )
+
     if analysis.fits_in_volume:
         msg = (
             f"Auto-orientado al {scale_percent:.0f}% "
@@ -2365,6 +2379,9 @@ def auto_orient_mesh(
         scale_percent=scale_percent,
         message=msg,
         analysis=analysis,
+        object_category=_auto_geom_class["category"],
+        semantic_summary=_auto_geom_class["semantic_summary"],
+        aesthetic_badge=_auto_geom_class["aesthetic_badge"],
     )
 
 
@@ -3165,6 +3182,215 @@ def _collect_multipoint_candidate_mats(
     return mats
 
 
+def _classify_mesh_geometry(
+    eval_mesh: trimesh.Trimesh,
+    extracted_parts: list[tuple[Any, trimesh.Trimesh]],
+    is_3mf: bool,
+    is_multicolor: bool,
+    model_path_stem: str,
+    scale_factor: float = 1.0,
+) -> dict[str, Any]:
+    """Clasifica la geometría en PLANAR_OBJECT_OR_BOX, CHARACTER_OR_FACE,
+    MECHANICAL_OR_TUBULAR o GENERAL para orientación semántica inteligente.
+
+    Retorna:
+      category, aesthetic_face_normal, aesthetic_face_area_pct,
+      back_face_normal, semantic_summary, aesthetic_badge
+    """
+    try:
+        normals = np.asarray(eval_mesh.face_normals, dtype=np.float64)
+        areas = np.asarray(eval_mesh.area_faces, dtype=np.float64)
+        total_area = float(areas.sum()) or 1.0
+
+        bounds = eval_mesh.bounds
+        extents = (bounds[1] - bounds[0]) * scale_factor
+        sorted_ext = np.sort(extents)
+        thin_ratio = float(sorted_ext[0]) / max(float(sorted_ext[2]), 1e-6)
+        mid_ratio = float(sorted_ext[1]) / max(float(sorted_ext[2]), 1e-6)
+
+        FACE_AXES: list[tuple[str, np.ndarray]] = [
+            ("+X", np.array([1.0, 0.0, 0.0])),
+            ("-X", np.array([-1.0, 0.0, 0.0])),
+            ("+Y", np.array([0.0, 1.0, 0.0])),
+            ("-Y", np.array([0.0, -1.0, 0.0])),
+            ("+Z", np.array([0.0, 0.0, 1.0])),
+            ("-Z", np.array([0.0, 0.0, -1.0])),
+        ]
+        normal_area_pct: dict[str, float] = {}
+        for label, axis in FACE_AXES:
+            cos_sim = normals @ axis
+            mask = cos_sim > 0.7
+            normal_area_pct[label] = float(areas[mask].sum()) / total_area
+
+        pairs = [("+X", "-X"), ("+Y", "-Y"), ("+Z", "-Z")]
+        max_pair_pct = max(
+            normal_area_pct[a] + normal_area_pct[b] for a, b in pairs
+        )
+
+        # PLANAR_OBJECT_OR_BOX: forma plana o par de caras dominante >= 20%
+        is_planar = (thin_ratio < 0.30 and mid_ratio < 0.80) or max_pair_pct >= 0.20
+
+        # MECHANICAL_OR_TUBULAR: simetría radial en sección central
+        is_cylindrical = False
+        try:
+            verts = eval_mesh.vertices
+            z_c = float(verts[:, 2].mean())
+            z_r = float(verts[:, 2].max()) - float(verts[:, 2].min())
+            mid_v = verts[
+                (verts[:, 2] > z_c - z_r * 0.1) & (verts[:, 2] < z_c + z_r * 0.1)
+            ]
+            if len(mid_v) >= 20:
+                xy_c = mid_v[:, :2].mean(axis=0)
+                radii = np.linalg.norm(mid_v[:, :2] - xy_c, axis=1)
+                r_mean = float(radii.mean()) or 1e-6
+                r_cv = float(radii.std()) / r_mean
+                is_cylindrical = (
+                    r_cv < 0.22
+                    and float(extents[2]) > max(float(extents[0]), float(extents[1])) * 0.6
+                )
+        except Exception:
+            pass
+
+        # Entropía de distribución de normales
+        normal_entropy = 0.0
+        try:
+            pmf = np.array(list(normal_area_pct.values()))
+            pmf = pmf[pmf > 1e-6]
+            pmf /= pmf.sum()
+            normal_entropy = float(-np.sum(pmf * np.log(pmf + 1e-9)))
+        except Exception:
+            pass
+
+        char_keywords = (
+            "robot", "char", "fig", "head", "bust", "mini", "toy",
+            "personaje", "figura", "sheep", "oveja", "cat", "dog",
+            "bunny", "dragon", "skull", "face", "rostro", "cara",
+            "cuerpo", "body", "mando", "bebe", "baby",
+        )
+        is_character_name = any(tok in model_path_stem.lower() for tok in char_keywords)
+        x_sym = 1.0 - abs(normal_area_pct["+X"] - normal_area_pct["-X"]) / max(
+            normal_area_pct["+X"] + normal_area_pct["-X"], 1e-6
+        )
+        y_sym = 1.0 - abs(normal_area_pct["+Y"] - normal_area_pct["-Y"]) / max(
+            normal_area_pct["+Y"] + normal_area_pct["-Y"], 1e-6
+        )
+        is_character = (
+            is_character_name
+            or (
+                is_multicolor
+                and not is_planar
+                and not is_cylindrical
+                and normal_entropy > 1.5
+            )
+            or (
+                normal_entropy > 1.6
+                and max(x_sym, y_sym) > 0.75
+                and not is_planar
+                and not is_cylindrical
+            )
+        )
+
+        aesthetic_face_normal: list[float] | None = None
+        aesthetic_face_area_pct: float = 0.0
+        back_face_normal: list[float] | None = None
+
+        FACE_AXES_DICT = dict(FACE_AXES)
+        OPP = {"+X": "-X", "-X": "+X", "+Y": "-Y", "-Y": "+Y", "+Z": "-Z", "-Z": "+Z"}
+
+        if is_planar:
+            # Cara con más triángulos finos = cara estética (frontal/decorada)
+            best_dir: str | None = None
+            best_fine_pct: float = -1.0
+            for label, axis in FACE_AXES:
+                cos_sim = normals @ axis
+                mask = cos_sim > 0.7
+                if not np.any(mask):
+                    continue
+                face_areas_here = areas[mask]
+                q25 = float(np.percentile(face_areas_here, 25))
+                fine_ratio = float(np.sum(face_areas_here <= q25)) / max(len(face_areas_here), 1)
+                # Penalizar cara de cama (-Z) como estética
+                z_penalty = 0.5 if label == "-Z" else 1.0
+                if fine_ratio * z_penalty > best_fine_pct:
+                    best_fine_pct = fine_ratio * z_penalty
+                    best_dir = label
+            if best_dir is not None:
+                v = FACE_AXES_DICT[best_dir]
+                aesthetic_face_normal = [round(float(v[0]), 3), round(float(v[1]), 3), round(float(v[2]), 3)]
+                aesthetic_face_area_pct = round(normal_area_pct[best_dir] * 100.0, 1)
+                opp_dir = OPP.get(best_dir, "-Z")
+                v2 = FACE_AXES_DICT[opp_dir]
+                back_face_normal = [round(float(v2[0]), 3), round(float(v2[1]), 3), round(float(v2[2]), 3)]
+
+        elif is_character:
+            hero = _detect_hero_face_normal(eval_mesh, extracted_parts, is_3mf)
+            if hero is not None:
+                aesthetic_face_normal = hero
+                aesthetic_face_area_pct = 25.0
+
+        # Ajustar aesthetic_face_area_pct con partes de detalle multicolor
+        if is_multicolor and len(extracted_parts) > 1:
+            try:
+                total_a = float(np.asarray(eval_mesh.area_faces).sum()) or 1.0
+                detail_area = sum(
+                    float(np.asarray(pm.area_faces).sum())
+                    for _, pm in extracted_parts
+                    if 0.001 * total_a <= float(np.asarray(pm.area_faces).sum()) <= 0.18 * total_a
+                )
+                aesthetic_face_area_pct = max(aesthetic_face_area_pct, round(detail_area / total_a * 100.0, 1))
+            except Exception:
+                pass
+
+        if is_cylindrical:
+            category = "MECHANICAL_OR_TUBULAR"
+            semantic_summary = (
+                f"Pieza cilíndrica o tubular "
+                f"(simetría radial, relación Z={round(float(extents[2]) / max(float(extents[0]), float(extents[1])), 1)}x)"
+            )
+            aesthetic_badge = "Cara exterior · Sin restricción de frente"
+        elif is_planar:
+            category = "PLANAR_OBJECT_OR_BOX"
+            if thin_ratio < 0.15:
+                semantic_summary = f"Placa o tapa plana (ratio={round(thin_ratio, 2)})"
+            else:
+                semantic_summary = (
+                    f"Carcasa o cuadro (par dominante {round(max_pair_pct * 100.0, 0):.0f}%)"
+                )
+            aesthetic_badge = "Cara decorada hacia arriba (protected)" if aesthetic_face_normal else "Cara plana"
+        elif is_character:
+            category = "CHARACTER_OR_FACE"
+            semantic_summary = (
+                f"Personaje o figura "
+                f"(entropía={round(normal_entropy, 2)}, multicolor={is_multicolor})"
+            )
+            aesthetic_badge = "Frente protegido · Soportes en espalda (protected)"
+        else:
+            category = "GENERAL"
+            semantic_summary = (
+                f"Pieza general "
+                f"({round(float(extents[0]), 1)}×{round(float(extents[1]), 1)}×{round(float(extents[2]), 1)} mm)"
+            )
+            aesthetic_badge = ""
+
+        return {
+            "category": category,
+            "aesthetic_face_normal": aesthetic_face_normal,
+            "aesthetic_face_area_pct": aesthetic_face_area_pct,
+            "back_face_normal": back_face_normal,
+            "semantic_summary": semantic_summary,
+            "aesthetic_badge": aesthetic_badge,
+        }
+    except Exception:
+        return {
+            "category": "GENERAL",
+            "aesthetic_face_normal": None,
+            "aesthetic_face_area_pct": 0.0,
+            "back_face_normal": None,
+            "semantic_summary": "",
+            "aesthetic_badge": "",
+        }
+
+
 def _detect_hero_face_normal(
     raw_mesh: trimesh.Trimesh,
     extracted_parts: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]],
@@ -3272,6 +3498,26 @@ def evaluate_orientation_candidates(
     )
     hero_face_detected = bool(hero_vec_np is not None and is_character_like)
 
+    # scale_factor debe estar definido ANTES de _classify_mesh_geometry y _eval_r_mat
+    scale_factor = max(0.05, scale_percent / 100.0)
+
+    # Clasificación semántica de la pieza
+    geom_class = _classify_mesh_geometry(
+        eval_mesh, extracted, is_3mf, is_multicolor, model_path.stem, scale_factor
+    )
+    object_category = geom_class["category"]
+    aesthetic_face_normal_raw = geom_class["aesthetic_face_normal"]
+    aesthetic_face_np = (
+        np.array(aesthetic_face_normal_raw, dtype=np.float64)
+        if aesthetic_face_normal_raw is not None
+        else None
+    )
+    # Para CHARACTER_OR_FACE: usar hero_vec_np como aesthetic si disponible
+    if object_category == "CHARACTER_OR_FACE" and hero_vec_np is not None:
+        aesthetic_face_np = hero_vec_np
+    # Umbral: voladizo sobre cara estética = soporte que daña la pieza
+    _AESTHETIC_OH_COS = math.cos(math.radians(45.0))
+
     hull = eval_mesh.convex_hull
     hull_verts = hull.vertices.copy()
     to_origin, _ = trimesh.bounds.oriented_bounds(hull)
@@ -3284,7 +3530,7 @@ def evaluate_orientation_candidates(
     centers_sub = eval_mesh.triangles_center[::step].copy()
     tot_area = float(areas_sub.sum()) or 1.0
 
-    scale_factor = max(0.05, scale_percent / 100.0)
+    # scale_factor ya fue inicializado antes de _classify_mesh_geometry
     base_hull = hull_verts * scale_factor
     base_centers = centers_sub * scale_factor
     oh_45_cos = math.cos(math.radians(45.0))
@@ -3380,6 +3626,38 @@ def evaluate_orientation_candidates(
                 # Ángulo óptimo de personaje (reclinado 20-45° / elevación frontal 45-75°)
                 hero_penalty = 0.72
 
+        # Penalización de cara estética: si voladizos caen sobre zona estética → 10x penalidad
+        aesthetic_status = "neutral"
+        visible_face_support_pct = 0.0
+        if aesthetic_face_np is not None:
+            rot_aes = r_mat @ aesthetic_face_np
+            aes_z = float(rot_aes[2])
+            # Cara estética mirando hacia abajo → soportes dañarían la pieza
+            if aes_z < -0.3:
+                # Medir qué % de voladizos caen en el hemisferio de la cara estética
+                rot_n_local = normals_sub @ r_mat.T
+                rot_aes_dir = rot_n_local @ aesthetic_face_np  # similitud con cara estética original
+                oh_aes_mask = (rot_n_local[:, 2] < -_AESTHETIC_OH_COS) & (rot_aes_dir > 0.4)
+                aes_oh_pct = float(areas_sub[oh_aes_mask].sum()) / tot_area * 100.0
+                visible_face_support_pct = round(aes_oh_pct, 1)
+                if aes_oh_pct > 1.5:
+                    hero_penalty = max(hero_penalty, 10.0)   # 10× penalidad
+                    aesthetic_status = "exposed"
+                else:
+                    aesthetic_status = "caution" if aes_z < 0.0 else "neutral"
+            elif aes_z > 0.3:
+                aesthetic_status = "protected"
+            else:
+                aesthetic_status = "caution"
+            # PLANAR_OBJECT_OR_BOX: nunca boca abajo si cara estética = +Z
+            if object_category == "PLANAR_OBJECT_OR_BOX" and aes_z < -0.5:
+                hero_penalty = max(hero_penalty, 10.0)
+                aesthetic_status = "exposed"
+            # CHARACTER_OR_FACE: prohibir cara mirando hacia cama
+            if object_category == "CHARACTER_OR_FACE" and aes_z < -0.1:
+                hero_penalty = max(hero_penalty, 9.0)
+                aesthetic_status = "exposed"
+
         # Zonas de contacto y separación máxima (span_mm) en z <= min_z + 0.6 mm
         touch_xy = rot_hull[rot_hull[:, 2] <= float(p_min[2]) + 0.6][:, :2]
         contact_zones_count, contact_span_mm = _count_xy_contact_zones_and_span(touch_xy)
@@ -3405,6 +3683,8 @@ def evaluate_orientation_candidates(
             "est_time_proxy": est_time_proxy,
             "hero_face_elevation_deg": hero_elev_deg,
             "hero_face_penalty": hero_penalty,
+            "aesthetic_status": aesthetic_status,
+            "visible_face_support_pct": visible_face_support_pct,
         }
 
     orig_eval = _eval_r_mat(np.eye(3), (0.0, 0.0, 0.0))
@@ -3602,6 +3882,9 @@ def evaluate_orientation_candidates(
                 "fits_bed": ev["fits_bed"],
                 "hero_face_elevation_deg": ev.get("hero_face_elevation_deg"),
                 "is_recommended": item["id"] == recommended_id,
+                "aesthetic_status": ev.get("aesthetic_status"),
+                "aesthetic_badge": geom_class["aesthetic_badge"] if item["id"] == recommended_id else ev.get("aesthetic_badge_local"),
+                "visible_face_support_pct": ev.get("visible_face_support_pct"),
             }
         )
 
@@ -3614,6 +3897,9 @@ def evaluate_orientation_candidates(
         "hero_face_normal": raw_mesh_hero if hero_face_detected else None,
         "recommended_id": recommended_id,
         "options": options_out,
+        "object_category": object_category,
+        "semantic_summary": geom_class["semantic_summary"],
+        "aesthetic_badge": geom_class["aesthetic_badge"],
     }
 
 
@@ -4710,8 +4996,9 @@ def assemble_scene_objects_for_slicer(
     has_any_paint = False
     has_any_support_paint = False
     next_oid = 1
+    # Incluir también partes hundidas (offset_z < 0) como "no en cama"
     has_floating_parts = len(scene_objects) > 1 and any(
-        (not getattr(o, "drop_to_bed", True)) and float(getattr(o, "offset_z", 0.0) or 0.0) > 0.05
+        (not getattr(o, "drop_to_bed", True)) and abs(float(getattr(o, "offset_z", 0.0) or 0.0)) > 0.05
         for o in scene_objects
     )
     assembly_parts: list[tuple[int, str, int | None, list[int]]] = []
@@ -5006,7 +5293,9 @@ def assemble_scene_objects_for_slicer(
     if not xml_objects:
         raise ValueError("No hay objetos activos válidos para ensamblar el .3mf.")
 
-    meta_chunks: list[str] = []
+    meta_chunks: list[str] = [
+        '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n',
+    ]
     if has_any_paint or has_any_support_paint:
         meta_chunks.append('  <metadata name="BambuStudio:3mfVersion">1</metadata>\n')
     if has_any_paint:
@@ -5025,6 +5314,7 @@ def assemble_scene_objects_for_slicer(
         'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"'
         + slic3rpe_ns
         + '>\n'
+        '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
         + meta_block
         + '  <resources>\n'
         + "\n".join(xml_objects)
@@ -5198,18 +5488,20 @@ def export_instances_with_support_paint_3mf(
 
     settings_chunks.append("</config>")
     meta_block = (
+        '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
         '  <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
         '  <metadata name="BambuStudio:FdmSupportsPaintingVersion">1</metadata>\n'
         '  <metadata name="slic3rpe:Version3mf">1</metadata>\n'
         '  <metadata name="slic3rpe:FdmSupportsPaintingVersion">1</metadata>\n'
         if has_any_support_paint
-        else ""
+        else '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
     )
     model_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<model unit="millimeter" xml:lang="en-US" '
         'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
         'xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">\n'
+        '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
         + meta_block
         + '  <resources>\n'
         + "\n".join(xml_objects)
@@ -5556,6 +5848,7 @@ def inject_support_blockers_into_3mf(
             '<model unit="millimeter" xml:lang="en-US" '
             'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
             'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06">\n'
+            '  <metadata name="Application">OrcaSlicer-2.2.0</metadata>\n'
             "  <resources>\n"
             + "\n".join(obj_blocks)
             + '\n    <object id="1" type="model">\n      <components>\n'

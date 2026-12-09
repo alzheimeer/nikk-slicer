@@ -669,7 +669,7 @@ function SceneObjectItemPreview({
           onCommitOffset({
             offset_x: Math.round(p.x * 10) / 10,
             offset_y: Math.round(-p.z * 10) / 10,
-            offset_z: obj.drop_to_bed ? 0 : Math.max(0, Math.round(p.y * 10) / 10),
+            offset_z: obj.drop_to_bed ? 0 : Math.round(p.y * 10) / 10,
           });
         }
       }
@@ -1529,7 +1529,7 @@ function SingleInstancePreview({
 
   const worldPos: [number, number, number] = [
     inst.offset_x,
-    inst.drop_to_bed ? 0 : Math.max(0, inst.offset_z),
+    inst.drop_to_bed ? 0 : inst.offset_z,
     -inst.offset_y,
   ];
 
@@ -1758,7 +1758,7 @@ function SingleInstancePreview({
     if (activeCadTool === 'move') {
       const nextX = Math.round(grp.position.x * 10) / 10;
       const nextY = Math.round(-grp.position.z * 10) / 10;
-      const nextZ = inst.drop_to_bed ? 0 : Math.max(0, Math.round(grp.position.y * 10) / 10);
+      const nextZ = inst.drop_to_bed ? 0 : Math.round(grp.position.y * 10) / 10;
       grp.position.set(nextX, nextZ, -nextY);
       onCommitOffset({ offset_x: nextX, offset_y: nextY, offset_z: nextZ });
     } else if (activeCadTool === 'rotate') {
@@ -2170,7 +2170,7 @@ function CutPlaneOverlay({
 
   return (
     <group position={[0, cutZMm, 0]} rotation={rotEuler}>
-      <mesh rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
         <planeGeometry args={[bedSpan * 0.85, bedSpan * 0.85]} />
         <meshBasicMaterial
           color="#06b6d4"
@@ -3193,7 +3193,7 @@ export function Viewport3D({
             offset_y: nextY,
             plate_id: resolvePlateIdAtXY(nextX, nextY),
             ...(dz !== 0 && !o.drop_to_bed
-              ? { offset_z: Math.max(0, Math.round((o.offset_z + dz) * 10) / 10) }
+              ? { offset_z: Math.round((o.offset_z + dz) * 10) / 10 }
               : {}),
           };
         }),

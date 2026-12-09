@@ -519,6 +519,7 @@ def _build_slicer_cli_cmd(
     out_dir: Path,
     filament_ids: list[int] | None,
     arrange_mode: str = "0",
+    needs_ensure_on_bed: bool = True,
 ) -> tuple[list[str], bool]:
     filaments_arg = ";".join(str(p) for p in patched.filament_jsons)
     cmd = [
@@ -527,7 +528,14 @@ def _build_slicer_cli_cmd(
         "2",
         "--arrange",
         arrange_mode,
-        "--ensure-on-bed",
+    ]
+    # Solo pasa --ensure-on-bed cuando todos los objetos usan drop_to_bed.
+    # Si algún objeto tiene drop_to_bed=False (Z libre), el CLI de OrcaSlicer/Orca-Flashforge
+    # debe respetar el Z del .3mf — su ajuste_min_z está comentado en bbs_3mf.cpp
+    # y ensure_on_bed defaultea a false (PrintConfig.cpp:13286).
+    if needs_ensure_on_bed:
+        cmd.append("--ensure-on-bed")
+    cmd += [
         "--load-settings",
         f"{patched.machine_json};{patched.process_json}",
         "--load-filaments",
@@ -545,6 +553,25 @@ def _build_slicer_cli_cmd(
     return cmd, has_3mf
 
 
+def _request_needs_ensure_on_bed(request: SliceRequest | None) -> bool:
+    """Devuelve True solo cuando TODOS los objetos/instancias piden drop_to_bed.
+    Si alguno tiene drop_to_bed=False (Z libre: hundido o elevado), el CLI no debe
+    llamar ensure_on_bed() para que respete la posición Z del .3mf.
+    Verifica nivel raíz (drop_to_bed), scene_objects e instances."""
+    if request is None:
+        return True
+    # Nivel raíz: modelo único (STL/3MF sin scene_objects ni instances múltiples)
+    if not getattr(request, "drop_to_bed", True):
+        return False
+    for obj in (getattr(request, "scene_objects", None) or []):
+        if not getattr(obj, "drop_to_bed", True):
+            return False
+    for inst in (getattr(request, "instances", None) or []):
+        if not getattr(inst, "drop_to_bed", True):
+            return False
+    return True
+
+
 def run_slicer_cli(
     printer: PrinterConfig,
     stl_path: Path | list[Path],
@@ -558,7 +585,17 @@ def run_slicer_cli(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     model_paths = stl_path if isinstance(stl_path, list) else [stl_path]
-    cmd, has_3mf = _build_slicer_cli_cmd(printer, model_paths, patched, out_dir, filament_ids)
+    needs_eob = _request_needs_ensure_on_bed(request)
+    cmd, has_3mf = _build_slicer_cli_cmd(
+        printer, model_paths, patched, out_dir, filament_ids,
+        needs_ensure_on_bed=needs_eob,
+    )
+    logger.info(
+        "CLI Z-mode: drop_to_bed_root=%s, needs_ensure_on_bed=%s | cmd=%s",
+        getattr(request, "drop_to_bed", "N/A"),
+        needs_eob,
+        " ".join(str(c) for c in cmd),
+    )
 
     def _clean_out_dir() -> None:
         for stale in out_dir.glob("*"):

@@ -441,6 +441,7 @@ export interface SlicedProfileFilament {
   fan_min_speed: number;
   fan_max_speed: number;
   overhang_fan_speed: number;
+  support_interface_fan_speed?: number;
   retraction_length: number;
   retraction_speed: number;
   max_volumetric_flow: number;
@@ -561,6 +562,7 @@ export interface SlicedProfileSnapshot {
     support_filament?: number;
     support_interface_filament: number;
     z_color_changes: ZColorRange[];
+    wipe_tower_no_sparse_layers?: boolean;
   };
   others: {
     brim_type: string;

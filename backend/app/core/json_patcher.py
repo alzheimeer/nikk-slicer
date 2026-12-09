@@ -851,6 +851,7 @@ def patch_profiles_for_job(
                 slot_data["fan_min_speed"] = ["30"]
                 slot_data["fan_max_speed"] = ["55"]
                 slot_data["overhang_fan_speed"] = ["60"]
+                slot_data["support_interface_fan_speed"] = ["100"]
             elif eff_slot_mat == "abs":
                 slot_data["fan_min_speed"] = ["15"]
                 slot_data["fan_max_speed"] = ["30"]
@@ -863,6 +864,7 @@ def patch_profiles_for_job(
                 slot_data["fan_min_speed"] = ["70"]
                 slot_data["fan_max_speed"] = ["100"]
                 slot_data["overhang_fan_speed"] = ["100"]
+                slot_data["support_interface_fan_speed"] = ["100"]
             _apply_bed_temps(slot_data, eff_bed_temp)
 
             vol_lim = (
@@ -992,6 +994,8 @@ def patch_profiles_for_job(
         sup_fil = "0" if request.support_extruder < 0 else str(request.support_extruder + 1)
         process_data["support_filament"] = sup_fil
         process_data["support_interface_filament"] = sup_fil
+        # Omitir capas sin cambio de color en torre de purga (reduce tiempo y material)
+        process_data["wipe_tower_no_sparse_layers"] = "1"
 
         # Limitar velocidades lineales si algún extrusor activo tiene caudal bajo (TPU o boquilla 0.2)
         if active_slot_flows and (
@@ -1410,6 +1414,7 @@ def _apply_profile_overrides(
         "prime_tower_infill_gap": ("prime_tower_infill_gap", "pct"),
         "wipe_tower_wall_type": ("wipe_tower_wall_type", "str"),
         "wipe_tower_cone_angle": ("wipe_tower_cone_angle", "float"),
+        "wipe_tower_no_sparse_layers": ("wipe_tower_no_sparse_layers", "bool"),
         "prime_tower_rib_width": ("wipe_tower_rib_width", "float"),
         "wipe_tower_rib_width": ("wipe_tower_rib_width", "float"),
         "flush_into_infill": ("flush_into_infill", "bool"),
@@ -1492,6 +1497,7 @@ def _apply_profile_overrides(
                 "fan_min_speed": "fan_min_speed",
                 "fan_max_speed": "fan_max_speed",
                 "overhang_fan_speed": "overhang_fan_speed",
+                "support_interface_fan_speed": "support_interface_fan_speed",
                 "retraction_length": "filament_retraction_length",
                 "retraction_speed": "filament_retraction_speed",
                 "z_hop": "z_hop",
@@ -1577,6 +1583,7 @@ def build_sliced_profile_snapshot(
                 "fan_min_speed": _as_float(fdata.get("fan_min_speed"), 35.0),
                 "fan_max_speed": _as_float(fdata.get("fan_max_speed"), 100.0),
                 "overhang_fan_speed": _as_float(fdata.get("overhang_fan_speed"), 100.0),
+                "support_interface_fan_speed": _as_float(fdata.get("support_interface_fan_speed"), 100.0),
                 "retraction_length": _as_float(fdata.get("retraction_length") or mach.get("retraction_length"), 0.8),
                 "retraction_speed": _as_float(fdata.get("retraction_speed") or mach.get("retraction_speed"), 40.0),
                 "max_volumetric_flow": _as_float(fdata.get("filament_max_volumetric_speed"), 18.0),
@@ -1754,6 +1761,7 @@ def build_sliced_profile_snapshot(
             "support_filament": _as_int(proc.get("support_filament"), 0),
             "support_interface_filament": _as_int(proc.get("support_interface_filament"), 0),
             "z_color_changes": [z.model_dump() for z in (request.z_color_ranges or [])],
+            "wipe_tower_no_sparse_layers": _as_str(proc.get("wipe_tower_no_sparse_layers"), "1") == "1",
         },
         "others": {
             "brim_type": _as_str(proc.get("brim_type"), "no_brim"),
