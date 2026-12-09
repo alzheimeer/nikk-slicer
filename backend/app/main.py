@@ -1510,28 +1510,80 @@ def _execute_slice_job_sync(
             )
 
             if not req.drop_to_bed and float(req.offset_z or 0.0) < -0.05:
-                # Z < 0 (hundido): recortar malla en Z=0 y pasar como STL.
-                # ensure_on_bed() del CLI no moverá nada porque min_z≈0
-                # → se lamina solo la geometría que queda encima de la cama.
-                try:
-                    clipped = mesh.slice_plane(
-                        plane_origin=[0, 0, 0],
-                        plane_normal=[0, 0, 1],
-                        cap=True,
+                # Z < 0 (hundido):
+                # Si la fuente es .3mf: preservar paint_color por triángulo sustituyendo
+                # solo los vértices del sub-modelo con la posición transformada.
+                # OrcaSlicer maneja el clip en Z=0 nativamente (MultiMaterialSegmentation.cpp:1218)
+                # y preserva las asignaciones paint_color para las capas > 0.
+                # Si la fuente es .stl: clip en Python + STL (no hay colores que preservar).
+                if cached_path.suffix.lower() == ".3mf":
+                    import zipfile as _zf, io as _io, re as _re
+                    input_3mf_path = job_dir / "input_prepared.3mf"
+
+                    # La malla ya tiene los vértices en la posición correcta (Z < 0 bakeado)
+                    new_verts = mesh.vertices
+
+                    buf = _io.BytesIO()
+                    with _zf.ZipFile(str(cached_path), "r") as zin:
+                        with _zf.ZipFile(buf, "w", compression=_zf.ZIP_DEFLATED) as zout:
+                            for entry in zin.infolist():
+                                name = entry.filename
+                                if name.startswith("3D/Objects/") and name.endswith(".model"):
+                                    # Reemplazar SOLO los vértices, conservar triángulos
+                                    # con sus atributos paint_color intactos
+                                    orig = zin.read(name).decode("utf-8", errors="ignore")
+
+                                    # Generar nuevas líneas de vértices
+                                    new_v_block = "\n".join(
+                                        f'   <vertex x="{v[0]:.5f}" y="{v[1]:.5f}" z="{v[2]:.5f}"/>'
+                                        for v in new_verts
+                                    )
+                                    # Sustituir bloque <vertices>...</vertices>
+                                    patched = _re.sub(
+                                        r"<vertices>.*?</vertices>",
+                                        f"<vertices>\n{new_v_block}\n   </vertices>",
+                                        orig,
+                                        flags=_re.DOTALL,
+                                    )
+                                    zout.writestr(name, patched.encode("utf-8"))
+                                elif name == "3D/3dmodel.model":
+                                    # Resetear item transform a identidad
+                                    # (Z ya está bakeado en los vértices del sub-modelo)
+                                    orig = zin.read(name).decode("utf-8", errors="ignore")
+                                    _IDENTITY = "1 0 0 0 1 0 0 0 1 0 0 0"
+                                    patched = _re.sub(
+                                        r'(<item\b[^>]*?\s)transform="[^"]*"',
+                                        rf'\1transform="{_IDENTITY}"',
+                                        orig,
+                                    )
+                                    if _IDENTITY not in patched and "<item " in patched:
+                                        patched = patched.replace("<item ", f'<item transform="{_IDENTITY}" ')
+                                    zout.writestr(name, patched.encode("utf-8"))
+                                else:
+                                    zout.writestr(entry, zin.read(name))
+                    _atomic_write_bytes(input_3mf_path, buf.getvalue())
+                    model_input = input_3mf_path
+                else:
+                    # Fuente STL: clip en Z=0 + STL (sin colores que preservar)
+                    try:
+                        clipped = mesh.slice_plane(
+                            plane_origin=[0, 0, 0],
+                            plane_normal=[0, 0, 1],
+                            cap=True,
+                        )
+                        if clipped is not None and len(clipped.vertices) > 0:
+                            mesh = clipped
+                    except Exception:
+                        pass
+                    stl_for_slicer = job_dir / "input_prepared.stl"
+                    exported_stl = mesh.export(file_type="stl")
+                    stl_bytes = (
+                        exported_stl
+                        if isinstance(exported_stl, (bytes, bytearray))
+                        else str(exported_stl).encode("utf-8")
                     )
-                    if clipped is not None and len(clipped.vertices) > 0:
-                        mesh = clipped
-                except Exception:
-                    pass  # Si falla el corte, usar malla completa (mínimo Z aún negativo)
-                stl_for_slicer = job_dir / "input_prepared.stl"
-                exported_stl = mesh.export(file_type="stl")
-                stl_bytes = (
-                    exported_stl
-                    if isinstance(exported_stl, (bytes, bytearray))
-                    else str(exported_stl).encode("utf-8")
-                )
-                _atomic_write_bytes(stl_for_slicer, bytes(stl_bytes))
-                model_input = stl_for_slicer
+                    _atomic_write_bytes(stl_for_slicer, bytes(stl_bytes))
+                    model_input = stl_for_slicer
 
             elif not req.drop_to_bed and float(req.offset_z or 0.0) > 0.05:
                 # Z > 0 (elevado): necesita 3MF con Application=OrcaSlicer para que
