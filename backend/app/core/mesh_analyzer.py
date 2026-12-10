@@ -1494,11 +1494,17 @@ def analyze_mesh_object(
             or b_min[1] < -0.05
             or b_max[1] > bed_y + 0.05
             or max_z_pos > bed_z + 0.05
-            or min_z_pos < -0.05
         ):
             fits = False
             warnings.append(
                 f"Posición/instancias fuera del volumen de {printer.display_name} ({bed_x:.0f}×{bed_y:.0f}×{bed_z:.0f} mm)."
+            )
+        elif min_z_pos < -0.05:
+            # Modelo intencionalmente hundido bajo la cama (Z=0 OFF).
+            # La parte bajo Z=0 se recortará al laminar — no bloquear fits_in_volume.
+            warnings.append(
+                f"Modelo hundido {abs(min_z_pos):.1f} mm bajo la cama (Z=0 OFF). "
+                f"Solo se laminará la geometría sobre Z=0 ({max_z_pos:.1f} mm de alto)."
             )
 
     # Detección de voladizos críticos (> 50°) y área de apoyo en la base Z=0
