@@ -775,7 +775,9 @@ function SceneObjectItemPreview({
     return buildColorPaintOverlayGeometry(
       transformed.geo,
       cMap,
-      colorPaintConfig?.extruderColors ?? extruderColors ?? [],
+      // Fix #cc80e92062: extruderColors prop (live) tiene prioridad sobre colorPaintConfig
+      // para que los cambios de filamento actualicen el gizmo de pintura inmediatamente
+      (extruderColors && extruderColors.length > 0 ? extruderColors : colorPaintConfig?.extruderColors) ?? [],
     );
   }, [transformed, ghostMode, obj.color_paint_map, colorPaintConfig?.extruderColors, extruderColors]);
 
@@ -1730,7 +1732,7 @@ function SingleInstancePreview({
     return buildColorPaintOverlayGeometry(
       stlBaseResult.geo,
       cMap,
-      colorPaintConfig?.extruderColors ?? extruderColors ?? [],
+      (extruderColors && extruderColors.length > 0 ? extruderColors : colorPaintConfig?.extruderColors) ?? [],
     );
   }, [stlBaseResult, ghostMode, inst.color_paint_map, colorPaintConfig?.extruderColors, extruderColors]);
 

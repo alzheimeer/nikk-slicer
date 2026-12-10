@@ -529,7 +529,10 @@ export function parseGcodeLayers(
     if (!raw) continue;
 
     if (raw.startsWith(';')) {
-      if (raw.startsWith('; SLICERHUB_EXTRUDER_COLORS')) {
+      // Fix #b0906bbfeb: normalizar comentario — soportar "; TAG" (con espacio) igual que ";TAG"
+      const rawNorm = raw[1] === ' ' ? ';' + raw.slice(2) : raw;
+
+      if (rawNorm.startsWith('; SLICERHUB_EXTRUDER_COLORS') || rawNorm.startsWith(';SLICERHUB_EXTRUDER_COLORS') || raw.startsWith('; SLICERHUB_EXTRUDER_COLORS')) {
         const eq = raw.indexOf('=');
         if (eq !== -1) {
           const cols = raw
@@ -541,7 +544,7 @@ export function parseGcodeLayers(
             headerColors[i] = cols[i];
           }
         }
-      } else if (raw.startsWith('; estimated printing time')) {
+      } else if (raw.startsWith('; estimated printing time') || rawNorm.startsWith(';estimated printing time')) {
         const eq = raw.indexOf('=');
         if (eq !== -1) {
           const parsedSec = parseOrcaDurationToSeconds(raw.slice(eq + 1));
@@ -549,15 +552,15 @@ export function parseGcodeLayers(
             headerEstimatedTimeSec = parsedSec;
           }
         }
-      } else if (raw.startsWith(';LAYER_CHANGE')) {
+      } else if (rawNorm.startsWith(';LAYER_CHANGE')) {
         flushChain();
         insidePrint = true;
         sawExplicitLayerMarker = true;
         waitingLayerZ = true;
-      } else if (raw.startsWith('; EXECUTABLE_BLOCK_START')) {
+      } else if (rawNorm.startsWith('; EXECUTABLE_BLOCK_START') || rawNorm.startsWith(';EXECUTABLE_BLOCK_START')) {
         if (!hasLayerMarkers) insidePrint = true;
-      } else if (waitingLayerZ && raw.startsWith(';Z:')) {
-        const parsedZ = parseFloat(raw.slice(3));
+      } else if (waitingLayerZ && (rawNorm.startsWith(';Z:') || raw.startsWith('; Z:'))) {
+        const parsedZ = parseFloat(rawNorm.slice(3));
         if (Number.isFinite(parsedZ) && parsedZ >= 0) {
           currentLayerZ = parsedZ;
           currentLayerIdx = layerZs.length;
@@ -566,19 +569,19 @@ export function parseGcodeLayers(
           layerElapsedMarks.push(null);
         }
         waitingLayerZ = false;
-      } else if (raw.startsWith(';TIME_ELAPSED:')) {
-        const tElapsed = parseFloat(raw.slice(14));
+      } else if (rawNorm.startsWith(';TIME_ELAPSED:')) {
+        const tElapsed = parseFloat(rawNorm.slice(14));
         if (Number.isFinite(tElapsed) && tElapsed >= 0 && currentLayerIdx >= 0) {
           layerElapsedMarks[currentLayerIdx] = tElapsed;
         }
-      } else if (raw.startsWith(';WIDTH:')) {
-        const w = parseFloat(raw.slice(7));
+      } else if (rawNorm.startsWith(';WIDTH:')) {
+        const w = parseFloat(rawNorm.slice(7));
         if (Number.isFinite(w) && w >= 0.15 && w <= 1.8) currentWidth = w;
-      } else if (raw.startsWith(';HEIGHT:')) {
-        const h = parseFloat(raw.slice(8));
+      } else if (rawNorm.startsWith(';HEIGHT:')) {
+        const h = parseFloat(rawNorm.slice(8));
         if (Number.isFinite(h) && h >= 0.05 && h <= 1.0) currentHeight = h;
-      } else if (raw.startsWith(';TYPE:')) {
-        const nextKind = classifyType(raw.slice(6));
+      } else if (rawNorm.startsWith(';TYPE:')) {
+        const nextKind = classifyType(rawNorm.slice(6));
         if (nextKind !== currentType) {
           flushChain();
           currentType = nextKind;

@@ -768,6 +768,10 @@ def cut_mesh_endpoint(
             parts_count=parts_count,
             message=f"Corte por plano aplicado ({parts_count} sólido(s) cerrado(s) a Z={cut_z_mm:.1f} mm).",
             analysis=analysis,
+            # Preservar rotación original (OrcaSlicer #12fa2d8259)
+            rot_x=round(rot_x, 2),
+            rot_y=round(rot_y, 2),
+            rot_z=round(rot_z, 2),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

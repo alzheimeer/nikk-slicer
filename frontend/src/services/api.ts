@@ -337,6 +337,9 @@ export interface CutMeshResponse {
   parts_count: number;
   message: string;
   analysis: MeshAnalysisResponse;
+  rot_x?: number;
+  rot_y?: number;
+  rot_z?: number;
 }
 
 export interface AnalyzeMeshParams {

@@ -270,6 +270,10 @@ class CutMeshResponse(BaseModel):
     parts_count: int
     message: str
     analysis: MeshAnalysisResponse
+    # Rotación original preservada (OrcaSlicer #12fa2d8259)
+    rot_x: float = 0.0
+    rot_y: float = 0.0
+    rot_z: float = 0.0
 
 
 class ExtruderSlotConfig(BaseModel):
