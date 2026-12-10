@@ -994,8 +994,14 @@ def patch_profiles_for_job(
         sup_fil = "0" if request.support_extruder < 0 else str(request.support_extruder + 1)
         process_data["support_filament"] = sup_fil
         process_data["support_interface_filament"] = sup_fil
-        # Omitir capas sin cambio de color en torre de purga (reduce tiempo y material)
-        process_data["wipe_tower_no_sparse_layers"] = "1"
+        # Omitir capas sin cambio de color en torre de purga (reduce tiempo y material).
+        # Desactivar si el modelo está hundido/elevado (Z=0 OFF): la altura efectiva de
+        # impresión difiere del bbox original y OrcaSlicer no puede calcular las capas esparcidas.
+        _any_free_z = (not request.drop_to_bed) or any(
+            not getattr(o, "drop_to_bed", True)
+            for o in (getattr(request, "scene_objects", None) or [])
+        )
+        process_data["wipe_tower_no_sparse_layers"] = "0" if _any_free_z else "1"
 
         # Limitar velocidades lineales si algún extrusor activo tiene caudal bajo (TPU o boquilla 0.2)
         if active_slot_flows and (
