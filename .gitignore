@@ -15,10 +15,14 @@ backend/.env
 Nikk Slicer.app/
 SlicerHub.app/
 build/
+dist/
 dist_release/
 dist_win/
 nikk_slicer.ico
 Nikk Slicer.spec
+
+# Archivos temporales raíz
+main
 
 # Sistema macOS, repos de referencia externos y modelos pesados de prueba
 .DS_Store
