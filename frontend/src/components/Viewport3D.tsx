@@ -4374,7 +4374,7 @@ export function Viewport3D({
                     </label>
                     <input
                       type="number"
-                      min={0}
+                      min={isAllDropToBed ? 0 : undefined}
                       step={1}
                       disabled={isAllDropToBed}
                       value={
@@ -4385,7 +4385,7 @@ export function Viewport3D({
                             : activeInstance.offset_z
                       }
                       onChange={(e) => {
-                        const val = Math.max(0, Number(e.target.value) || 0);
+                        const val = Number(e.target.value) || 0;
                         if (selectedSceneObjs.length >= 2) {
                           applyGroupMoveDelta(0, 0, val - groupCentroid.z);
                         } else {
