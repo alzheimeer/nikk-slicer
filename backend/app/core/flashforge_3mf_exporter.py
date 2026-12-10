@@ -71,8 +71,9 @@ def _parse_float_list(raw: str) -> list[float]:
 
 def parse_gcode_metadata(gcode_text: str) -> ParsedGcodeMeta:
     """Extrae tiempos, pesos, longitudes, colores, materiales y cabezales usados desde el G-code."""
-    head = "\n".join(gcode_text.splitlines()[:400])
-    tail = "\n".join(gcode_text.splitlines()[-400:])
+    all_lines = gcode_text.splitlines()
+    head = "\n".join(all_lines[:500])
+    tail = "\n".join(all_lines[-2500:])
     meta_block = f"{head}\n{tail}"
 
     prediction_sec = 0
