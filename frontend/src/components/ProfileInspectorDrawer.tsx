@@ -67,6 +67,28 @@ const SECTION_FIELDS: FieldSpec[] = [
   { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'seam_position', type: 'select', options: ['aligned', 'nearest', 'back', 'random'] },
   { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'ironing_type', type: 'select', options: ['no ironing', 'topmost', 'top', 'all'] },
   { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'top_surface_pattern', type: 'select', options: ['monotonicline', 'monotonic', 'rectilinear', 'concentric'] },
+  // Calidad Avanzada
+  { tab: 'quality', group: 'Calidad Avanzada', key: 'ensure_vertical_shell_thickness', type: 'boolean' },
+  { tab: 'quality', group: 'Calidad Avanzada', key: 'detect_overhang_wall', type: 'boolean' },
+  { tab: 'quality', group: 'Calidad Avanzada', key: 'precise_outer_wall', type: 'boolean' },
+  { tab: 'quality', group: 'Calidad Avanzada', key: 'enable_arc_fitting', type: 'boolean' },
+  { tab: 'quality', group: 'Calidad Avanzada', key: 'reduce_crossing_wall', type: 'boolean' },
+  // Pie de Elefante y Primera Capa
+  { tab: 'quality', group: 'Pie de Elefante y Primera Capa', key: 'elefant_foot_compensation', type: 'number', step: 0.05 },
+  { tab: 'quality', group: 'Pie de Elefante y Primera Capa', key: 'elefant_foot_compensation_layers', type: 'number', step: 1 },
+  { tab: 'quality', group: 'Pie de Elefante y Primera Capa', key: 'initial_layer_flow_ratio', type: 'text' },
+  // Puentes (Bridge)
+  { tab: 'quality', group: 'Puentes (Bridge)', key: 'bridge_angle', type: 'number', step: 5 },
+  { tab: 'quality', group: 'Puentes (Bridge)', key: 'bridge_density', type: 'text' },
+  { tab: 'quality', group: 'Puentes (Bridge)', key: 'bridge_flow', type: 'text' },
+  { tab: 'quality', group: 'Puentes (Bridge)', key: 'bridge_fan_speed', type: 'number', step: 5 },
+  { tab: 'quality', group: 'Puentes (Bridge)', key: 'max_bridge_length', type: 'number', step: 1 },
+  { tab: 'quality', group: 'Puentes (Bridge)', key: 'thick_bridges', type: 'boolean' },
+  // Planchado (Ironing) Detallado
+  { tab: 'quality', group: 'Planchado (Ironing) Detallado', key: 'ironing_angle', type: 'number', step: 5 },
+  { tab: 'quality', group: 'Planchado (Ironing) Detallado', key: 'ironing_flow', type: 'text' },
+  { tab: 'quality', group: 'Planchado (Ironing) Detallado', key: 'ironing_spacing', type: 'number', step: 0.02 },
+  { tab: 'quality', group: 'Planchado (Ironing) Detallado', key: 'ironing_speed', type: 'number', step: 5 },
   // Fuerza
   { tab: 'strength', key: 'wall_loops', type: 'number', step: 1 },
   { tab: 'strength', key: 'top_shell_layers', type: 'number', step: 1 },
@@ -74,6 +96,11 @@ const SECTION_FIELDS: FieldSpec[] = [
   { tab: 'strength', key: 'sparse_infill_density', type: 'text' },
   { tab: 'strength', key: 'sparse_infill_pattern', type: 'select', options: ['gyroid', 'grid', 'rectilinear', 'cubic', 'triangles', 'honeycomb'] },
   { tab: 'strength', key: 'infill_wall_overlap', type: 'text' },
+  // Relleno Avanzado
+  { tab: 'strength', group: 'Relleno Avanzado', key: 'internal_solid_infill_line_width', type: 'number', step: 0.02 },
+  { tab: 'strength', group: 'Relleno Avanzado', key: 'internal_solid_infill_pattern', type: 'select', options: ['auto', 'rectilinear', 'monotonic', 'monotonicline', 'grid', 'triangles', 'gyroid', 'honeycomb', 'concentric'] },
+  { tab: 'strength', group: 'Relleno Avanzado', key: 'reduce_infill_retraction', type: 'boolean' },
+  { tab: 'strength', group: 'Relleno Avanzado', key: 'sparse_infill_line_width', type: 'number', step: 0.02 },
   // Velocidad
   { tab: 'speed', group: 'Velocidades y Aceleración', key: 'outer_wall_speed', type: 'number', step: 5 },
   { tab: 'speed', group: 'Velocidades y Aceleración', key: 'inner_wall_speed', type: 'number', step: 5 },
@@ -89,6 +116,18 @@ const SECTION_FIELDS: FieldSpec[] = [
   { tab: 'speed', group: 'Velocidades y Aceleración', key: 'travel_speed', type: 'number', step: 10 },
   { tab: 'speed', group: 'Velocidades y Aceleración', key: 'max_volumetric_speed_qmax', type: 'readonly' },
   { tab: 'speed', group: 'Velocidades y Aceleración', key: 'acceleration_print', type: 'number', step: 250 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'travel_speed_z', type: 'number', step: 10 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'gap_infill_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'internal_solid_infill_speed', type: 'number', step: 5 },
+  { tab: 'speed', group: 'Velocidades y Aceleración', key: 'small_perimeter_speed', type: 'number', step: 5 },
+  // Aceleraciones Detalladas
+  { tab: 'speed', group: 'Aceleraciones Detalladas', key: 'outer_wall_acceleration', type: 'number', step: 500 },
+  { tab: 'speed', group: 'Aceleraciones Detalladas', key: 'inner_wall_acceleration', type: 'number', step: 500 },
+  { tab: 'speed', group: 'Aceleraciones Detalladas', key: 'initial_layer_acceleration', type: 'number', step: 500 },
+  { tab: 'speed', group: 'Aceleraciones Detalladas', key: 'bridge_acceleration', type: 'number', step: 500 },
+  { tab: 'speed', group: 'Aceleraciones Detalladas', key: 'travel_acceleration', type: 'number', step: 500 },
+  { tab: 'speed', group: 'Aceleraciones Detalladas', key: 'sparse_infill_acceleration', type: 'number', step: 500 },
+  { tab: 'speed', group: 'Aceleraciones Detalladas', key: 'top_surface_acceleration', type: 'number', step: 500 },
   // Retracción y Prevención de Rezumado
   { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'retraction_length', type: 'number', step: 0.1 },
   { tab: 'speed', group: 'Retracción y Prevención de Rezumado', key: 'retraction_speed', type: 'number', step: 5 },
@@ -142,6 +181,9 @@ const SECTION_FIELDS: FieldSpec[] = [
   { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'wipe_tower_wall_type', type: 'select', options: ['rectangle', 'cone', 'triangle'] },
   { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'wipe_tower_cone_angle', type: 'number', step: 1 },
   { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'wipe_tower_no_sparse_layers', type: 'boolean' },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'wipe_tower_max_purge_speed', type: 'number', step: 10 },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'wipe_tower_rotation_angle', type: 'number', step: 5 },
+  { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'wipe_tower_extruder', type: 'number', step: 1 },
   { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'prime_tower_rib_width', type: 'readonly' },
   { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'flush_into_infill', type: 'boolean' },
   { tab: 'multimaterial', group: 'Torre de Purga y Opciones de Purgado', key: 'flush_into_support', type: 'boolean' },
@@ -165,6 +207,16 @@ const SECTION_FIELDS: FieldSpec[] = [
   { tab: 'others', key: 'printer_name', type: 'readonly' },
   { tab: 'others', key: 'slicer_engine', type: 'readonly' },
   { tab: 'others', key: 'sliced_at_timestamp', type: 'readonly' },
+  // Falda (Skirt) Detallada
+  { tab: 'others', group: 'Falda (Skirt) Detallada', key: 'skirt_distance', type: 'number', step: 1 },
+  { tab: 'others', group: 'Falda (Skirt) Detallada', key: 'skirt_height', type: 'number', step: 1 },
+  // Balsa (Raft) Detallada
+  { tab: 'others', group: 'Balsa (Raft) Detallada', key: 'raft_layers', type: 'number', step: 1 },
+  { tab: 'others', group: 'Balsa (Raft) Detallada', key: 'raft_first_layer_density', type: 'text' },
+  { tab: 'others', group: 'Balsa (Raft) Detallada', key: 'raft_contact_distance', type: 'number', step: 0.05 },
+  // Compensación Dimensional
+  { tab: 'others', group: 'Compensación Dimensional', key: 'xy_contour_compensation', type: 'number', step: 0.01 },
+  { tab: 'others', group: 'Compensación Dimensional', key: 'xy_hole_compensation', type: 'number', step: 0.01 },
 ];
 
 const FILAMENT_FIELDS: Array<{ key: keyof SlicedProfileFilament; step?: number; readonly?: boolean }> = [

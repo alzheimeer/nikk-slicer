@@ -468,6 +468,24 @@ export interface SlicedProfileSnapshot {
     seam_position: string;
     ironing_type: string;
     top_surface_pattern: string;
+    ensure_vertical_shell_thickness?: boolean;
+    detect_overhang_wall?: boolean;
+    precise_outer_wall?: boolean;
+    enable_arc_fitting?: boolean;
+    reduce_crossing_wall?: boolean;
+    elefant_foot_compensation?: number;
+    elefant_foot_compensation_layers?: number;
+    initial_layer_flow_ratio?: string;
+    bridge_angle?: number;
+    bridge_density?: string;
+    bridge_flow?: string;
+    bridge_fan_speed?: number;
+    max_bridge_length?: number;
+    thick_bridges?: boolean;
+    ironing_angle?: number;
+    ironing_flow?: string;
+    ironing_spacing?: number;
+    ironing_speed?: number;
   };
   strength: {
     wall_loops: number;
@@ -476,6 +494,10 @@ export interface SlicedProfileSnapshot {
     sparse_infill_density: string;
     sparse_infill_pattern: string;
     infill_wall_overlap: string;
+    internal_solid_infill_line_width?: number;
+    internal_solid_infill_pattern?: string;
+    reduce_infill_retraction?: boolean;
+    sparse_infill_line_width?: number;
   };
   speed: {
     outer_wall_speed: number;
@@ -501,6 +523,17 @@ export interface SlicedProfileSnapshot {
     ooze_prevention?: boolean;
     standby_temperature_delta?: number;
     preheat_time?: number;
+    travel_speed_z?: number;
+    gap_infill_speed?: number;
+    internal_solid_infill_speed?: number;
+    small_perimeter_speed?: number;
+    outer_wall_acceleration?: number;
+    inner_wall_acceleration?: number;
+    initial_layer_acceleration?: number;
+    bridge_acceleration?: number;
+    travel_acceleration?: number;
+    sparse_infill_acceleration?: number;
+    top_surface_acceleration?: number;
   };
   support: {
     enable_support: boolean;
@@ -563,6 +596,9 @@ export interface SlicedProfileSnapshot {
     support_interface_filament: number;
     z_color_changes: ZColorRange[];
     wipe_tower_no_sparse_layers?: boolean;
+    wipe_tower_max_purge_speed?: number;
+    wipe_tower_rotation_angle?: number;
+    wipe_tower_extruder?: number;
   };
   others: {
     brim_type: string;
@@ -583,6 +619,13 @@ export interface SlicedProfileSnapshot {
       raft_layers?: number;
     }>;
     telemetry_calibrated?: string[];
+    skirt_distance?: number;
+    skirt_height?: number;
+    raft_layers?: number;
+    raft_first_layer_density?: string;
+    raft_contact_distance?: number;
+    xy_contour_compensation?: number;
+    xy_hole_compensation?: number;
   };
   filaments: SlicedProfileFilament[];
 }

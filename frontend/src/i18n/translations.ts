@@ -629,6 +629,59 @@ export const translations: Record<Language, TranslationSchema> = {
         max_volumetric_flow: 'Flujo volumétrico máx. (mm³/s)',
         density_g_cm3: 'Densidad (g/cm³)',
         cost_per_kg_cop: 'Costo por kg (COP)',
+        // Calidad Avanzada
+        ensure_vertical_shell_thickness: 'Garantizar grosor de capa vertical',
+        detect_overhang_wall: 'Detectar pared en voladizo',
+        precise_outer_wall: 'Pared exterior precisa',
+        enable_arc_fitting: 'Ajuste de arcos (G2/G3)',
+        reduce_crossing_wall: 'Reducir cruces de pared',
+        // Pie de Elefante y Primera Capa
+        elefant_foot_compensation: 'Compensación pie de elefante (mm)',
+        elefant_foot_compensation_layers: 'Capas compensación pie de elefante',
+        initial_layer_flow_ratio: 'Ratio de flujo primera capa',
+        // Puentes
+        bridge_angle: 'Ángulo de puente (°)',
+        bridge_density: 'Densidad de puente',
+        bridge_flow: 'Flujo de puente',
+        bridge_fan_speed: 'Ventilador en puentes (%)',
+        max_bridge_length: 'Longitud máxima de puente (mm)',
+        thick_bridges: 'Puentes gruesos',
+        // Ironing
+        ironing_angle: 'Ángulo de planchado (°)',
+        ironing_flow: 'Flujo de planchado',
+        ironing_spacing: 'Espaciado de planchado (mm)',
+        ironing_speed: 'Velocidad de planchado (mm/s)',
+        // Velocidades Detalladas
+        travel_speed_z: 'Velocidad viaje en Z (mm/s)',
+        gap_infill_speed: 'Velocidad relleno de huecos (mm/s)',
+        internal_solid_infill_speed: 'Velocidad relleno sólido interno (mm/s)',
+        small_perimeter_speed: 'Velocidad perímetro pequeño (mm/s)',
+        // Aceleraciones
+        outer_wall_acceleration: 'Aceleración pared exterior (mm/s²)',
+        inner_wall_acceleration: 'Aceleración pared interior (mm/s²)',
+        initial_layer_acceleration: 'Aceleración primera capa (mm/s²)',
+        bridge_acceleration: 'Aceleración en puentes (mm/s²)',
+        travel_acceleration: 'Aceleración de viaje (mm/s²)',
+        sparse_infill_acceleration: 'Aceleración relleno disperso (mm/s²)',
+        top_surface_acceleration: 'Aceleración superficie superior (mm/s²)',
+        // Relleno Avanzado
+        internal_solid_infill_line_width: 'Ancho línea relleno sólido interno (mm)',
+        internal_solid_infill_pattern: 'Patrón relleno sólido interno',
+        reduce_infill_retraction: 'Reducir retracción en relleno',
+        sparse_infill_line_width: 'Ancho línea relleno disperso (mm)',
+        // Falda/Balsa
+        skirt_distance: 'Distancia falda al objeto (mm)',
+        skirt_height: 'Altura de falda (capas)',
+        raft_layers: 'Capas de balsa',
+        raft_first_layer_density: 'Densidad primera capa balsa',
+        raft_contact_distance: 'Distancia contacto balsa (mm)',
+        // Compensación dimensional
+        xy_contour_compensation: 'Compensación XY contorno (mm)',
+        xy_hole_compensation: 'Compensación XY agujeros (mm)',
+        // Torre purga
+        wipe_tower_max_purge_speed: 'Velocidad máx. purga torre (mm/s)',
+        wipe_tower_rotation_angle: 'Ángulo rotación torre (°)',
+        wipe_tower_extruder: 'Extrusor de torre de purga',
       },
     },
     overlay: {
@@ -1019,6 +1072,59 @@ export const translations: Record<Language, TranslationSchema> = {
         max_volumetric_flow: 'Max volumetric flow (mm³/s)',
         density_g_cm3: 'Density (g/cm³)',
         cost_per_kg_cop: 'Cost per kg (COP)',
+        // Advanced Quality
+        ensure_vertical_shell_thickness: 'Ensure vertical shell thickness',
+        detect_overhang_wall: 'Detect overhang wall',
+        precise_outer_wall: 'Precise outer wall',
+        enable_arc_fitting: 'Arc fitting (G2/G3)',
+        reduce_crossing_wall: 'Reduce wall crossings',
+        // Elephant foot
+        elefant_foot_compensation: 'Elephant foot compensation (mm)',
+        elefant_foot_compensation_layers: 'Elephant foot compensation layers',
+        initial_layer_flow_ratio: 'Initial layer flow ratio',
+        // Bridges
+        bridge_angle: 'Bridge angle (°)',
+        bridge_density: 'Bridge density',
+        bridge_flow: 'Bridge flow ratio',
+        bridge_fan_speed: 'Bridge fan speed (%)',
+        max_bridge_length: 'Max bridge length (mm)',
+        thick_bridges: 'Thick bridges',
+        // Ironing
+        ironing_angle: 'Ironing angle (°)',
+        ironing_flow: 'Ironing flow ratio',
+        ironing_spacing: 'Ironing spacing (mm)',
+        ironing_speed: 'Ironing speed (mm/s)',
+        // Detailed Speeds
+        travel_speed_z: 'Z travel speed (mm/s)',
+        gap_infill_speed: 'Gap infill speed (mm/s)',
+        internal_solid_infill_speed: 'Internal solid infill speed (mm/s)',
+        small_perimeter_speed: 'Small perimeter speed (mm/s)',
+        // Accelerations
+        outer_wall_acceleration: 'Outer wall acceleration (mm/s²)',
+        inner_wall_acceleration: 'Inner wall acceleration (mm/s²)',
+        initial_layer_acceleration: 'Initial layer acceleration (mm/s²)',
+        bridge_acceleration: 'Bridge acceleration (mm/s²)',
+        travel_acceleration: 'Travel acceleration (mm/s²)',
+        sparse_infill_acceleration: 'Sparse infill acceleration (mm/s²)',
+        top_surface_acceleration: 'Top surface acceleration (mm/s²)',
+        // Advanced Infill
+        internal_solid_infill_line_width: 'Internal solid infill line width (mm)',
+        internal_solid_infill_pattern: 'Internal solid infill pattern',
+        reduce_infill_retraction: 'Reduce infill retraction',
+        sparse_infill_line_width: 'Sparse infill line width (mm)',
+        // Skirt/Raft
+        skirt_distance: 'Skirt distance (mm)',
+        skirt_height: 'Skirt height (layers)',
+        raft_layers: 'Raft layers',
+        raft_first_layer_density: 'Raft first layer density',
+        raft_contact_distance: 'Raft contact distance (mm)',
+        // Dimensional
+        xy_contour_compensation: 'XY contour compensation (mm)',
+        xy_hole_compensation: 'XY hole compensation (mm)',
+        // Prime tower
+        wipe_tower_max_purge_speed: 'Prime tower max purge speed (mm/s)',
+        wipe_tower_rotation_angle: 'Prime tower rotation angle (°)',
+        wipe_tower_extruder: 'Prime tower extruder',
       },
     },
     overlay: {
