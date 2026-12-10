@@ -1377,7 +1377,7 @@ def _execute_slice_job_sync(
         if not has_scene_multicolor:
             for o in req.scene_objects:
                 stl_p = get_scene_object_stl_path(resolved_id, o.object_id)
-                if stl_p is not None and stl_p.with_name(f"{o.object_id}.paint.json").is_file():
+                if stl_p is not None and stl_p.with_suffix(".paint.json").is_file():
                     has_scene_multicolor = True
                     break
         patched = patch_profiles_for_job(

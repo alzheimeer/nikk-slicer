@@ -1995,33 +1995,65 @@ export function App() {
         file: meshId ? null : stlFile,
       });
       setMeshId(res.mesh_id);
-      const sx = Math.max(0.01, (transform.scaleX ?? transform.scalePercent) / 100);
-      const sy = Math.max(0.01, (transform.scaleY ?? transform.scalePercent) / 100);
-      const sz = Math.max(0.01, (transform.scaleZ ?? transform.scalePercent) / 100);
-      const mappedObjs: SceneObjectTransform[] = res.scene_objects.map((o) => {
-        return {
-          object_id: o.object_id,
-          name: o.name,
-          extruder: o.extruder,
-          color_hex: o.color_hex,
-          mesh_url: o.mesh_url,
-          offset_x: Math.round(((transform.offsetX ?? 0) + (o.position?.[0] ?? 0) * sx) * 100) / 100,
-          offset_y: Math.round(((transform.offsetY ?? 0) + (o.position?.[1] ?? 0) * sy) * 100) / 100,
-          offset_z: 0,
-          rot_x: transform.rotX,
-          rot_y: transform.rotY,
-          rot_z: transform.rotZ,
-          scale_percent: transform.scalePercent,
-          scale_x: transform.scaleX ?? null,
-          scale_y: transform.scaleY ?? null,
-          scale_z: transform.scaleZ ?? null,
-          drop_to_bed: true,
-          dimensions_mm: [
-            Math.round(((o.dimensions_mm?.[0] ?? 0) * sx) * 100) / 100,
-            Math.round(((o.dimensions_mm?.[1] ?? 0) * sy) * 100) / 100,
-            Math.round(((o.dimensions_mm?.[2] ?? 0) * sz) * 100) / 100,
-          ],
-        };
+      const effInstances =
+        transform.instances && transform.instances.length > 0
+          ? transform.instances
+          : [
+              {
+                instance_id: 'inst_1',
+                offset_x: transform.offsetX ?? 0,
+                offset_y: transform.offsetY ?? 0,
+                offset_z: transform.offsetZ ?? 0,
+                rot_x: transform.rotX ?? 0,
+                rot_y: transform.rotY ?? 0,
+                rot_z: transform.rotZ ?? 0,
+                scale_percent: transform.scalePercent ?? 100,
+                scale_x: transform.scaleX ?? null,
+                scale_y: transform.scaleY ?? null,
+                scale_z: transform.scaleZ ?? null,
+                drop_to_bed: transform.dropToBed ?? true,
+                plate_id: activePlateIdRef.current,
+              },
+            ];
+      const mappedObjs: SceneObjectTransform[] = [];
+      effInstances.forEach((inst, instIdx) => {
+        const isx = Math.max(0.01, (inst.scale_x ?? inst.scale_percent ?? 100) / 100);
+        const isy = Math.max(0.01, (inst.scale_y ?? inst.scale_percent ?? 100) / 100);
+        const isz = Math.max(0.01, (inst.scale_z ?? inst.scale_percent ?? 100) / 100);
+        const rzRad = ((inst.rot_z ?? 0) * Math.PI) / 180;
+        const cosZ = Math.cos(rzRad);
+        const sinZ = Math.sin(rzRad);
+        for (const o of res.scene_objects) {
+          const px = (o.position?.[0] ?? 0) * isx;
+          const py = (o.position?.[1] ?? 0) * isy;
+          const rxOff = px * cosZ - py * sinZ;
+          const ryOff = px * sinZ + py * cosZ;
+          mappedObjs.push({
+            object_id:
+              instIdx === 0 ? o.object_id : `${o.object_id}__clone_split_${instIdx}`,
+            name: effInstances.length > 1 ? `${o.name} (#${instIdx + 1})` : o.name,
+            extruder: o.extruder,
+            color_hex: o.color_hex,
+            mesh_url: o.mesh_url,
+            offset_x: Math.round(((inst.offset_x ?? 0) + rxOff) * 100) / 100,
+            offset_y: Math.round(((inst.offset_y ?? 0) + ryOff) * 100) / 100,
+            offset_z: inst.drop_to_bed === false ? (inst.offset_z ?? 0) : 0,
+            rot_x: inst.rot_x ?? 0,
+            rot_y: inst.rot_y ?? 0,
+            rot_z: inst.rot_z ?? 0,
+            scale_percent: inst.scale_percent ?? 100,
+            scale_x: inst.scale_x ?? null,
+            scale_y: inst.scale_y ?? null,
+            scale_z: inst.scale_z ?? null,
+            drop_to_bed: inst.drop_to_bed ?? true,
+            plate_id: inst.plate_id || activePlateIdRef.current,
+            dimensions_mm: [
+              Math.round(((o.dimensions_mm?.[0] ?? 0) * isx) * 100) / 100,
+              Math.round(((o.dimensions_mm?.[1] ?? 0) * isy) * 100) / 100,
+              Math.round(((o.dimensions_mm?.[2] ?? 0) * isz) * 100) / 100,
+            ],
+          });
+        }
       });
       setSceneObjects(mappedObjs);
       setSelectedObjectIds(mappedObjs[0]?.object_id ? [mappedObjs[0].object_id] : []);
@@ -5586,6 +5618,7 @@ export function App() {
             meshId={meshId}
             fitsInVolume={analysis ? analysis.fits_in_volume : true}
             recommendedScalePercent={analysis?.recommended_scale_percent ?? 100}
+            modelTriangleCount={analysis?.triangle_count ?? 0}
             transform={transform}
             onChangeTransform={handleChangeTransform}
             onAutoOrient={handleAutoOrient}

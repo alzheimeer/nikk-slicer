@@ -109,6 +109,7 @@ interface Viewport3DProps {
   meshId?: string | null;
   fitsInVolume: boolean;
   recommendedScalePercent: number;
+  modelTriangleCount?: number;
   transform: ModelTransform;
   onChangeTransform: (next: ModelTransform) => void;
   onAutoOrient: () => void;
@@ -1222,6 +1223,41 @@ export function arrangeSceneObjectsOnBed(
       drop_to_bed: true,
     };
   });
+}
+
+export function doesFootprintFitBed(
+  items: Array<{
+    offset_x: number;
+    offset_y: number;
+    dimensions_mm?: [number, number, number] | null;
+    scale_percent?: number;
+    scale_x?: number | null;
+    scale_y?: number | null;
+  }>,
+  printer: PrinterInfo | null,
+): boolean {
+  if (!printer) return true;
+  const margin = 4;
+  if (printer.kinematics === 'delta' && printer.diameter_mm) {
+    const maxR = printer.diameter_mm / 2 - margin;
+    return items.every((o) => {
+      const sp = o.scale_percent ?? 100;
+      const w = Math.max(8, (o.dimensions_mm?.[0] || 40) * ((o.scale_x ?? sp) / 100));
+      const h = Math.max(8, (o.dimensions_mm?.[1] || 40) * ((o.scale_y ?? sp) / 100));
+      return Math.hypot(Math.abs(o.offset_x) + w / 2, Math.abs(o.offset_y) + h / 2) <= maxR;
+    });
+  }
+  if (printer.bed_mm) {
+    const halfX = printer.bed_mm[0] / 2 - margin;
+    const halfY = printer.bed_mm[1] / 2 - margin;
+    return items.every((o) => {
+      const sp = o.scale_percent ?? 100;
+      const w = Math.max(8, (o.dimensions_mm?.[0] || 40) * ((o.scale_x ?? sp) / 100));
+      const h = Math.max(8, (o.dimensions_mm?.[1] || 40) * ((o.scale_y ?? sp) / 100));
+      return Math.abs(o.offset_x) + w / 2 <= halfX && Math.abs(o.offset_y) + h / 2 <= halfY;
+    });
+  }
+  return true;
 }
 
 export function placeNewSceneObjectsWithoutCollision(
@@ -2550,6 +2586,7 @@ export function Viewport3D({
   meshId,
   fitsInVolume,
   recommendedScalePercent,
+  modelTriangleCount = 0,
   transform,
   onChangeTransform,
   onAutoOrient,
@@ -3519,8 +3556,211 @@ export function Viewport3D({
     });
   };
 
+  const [cloneLimitNotice, setCloneLimitNotice] = useState<string | null>(null);
+
+  const cloneCapacityInfo = useMemo(() => {
+    const HARD_MAX_OBJECTS = 100;
+    const MAX_SAFE_TRIS = 2_500_000;
+    const isSceneMode = sceneObjects.length > 0;
+    const onActivePlate = isSceneMode
+      ? sceneObjects.filter((o) => (o.plate_id || 'plate_1') === activePlateId)
+      : instances.filter((it) => (it.plate_id || 'plate_1') === activePlateId);
+    const currentCount = onActivePlate.length;
+    const remainingObjCap = Math.max(0, HARD_MAX_OBJECTS - currentCount);
+
+    const targets = isSceneMode
+      ? selectedSceneObjs.length > 0
+        ? selectedSceneObjs
+        : [sceneObjects[0]]
+      : [activeInstance];
+    const targetCount = Math.max(1, targets.length);
+
+    let maxByTris = remainingObjCap;
+    if (modelTriangleCount > 0) {
+      const totalExisting = Math.max(1, isSceneMode ? sceneObjects.length : instances.length);
+      const perUnitTris = Math.max(500, Math.round(modelTriangleCount / totalExisting));
+      const curPlateTris = currentCount * perUnitTris;
+      const perBatchTris = targetCount * perUnitTris;
+      const budget = Math.max(0, MAX_SAFE_TRIS - curPlateTris);
+      maxByTris = Math.min(remainingObjCap, Math.floor(budget / Math.max(1, perBatchTris)));
+    }
+
+    // Evaluar cuántas tandas de copia caben físicamente en la cama activa
+    const upperBound = Math.min(100, Math.max(1, remainingObjCap));
+    let maxByBed = 0;
+    const baseSim: SceneObjectTransform[] = isSceneMode
+      ? (onActivePlate as SceneObjectTransform[])
+      : (onActivePlate as ModelInstanceTransform[]).map((it, idx) => ({
+          object_id: it.instance_id || `inst_${idx}`,
+          name: `Pieza ${idx + 1}`,
+          extruder: 1,
+          color_hex: null,
+          mesh_url: '',
+          offset_x: it.offset_x,
+          offset_y: it.offset_y,
+          offset_z: it.offset_z,
+          rot_x: it.rot_x,
+          rot_y: it.rot_y,
+          rot_z: it.rot_z,
+          scale_percent: it.scale_percent,
+          scale_x: it.scale_x,
+          scale_y: it.scale_y,
+          scale_z: it.scale_z,
+          drop_to_bed: it.drop_to_bed,
+          dimensions_mm: activeSizeMm,
+          plate_id: it.plate_id || activePlateId,
+        }));
+
+    const simTargets: SceneObjectTransform[] = isSceneMode
+      ? (targets as SceneObjectTransform[])
+      : [
+          {
+            object_id: 'target_inst',
+            name: 'Pieza',
+            extruder: 1,
+            color_hex: null,
+            mesh_url: '',
+            offset_x: activeInstance.offset_x,
+            offset_y: activeInstance.offset_y,
+            offset_z: activeInstance.offset_z,
+            rot_x: activeInstance.rot_x,
+            rot_y: activeInstance.rot_y,
+            rot_z: activeInstance.rot_z,
+            scale_percent: activeInstance.scale_percent,
+            scale_x: activeInstance.scale_x,
+            scale_y: activeInstance.scale_y,
+            scale_z: activeInstance.scale_z,
+            drop_to_bed: activeInstance.drop_to_bed,
+            dimensions_mm: activeSizeMm,
+            plate_id: activePlateId,
+          },
+        ];
+
+    // Búsqueda binaria sobre k = 0..upperBound usando arrangeSceneObjectsOnBed + doesFootprintFitBed
+    let lo = 0;
+    let hi = upperBound;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (mid === 0) {
+        lo = 1;
+        continue;
+      }
+      const simAll = [...baseSim];
+      for (let k = 1; k <= mid; k++) {
+        for (let tIdx = 0; tIdx < simTargets.length; tIdx++) {
+          simAll.push({
+            ...simTargets[tIdx],
+            object_id: `__sim_${k}_${tIdx}`,
+          });
+        }
+      }
+      const arranged = arrangeSceneObjectsOnBed(
+        simAll,
+        new Set(simAll.map((o) => o.object_id)),
+        printer,
+      );
+      if (doesFootprintFitBed(arranged, printer)) {
+        maxByBed = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    const maxAllowed = Math.max(0, Math.min(maxByBed, maxByTris));
+    const reason: 'bed' | 'complexity' | 'ok' =
+      maxByTris < maxByBed ? 'complexity' : maxByBed < upperBound ? 'bed' : 'ok';
+    return { maxAllowed, maxByBed, maxByTris, reason };
+  }, [
+    sceneObjects,
+    instances,
+    activePlateId,
+    selectedSceneObjs,
+    activeInstance,
+    activeSizeMm,
+    modelTriangleCount,
+    printer,
+  ]);
+
   const handleCloneCopies = (countToAdd: number) => {
-    const n = Math.max(1, Math.min(20, countToAdd));
+    const requested = Math.max(1, Math.round(countToAdd));
+    const { maxAllowed, maxByBed, maxByTris, reason } = cloneCapacityInfo;
+    if (maxAllowed <= 0) {
+      setCloneLimitNotice(
+        reason === 'complexity'
+          ? 'Límite máximo alcanzado: demasiados triángulos para laminar sin trabar la app (máx. 2.5M triángulos / 100 piezas).'
+          : 'No caben más copias en esta cama por tamaño físico.',
+      );
+      return;
+    }
+    const n = Math.min(requested, maxAllowed);
+    if (requested > maxAllowed) {
+      const bedLabel =
+        printer?.kinematics === 'delta' && printer.diameter_mm
+          ? `Ø${printer.diameter_mm} mm`
+          : printer?.bed_mm
+            ? `${printer.bed_mm[0]}×${printer.bed_mm[1]} mm`
+            : 'cama actual';
+      setCloneLimitNotice(
+        maxByTris < maxByBed
+          ? `Límite máximo seguro: ${maxAllowed} copias (máx. 2.5M triángulos / 100 piezas para laminar sin trabarse).`
+          : `Límite máximo por tamaño en ${bedLabel}: ${maxAllowed} copias.`,
+      );
+    } else {
+      setCloneLimitNotice(null);
+    }
+
+    if (sceneObjects.length > 0 && onChangeSceneObjects) {
+      const targets =
+        selectedSceneObjs.length > 0
+          ? selectedSceneObjs
+          : [sceneObjects[0]];
+      const stamp = Date.now().toString(36);
+      const additions: SceneObjectTransform[] = [];
+      let copySeq = 0;
+      for (const srcObj of targets) {
+        const baseName = srcObj.name.replace(/\s*\(Copia\s*\d+\)$/i, '');
+        for (let k = 1; k <= n; k++) {
+          copySeq += 1;
+          additions.push({
+            ...srcObj,
+            object_id: `${srcObj.object_id}__clone_${stamp}_${copySeq}`,
+            name: `${baseName} (Copia ${k})`,
+            plate_id: srcObj.plate_id || activePlateId,
+            offset_x: Math.round((srcObj.offset_x + k * 25) * 10) / 10,
+            offset_y: Math.round((srcObj.offset_y + (copySeq % 2) * 20) * 10) / 10,
+          });
+        }
+      }
+      const nextAll = [...sceneObjects, ...additions];
+      const activePlate = plates.find((p) => p.id === activePlateId) ?? plates[0];
+      const [pcx, pcy] = activePlate?.center_offset ?? [0, 0];
+      const onActivePlate = nextAll.filter(
+        (o) => (o.plate_id || 'plate_1') === activePlateId,
+      );
+      if (onActivePlate.length > 1) {
+        const arrangedLocal = arrangeSceneObjectsOnBed(
+          onActivePlate,
+          new Set(onActivePlate.map((o) => o.object_id)),
+          printer,
+        );
+        const arrangedMap = new Map(
+          arrangedLocal.map((o) => [
+            o.object_id,
+            {
+              ...o,
+              offset_x: Math.round((o.offset_x + pcx) * 100) / 100,
+              offset_y: Math.round((o.offset_y + pcy) * 100) / 100,
+            },
+          ]),
+        );
+        onChangeSceneObjects(nextAll.map((o) => arrangedMap.get(o.object_id) ?? o));
+      } else {
+        onChangeSceneObjects(nextAll);
+      }
+      return;
+    }
+
     const additions: ModelInstanceTransform[] = [];
     for (let k = 0; k < n; k++) {
       const idx = instances.length + k + 1;
@@ -4197,7 +4437,7 @@ export function Viewport3D({
               <>
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-100">
-                    Instancias en Plato ({instances.length})
+                    Instancias en Plato ({sceneObjects.length > 0 ? sceneObjects.length : instances.length})
                   </span>
                   <button
                     type="button"
@@ -4214,9 +4454,12 @@ export function Viewport3D({
                   <input
                     type="number"
                     min={1}
-                    max={20}
+                    max={Math.max(1, cloneCapacityInfo.maxAllowed)}
                     value={cloneCount}
-                    onChange={(e) => setCloneCount(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) => {
+                      setCloneLimitNotice(null);
+                      setCloneCount(Math.max(1, Number(e.target.value) || 1));
+                    }}
                     className="w-12 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-center font-mono text-xs text-slate-100"
                   />
                   <button
@@ -4227,6 +4470,24 @@ export function Viewport3D({
                     Multiplicar + Ordenar
                   </button>
                 </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-400">
+                  <span>
+                    Límite máx. en cama:{' '}
+                    <strong className="font-mono text-cyan-300">
+                      {cloneCapacityInfo.maxAllowed}
+                    </strong>
+                  </span>
+                  <span className="text-slate-500">
+                    {cloneCapacityInfo.reason === 'complexity'
+                      ? '2.5M triángulos máx.'
+                      : 'Por tamaño de cama'}
+                  </span>
+                </div>
+                {cloneLimitNotice && (
+                  <div className="rounded-lg border border-amber-500/45 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+                    {cloneLimitNotice}
+                  </div>
+                )}
 
                 <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
                   {sceneObjects.length > 0 ? (

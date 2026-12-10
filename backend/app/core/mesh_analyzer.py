@@ -4027,8 +4027,17 @@ def get_scene_object_stl_path(mesh_id: str, object_id: str) -> Path | None:
     clean_obj = "".join(ch for ch in object_id if ch.isalnum() or ch in ("-", "_"))
     if not clean_obj:
         return None
-    cand = _scene_objects_dir(mesh_id) / f"{clean_obj}.stl"
-    return cand if cand.is_file() else None
+    obj_dir = _scene_objects_dir(mesh_id)
+    cand = obj_dir / f"{clean_obj}.stl"
+    if cand.is_file():
+        return cand
+    if "__clone_" in clean_obj:
+        base_id = clean_obj.split("__clone_", 1)[0]
+        if base_id:
+            base_cand = obj_dir / f"{base_id}.stl"
+            if base_cand.is_file():
+                return base_cand
+    return None
 
 
 def _extract_raw_3mf_parts_with_paint(
@@ -4793,7 +4802,7 @@ def merge_selected_scene_objects(
         stl_path = get_scene_object_stl_path(mesh_id, obj.object_id)
         if stl_path is None:
             continue
-        paint_path = stl_path.with_name(f"{obj.object_id}.paint.json")
+        paint_path = stl_path.with_suffix(".paint.json")
         if paint_path.is_file():
             loaded_raw = trimesh.load(str(stl_path), force="mesh", process=False)
             raw = loaded_raw.dump(concatenate=True) if isinstance(loaded_raw, trimesh.Scene) else loaded_raw
@@ -5013,7 +5022,7 @@ def assemble_scene_objects_for_slicer(
         stl_path = get_scene_object_stl_path(mesh_id, obj.object_id)
         if stl_path is None:
             continue
-        paint_path = stl_path.with_name(f"{obj.object_id}.paint.json")
+        paint_path = stl_path.with_suffix(".paint.json")
         if paint_path.is_file():
             loaded_raw = trimesh.load(str(stl_path), force="mesh", process=False)
             mesh = (
