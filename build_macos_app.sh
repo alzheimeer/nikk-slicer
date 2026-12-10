@@ -238,8 +238,9 @@ echo "==> 6. Aplicando firma ad-hoc limpia (codesign --force --deep --sign -)...
 codesign --force --deep --sign - "${APP_BUNDLE}"
 
 if [[ -z "${CI:-}" && -w "/Applications" ]]; then
-  ln -sfn "${APP_BUNDLE}" "/Applications/Nikk Slicer.app"
-  echo "==> Enlace simbólico actualizado: /Applications/Nikk Slicer.app -> ${APP_BUNDLE}"
+  rm -rf "/Applications/Nikk Slicer.app"
+  cp -R "${APP_BUNDLE}" "/Applications/Nikk Slicer.app"
+  echo "==> App copiada a: /Applications/Nikk Slicer.app"
 fi
 
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"

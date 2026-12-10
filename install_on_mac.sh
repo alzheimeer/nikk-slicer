@@ -138,14 +138,15 @@ exec "${VENV_DIR}/bin/python" "${PROJECT_DIR}/desktop_launcher.py" >> "\$LOG_DIR
 EOF
   chmod +x "${MACOS_DIR}/Nikk Slicer" "${PROJECT_DIR}/desktop_launcher.py"
   if [[ -w "/Applications" ]]; then
-    ln -sfn "${APP_BUNDLE}" "/Applications/Nikk Slicer.app"
+    rm -rf "/Applications/Nikk Slicer.app"
+    cp -R "${APP_BUNDLE}" "/Applications/Nikk Slicer.app"
   fi
 fi
 
 echo ""
 echo "✅ Instalación completada."
 echo "   • App instalada en: ${APP_BUNDLE}"
-if [[ -L "/Applications/Nikk Slicer.app" ]]; then
-  echo "   • Acceso directo en: /Applications/Nikk Slicer.app"
+if [[ -d "/Applications/Nikk Slicer.app" ]]; then
+  echo "   • App instalada en: /Applications/Nikk Slicer.app"
 fi
 echo "   • Recuerda configurar tu DEEPSEEK_API_KEY en: ${BACKEND_DIR}/.env"
