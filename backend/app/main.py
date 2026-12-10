@@ -1547,8 +1547,10 @@ def _execute_slice_job_sync(
                                     )
                                     zout.writestr(name, patched.encode("utf-8"))
                                 elif name == "3D/3dmodel.model":
-                                    # Resetear item transform a identidad
-                                    # (Z ya está bakeado en los vértices del sub-modelo)
+                                    # Resetear item transform a identidad + reemplazar
+                                    # Application metadata para que OrcaSlicer reconozca
+                                    # el 3MF como BBL (is_bbl_3mf=true) y NO llame
+                                    # ensure_on_bed() per-objeto al cargarlo.
                                     orig = zin.read(name).decode("utf-8", errors="ignore")
                                     _IDENTITY = "1 0 0 0 1 0 0 0 1 0 0 0"
                                     patched = _re.sub(
@@ -1558,6 +1560,17 @@ def _execute_slice_job_sync(
                                     )
                                     if _IDENTITY not in patched and "<item " in patched:
                                         patched = patched.replace("<item ", f'<item transform="{_IDENTITY}" ')
+                                    # Reemplazar Application para que OrcaSlicer lo trate como BBL
+                                    patched = _re.sub(
+                                        r'<metadata name="Application">[^<]*</metadata>',
+                                        '<metadata name="Application">OrcaSlicer-2.2.0</metadata>',
+                                        patched,
+                                    )
+                                    if 'name="Application"' not in patched:
+                                        patched = patched.replace(
+                                            "<resources>",
+                                            '<metadata name="Application">OrcaSlicer-2.2.0</metadata>\n <resources>',
+                                        )
                                     zout.writestr(name, patched.encode("utf-8"))
                                 else:
                                     zout.writestr(entry, zin.read(name))

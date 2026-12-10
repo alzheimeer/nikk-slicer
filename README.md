@@ -14,7 +14,7 @@
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![React + Three.js](https://img.shields.io/badge/Frontend-React%20%2B%20Three.js-61DAFB?logo=react&logoColor=000000)](https://react.dev/)
 [![AI Copilot](https://img.shields.io/badge/AI%20Copilot-DeepSeek%20%7C%20Gemini-4D6BFE)](https://www.deepseek.com/)
-[![MCP Server](https://img.shields.io/badge/MCP-24%20Tools%20%7C%20HTTP%20%2B%20stdio-8A2BE2)](https://modelcontextprotocol.io/)
+[![MCP Server](https://img.shields.io/badge/MCP-22%20Tools%20%7C%20HTTP%20%2B%20stdio-8A2BE2)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Download macOS DMG](https://img.shields.io/badge/Download-NikkSlicer_macOS.dmg-22c55e?logo=apple&logoColor=white)](https://github.com/alzheimeer/nikk-slicer/releases/latest)
 [![Download Windows Setup](https://img.shields.io/badge/Download-NikkSlicer_Windows_Setup.exe-0078D6?logo=windows&logoColor=white)](https://github.com/alzheimeer/nikk-slicer/releases/latest)
@@ -41,7 +41,7 @@
 
 </div>
 
-Nikk Slicer integra en una sola aplicación nativa (`Nikk Slicer.app`) todo el flujo de producción FDM: análisis geométrico de `.STL` y `.3MF`, optimización automática impulsada por **DeepSeek API**, laminado headless con **Flash Studio / OrcaSlicer**, envío directo a impresoras en red/USB/SD y grabación continua de telemetría (`0% → 100%`) con aprendizaje automático entre corridas.
+Nikk Slicer integra en una sola aplicación nativa (`Nikk Slicer.app`) todo el flujo de producción FDM: análisis geométrico de `.STL` y `.3MF`, optimización automática impulsada por **DeepSeek API**, laminado headless con **OrcaSlicer** (motor de laminado unificado para todas las impresoras, con soporte nativo BBL 3MF), envío directo a impresoras en red/USB/SD y grabación continua de telemetría (`0% → 100%`) con aprendizaje automático entre corridas.
 
 ---
 
@@ -108,8 +108,15 @@ Nikk Slicer integra en una sola aplicación nativa (`Nikk Slicer.app`) todo el f
   - Optimización de primera capa, retracción/wipe/Z-hop `0.2 mm` para **PETG** y multicolor, desplazamientos rápidos y torre de purga cercana con **Anclaje Reforzado (`Prime Tower Anti-Detachment`: brim `12–15 mm`, cono estabilizador y costillas `3 mm`)**.
   - **Análisis IA Contextual (`POST /api/ai/analyze-model`):** cubre las 6 resoluciones con variantes desplegables (incluyendo **`Relleno Sólido 100%`** para tarjetas de luz o piezas macizas), tiempos estimados según `Q_max` y filtrado estricto por geometría/modo (en Litofanía oculta materiales incompatibles y restringe alturas a `0.08 / 0.12 mm`).
   - Cálculo automático de temperaturas (`1.ª Capa` e `Impresión`), diámetro de boquilla (`0.2 / 0.4 / 0.6 / 0.8 mm`) y separación calibrada de soportes Z/XY por material.
+- **Posicionamiento Libre en Z (`Z=0 OFF`) — Hundimiento y Elevación (`Viewport3D.tsx`, `main.py`):**
+  - Cuando `Z=0` está **OFF**, el modelo puede hundirse bajo la cama (`Z < 0`) para imprimir solo la geometría que emerge por encima, o elevarse en el aire (`Z > 0`) con soportes generados desde la cama hasta la base flotante.
+  - **Z < 0 (hundimiento):** para archivos `.3mf`, sustituye únicamente los vértices del sub-modelo con la posición transformada (Z bakeado), conservando íntegros los atributos `paint_color` por triángulo y todos los `Metadata/` del archivo original; OrcaSlicer recorta en Z=0 nativamente preservando los colores multicolor (ver `MultiMaterialSegmentation.cpp:1218`). Para archivos `.stl`, aplica corte planar Python en Z=0.
+  - **Z > 0 (elevación):** genera un 3MF minimal con `Application=OrcaSlicer-2.2.0` para que el CLI reconozca el archivo como BBL 3MF y conserve la posición elevada con soportes hasta la cama.
+  - El botón `Z=0 ON/OFF` y el input numérico Z aceptan valores negativos; el gizmo de traslación Y (mapeado a Z) permite arrastrar el modelo por debajo del plano de la cama.
 - **Auto-Orientación IA Multi-Opción con Previsualización 3D en Vivo (`POST /api/ai/orientations`):**
   - Evalúa con `trimesh` + IA 5 orientaciones (*Posición Original*, *Espalda en Cama / Cara Libre*, *Inclinado 45°*, *Mínimo Tiempo / Menor Altura Z* y *Máxima Estabilidad / Base Amplia*) tanto de una pieza individual (`object_id`) como de toda la cama (`scene_objects_json`), con previsualización instantánea sobre la cama (`dropToBed`) antes de laminar.
+  - **Clasificador Semántico de Geometría (`_classify_mesh_geometry`):** categoriza automáticamente cada pieza en `PLANAR_OBJECT_OR_BOX` (tapas, placas, carcasas), `CHARACTER_OR_FACE` (personajes, bustos, figuras) o `MECHANICAL_OR_TUBULAR` (cilindros, ejes, piezas técnicas) mediante análisis de distribución de normales, ratio de aspecto y simetría radial.
+  - **Ponderación de Cara Estética (`aesthetic_weight`):** aplica penalización `10×` a cualquier orientación donde los voladizos que requieren soporte caigan sobre la zona estética/frontal identificada (badge `exposed`); prioriza orientaciones que protejan esa cara (`protected`).
   - Mide el área real de contacto en cama (`z <= 0.25 mm`), emite alertas de estabilidad (`Base muy pequeña · Requiere Brim/Balsa y Soportes`) y asigna badges dinámicos reales (`Sin Soportes` únicamente cuando los voladizos son `<= 2.0%`).
 - **Gestor Universal de Pausas por Capa (`POST /api/slicer/apply-pauses`):**
   - Botón **`+ Pausa aquí`** (con nota opcional) y marcadores visuales en la barra vertical de capas del visor G-code, además del bloque **Pausas Programadas** en el Paso 4 y resumen en **Laminado listo**.
@@ -148,7 +155,7 @@ Nikk Slicer integra en una sola aplicación nativa (`Nikk Slicer.app`) todo el f
 - **Soporte Dual de API Key (BYOK — DeepSeek / Google Gemini):**
   - El usuario elige entre **DeepSeek** o **Google Gemini** e introduce su propia API Key desde el asistente `Entorno / MCP` (`POST /api/system/ai-config` + `POST /api/system/ai-test`).
 - **Servidor MCP Interno Autodescubierto (`backend/app/mcp_server.py`):**
-  - Basado en el SDK oficial `mcp` (`MCPServer("NikkSlicerMCP")`), expone **24 herramientas** (entorno/IA, análisis/división/auto-ordenado/orientación 3D, copiloto IA, laminado, **sincronización y re-laminado en vivo de la ventana abierta**, pausas por capa, cotización COP, proyectos guardados, snapshot de perfil, catálogo universal de impresoras y telemetría/control) y **3 recursos** (`nikk://printers`, `nikk://projects/recent`, `nikk://environment`).
+  - Basado en el SDK oficial `mcp` (`FastMCP("NikkSlicerMCP")`), expone **22 herramientas** (entorno/IA, análisis/división/auto-ordenado/orientación 3D, copiloto IA, laminado, **sincronización y re-laminado en vivo de la ventana abierta**, pausas por capa, cotización COP, proyectos guardados, snapshot de perfil, catálogo universal de impresoras y telemetría/control) y **3 recursos** (`nikk://printers`, `nikk://projects/recent`, `nikk://environment`).
   - Disponible por **Streamable HTTP** en `http://127.0.0.1:8000/mcp` (montado en FastAPI) y por **`stdio`** mediante `python3 -m backend.app.mcp_server`, con botón de copia rápida de configuración JSON dentro de `Entorno / MCP`.
 
 ---
@@ -182,7 +189,7 @@ flowchart LR
     MCP --> API
     API --> DET["platform_detector.py<br/>~/.nikk_slicer | %APPDATA%\\NikkSlicer"]
     API --> MESH["mesh_analyzer.py<br/>Trimesh + 3MF Multi-Objeto T0-T3"]
-    API --> PATCH["json_patcher.py + slicer_router.py<br/>Flash Studio / OrcaSlicer / FLSUN CLI"]
+    API --> PATCH["json_patcher.py + slicer_router.py<br/>OrcaSlicer CLI (motor unificado)"]
     API <--> AI["ai_copilot.py<br/>DeepSeek / Gemini BYOK + Heurística FDM"]
     API <--> REC["print_telemetry_recorder.py<br/>Sesiones 0-100% + Aprendizajes"]
     REC --> AI
@@ -205,6 +212,7 @@ nikk-slicer/
 │   │   │                                # print_telemetry_recorder.py, project_manager.py,
 │   │   │                                # project_store.py, orca_catalog.py, printer_registry.py
 │   │   └── models/schemas.py            # Esquemas Pydantic
+│   ├── tests/                           # Pruebas unitarias: clasificador orientación, posicionamiento Z libre
 │   ├── profiles/                        # Perfiles JSON maestros (machines, filaments, process)
 │   ├── printers_config.json             # IPs, puertos y metadatos de granja
 │   ├── requirements.txt
@@ -306,7 +314,7 @@ Nikk Slicer expone **22 herramientas** y **3 recursos** MCP tanto por **Streamab
     ```
   También puedes copiar el bloque JSON listo para pegar desde **`Entorno / MCP` → `Copiar configuración JSON MCP`**.
 
-#### Catálogo Completo de Herramientas y Recursos MCP (`24` Tools · `3` Resources)
+#### Catálogo Completo de Herramientas y Recursos MCP (`22` Tools · `3` Resources)
 | Categoría | Herramientas / Recursos MCP |
 | :--- | :--- |
 | **Entorno e IA (4)** | `nikk_get_system_environment`, `nikk_rescan_slicers`, `nikk_set_slicer_path`, `nikk_configure_ai` |
@@ -348,7 +356,7 @@ http://<IP_DEL_EQUIPO_PRINCIPAL>:8000
 | `POST` | `/api/system/set-slicer-path` | Asigna manualmente la ruta de un ejecutable de laminador |
 | `POST` | `/api/system/ai-config` | Guarda proveedor (`deepseek` / `gemini`) y API Key |
 | `POST` | `/api/system/ai-test` | Prueba en vivo la conexión con DeepSeek o Google Gemini |
-| `HTTP / stdio` | `/mcp` | Servidor MCP interno (`24` herramientas + `3` recursos: `nikk://printers`, `nikk://projects/recent`, `nikk://environment`) |
+| `HTTP / stdio` | `/mcp` | Servidor MCP interno (`22` herramientas + `3` recursos: `nikk://printers`, `nikk://projects/recent`, `nikk://environment`) |
 | `GET / POST` | `/api/live/state`, `/api/live/command` | Sincronización de estado abierto y re-laminado en vivo desde MCP |
 | `POST` | `/api/analyze-mesh` | Análisis geométrico (`trimesh`), extracción `.3mf` multi-objeto y rangos Z |
 | `POST` | `/api/models/split-objects` | División geométrica conservando `paint_color` / `T0–T3` en objetos independientes |

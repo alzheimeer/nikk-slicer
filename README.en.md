@@ -41,7 +41,7 @@
 
 </div>
 
-Nikk Slicer brings the entire FDM production workflow into a single native desktop app (`Nikk Slicer.app` on macOS and `Nikk Slicer.exe` on Windows): `.STL` and `.3MF` geometric analysis, AI-assisted optimization powered by **DeepSeek / Google Gemini**, headless slicing with **OrcaSlicer / Flash Studio / FLSUN Slicer**, direct upload to network/USB/SD printers, and continuous telemetry recording (`0% → 100%`) with automated cross-run learning.
+Nikk Slicer brings the entire FDM production workflow into a single native desktop app (`Nikk Slicer.app` on macOS and `Nikk Slicer.exe` on Windows): `.STL` and `.3MF` geometric analysis, AI-assisted optimization powered by **DeepSeek / Google Gemini**, headless slicing with **OrcaSlicer** (unified slicing engine for all printers, with native BBL 3MF support), direct upload to network/USB/SD printers, and continuous telemetry recording (`0% → 100%`) with automated cross-run learning.
 
 ---
 
@@ -107,8 +107,15 @@ Nikk Slicer brings the entire FDM production workflow into a single native deskt
   - Optimized first layer, retraction/wipe/Z-hop `0.2 mm` for **PETG** and multicolor, fast travel moves, and close prime tower.
   - **Contextual AI Analysis (`POST /api/ai/analyze-model`):** covers all 6 resolutions with expandable variants, `Q_max`-based time estimates, and strict geometry/mode filtering.
   - Automatic nozzle/bed temperatures (`1st Layer` & `Print`), nozzle diameter (`0.2 / 0.4 / 0.6 / 0.8 mm`), and calibrated Z/XY support distances per material.
+- **Free Z Positioning (`Z=0 OFF`) — Sinking & Floating (`Viewport3D.tsx`, `main.py`):**
+  - When `Z=0` is **OFF**, the model can sink below the bed (`Z < 0`) to print only the geometry above the plate, or float in the air (`Z > 0`) with supports generated from the bed to the suspended base.
+  - **Z < 0 (sinking):** for `.3mf` files, replaces only the sub-model vertices with the transformed position (Z baked in), preserving `paint_color` per-triangle attributes and all original `Metadata/` files intact; OrcaSlicer natively clips at Z=0 while preserving multicolor (see `MultiMaterialSegmentation.cpp:1218`). For `.stl` files, applies a Python planar clip at Z=0.
+  - **Z > 0 (floating):** generates a minimal 3MF with `Application=OrcaSlicer-2.2.0` so the CLI recognizes it as a BBL 3MF and preserves the elevated position with supports to the bed.
+  - The `Z=0 ON/OFF` toggle and the numeric Z input accept negative values; the Y translation gizmo (mapped to Z) allows dragging the model below the bed plane.
 - **Multi-Option AI Auto-Orientation with Live 3D Preview (`POST /api/ai/orientations`):**
   - Evaluates 5 orientations (*Original*, *Back on Bed / Clean Face*, *45° Tilted*, *Minimum Time / Lowest Z*, *Maximum Stability / Wide Base*) with `trimesh` + AI for either an individual object (`object_id`) or the entire plate (`scene_objects_json`), with live `dropToBed` preview before slicing.
+  - **Semantic Geometry Classifier (`_classify_mesh_geometry`):** automatically categorizes each part as `PLANAR_OBJECT_OR_BOX` (lids, plates, casings), `CHARACTER_OR_FACE` (characters, busts, figures) or `MECHANICAL_OR_TUBULAR` (cylinders, shafts, technical parts) using normal distribution analysis, aspect ratio and radial symmetry.
+  - **Aesthetic Face Weighting (`aesthetic_weight`):** applies a `10×` penalty to any orientation where overhangs requiring support fall on the identified aesthetic/front zone (badge `exposed`); prioritizes orientations that protect that face (`protected`).
   - Measures real bed contact area (`z <= 0.25 mm`), emits stability warnings, and assigns accurate dynamic badges (`No Supports` only when overhangs are `<= 2.0%`).
 - **Universal Layer Pause Manager (`POST /api/slicer/apply-pauses`):**
   - **`+ Pause here`** button with optional note and visual markers in the 3D G-code layer bar, plus the **Scheduled Pauses** card in Step 4 and summary in **Slice Ready**.
@@ -146,7 +153,7 @@ Nikk Slicer brings the entire FDM production workflow into a single native deskt
 - **Dual BYOK API Key Support (DeepSeek / Google Gemini):**
   - Choose between **DeepSeek** or **Google Gemini** and enter your own API Key inside `Environment / MCP` (`POST /api/system/ai-config` + `POST /api/system/ai-test`).
 - **Self-Discovered Internal MCP Server (`backend/app/mcp_server.py`):**
-  - Built on the official `mcp` SDK (`MCPServer("NikkSlicerMCP")`), exposing **22 tools** (environment/AI, 3D geometry/split/auto-arrange/orientations, AI copilot, slicing, layer pauses, COP quoting, saved projects, sliced profile snapshot, universal printer catalog, and farm telemetry/control) and **3 resources** (`nikk://printers`, `nikk://projects/recent`, `nikk://environment`).
+  - Built on the official `mcp` SDK (`FastMCP("NikkSlicerMCP")`), exposing **22 tools** (environment/AI, 3D geometry/split/auto-arrange/orientations, AI copilot, slicing, layer pauses, COP quoting, saved projects, sliced profile snapshot, universal printer catalog, and farm telemetry/control) and **3 resources** (`nikk://printers`, `nikk://projects/recent`, `nikk://environment`).
   - Available via **Streamable HTTP** at `http://127.0.0.1:8000/mcp` (mounted on FastAPI) and via **`stdio`** (`python3 -m backend.app.mcp_server`), with one-click JSON config copy in `Environment / MCP`.
 
 ---
@@ -180,7 +187,7 @@ flowchart LR
     MCP --> API
     API --> DET["platform_detector.py<br/>~/.nikk_slicer | %APPDATA%\\NikkSlicer"]
     API --> MESH["mesh_analyzer.py<br/>Trimesh + 3MF Multi-Object T0-T3"]
-    API --> PATCH["json_patcher.py + slicer_router.py<br/>Flash Studio / OrcaSlicer / FLSUN CLI"]
+    API --> PATCH["json_patcher.py + slicer_router.py<br/>OrcaSlicer CLI (unified engine)"]
     API <--> AI["ai_copilot.py<br/>DeepSeek / Gemini BYOK + FDM Heuristics"]
     API <--> REC["print_telemetry_recorder.py<br/>0-100% Sessions + Learnings"]
     REC --> AI
@@ -203,6 +210,7 @@ nikk-slicer/
 │   │   │                                # print_telemetry_recorder.py, project_manager.py,
 │   │   │                                # project_store.py, orca_catalog.py, printer_registry.py
 │   │   └── models/schemas.py            # Pydantic schemas
+│   ├── tests/                           # Unit tests: orientation classifier, Z-free positioning
 │   ├── profiles/                        # Master JSON profiles (machines, filaments, process)
 │   ├── printers_config.json             # Farm IPs, ports & metadata
 │   ├── requirements.txt
