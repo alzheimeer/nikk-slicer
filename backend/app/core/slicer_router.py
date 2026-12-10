@@ -676,9 +676,13 @@ def run_slicer_cli(
 
     # Ante error de área no imprimible (exit=154 / error_code = 4, p.ej. tras rotar o con torre de purga),
     # reintentar 1 vez permitiendo --arrange 1 para reacomodar dentro de la cama.
+    # exit=4294967232 (0xFFFFFF00) = OrcaSlicer "Prime tower outside printable area"
+    _detail_lc = detail.lower()
     is_unprintable_area = (
-        returncode == 154
-        or "unprintable area" in detail.lower()
+        returncode in (154, 4294967232)
+        or "unprintable area" in _detail_lc
+        or "outside the printable area" in _detail_lc
+        or "prime tower" in _detail_lc
         or "error_code = 4" in detail
     )
     if (returncode != 0 or not gcodes) and is_unprintable_area:
@@ -694,7 +698,9 @@ def run_slicer_cli(
             except OSError:
                 pass
         arrange_cmd, _ = _build_slicer_cli_cmd(
-            printer, model_paths, patched, out_dir, filament_ids, arrange_mode="1"
+            printer, model_paths, patched, out_dir, filament_ids,
+            arrange_mode="1",
+            needs_ensure_on_bed=needs_eob,
         )
         returncode, detail, gcodes = _run_with_timeout_retry(arrange_cmd)
 
