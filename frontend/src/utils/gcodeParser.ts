@@ -37,6 +37,8 @@ export interface ParsedLayer {
   startIndex: number;
   endIndex: number;
   travelPositions: Float32Array;
+  hasPause?: boolean;          // La capa tiene un M25 / PAUSE_PRINT
+  pauseIsFilamentChange?: boolean; // El M25 está entre T(prev) y T(next) → es parte de cambio
 }
 
 export interface ParsedGcodeStats {
@@ -286,6 +288,16 @@ export function parseGcodeLayers(
   let currentTempC = 215.0;
   let pendingToolChangeSec = 0;
 
+  // Feature 1: Klipper SAVE_GCODE_STATE / RESTORE_GCODE_STATE support
+  interface KlipperGCodeState {
+    x: number; y: number; z: number; e: number;
+    g92ZOffset: number;
+    absoluteXYZ: boolean; relativeE: boolean;
+    speedMmS: number;
+  }
+  const klipperStates = new Map<string, KlipperGCodeState>();
+  let g92ZOffset = 0; // Current G92 offset: physicalZ = gcodeZ + g92ZOffset
+
   const headerColors = [...DEFAULT_EXTRUDER_COLORS];
   let headerEstimatedTimeSec: number | null = null;
 
@@ -299,6 +311,10 @@ export function parseGcodeLayers(
   const layerZs: number[] = [];
   const layerTravels: number[][] = [];
   const layerElapsedMarks: (number | null)[] = [];
+
+  // Feature 4: Layer pause tracking
+  const layerHasPause = new Set<number>();
+  const layerPauseIsFilamentChange = new Set<number>();
 
   const roleVolMm3 = new Float64Array(8);
   const roleTimeSec = new Float64Array(8);
@@ -589,6 +605,10 @@ export function parseGcodeLayers(
         const nextTool = parseInt(mTool[1], 10);
         if (nextTool !== currentTool) {
           pendingToolChangeSec += 1.5;
+          // Feature 4: If this layer had a pause before this tool change, it's a filament-change pause
+          if (currentLayerIdx >= 0 && layerHasPause.has(currentLayerIdx)) {
+            layerPauseIsFilamentChange.add(currentLayerIdx);
+          }
         }
         currentTool = nextTool;
         continue;
@@ -625,6 +645,52 @@ export function parseGcodeLayers(
     if (codeOnly.startsWith('G92')) {
       const mE = /E(-?(?:\d+\.?\d*|\.\d+))/i.exec(codeOnly);
       if (mE) curE = parseFloat(mE[1]);
+      // Feature 1: Track G92 Z offset for Klipper state
+      const mZ = /Z(-?(?:\d+\.?\d*|\.\d+))/i.exec(codeOnly);
+      if (mZ) {
+        const newLogicalZ = parseFloat(mZ[1]);
+        if (Number.isFinite(newLogicalZ)) {
+          g92ZOffset = curZ - newLogicalZ; // physical - logical
+          curZ = newLogicalZ;
+        }
+      }
+      continue;
+    }
+
+    // Feature 4: Detectar M25 / PAUSE_PRINT — marcar la capa actual
+    if (codeOnly.startsWith('M25') || codeOnly.toUpperCase().startsWith('PAUSE_PRINT')) {
+      if (currentLayerIdx >= 0) {
+        layerHasPause.add(currentLayerIdx);
+      }
+      continue;
+    }
+
+    // Feature 1: Klipper macros SAVE_GCODE_STATE / RESTORE_GCODE_STATE
+    if (codeOnly.startsWith('SAVE_GCODE_STATE') || codeOnly.startsWith('save_gcode_state')) {
+      const nameM = /NAME=(\S+)/i.exec(codeOnly);
+      if (nameM) {
+        klipperStates.set(nameM[1], {
+          x: curX, y: curY, z: curZ, e: curE,
+          g92ZOffset, absoluteXYZ, relativeE, speedMmS: currentSpeedMmS,
+        });
+      }
+      continue;
+    }
+    if (codeOnly.startsWith('RESTORE_GCODE_STATE') || codeOnly.startsWith('restore_gcode_state')) {
+      const nameM = /NAME=(\S+)/i.exec(codeOnly);
+      if (nameM) {
+        const saved = klipperStates.get(nameM[1]);
+        if (saved) {
+          curX = saved.x;
+          curY = saved.y;
+          curZ = saved.z;
+          curE = saved.e;
+          g92ZOffset = saved.g92ZOffset;
+          absoluteXYZ = saved.absoluteXYZ;
+          relativeE = saved.relativeE;
+          currentSpeedMmS = saved.speedMmS;
+        }
+      }
       continue;
     }
 
@@ -649,7 +715,7 @@ export function parseGcodeLayers(
       const val = parseFloat(match[2]);
       if (axis === 'X') nextX = absoluteXYZ ? val : curX + val;
       else if (axis === 'Y') nextY = absoluteXYZ ? val : curY + val;
-      else if (axis === 'Z') nextZ = absoluteXYZ ? val : curZ + val;
+      else if (axis === 'Z') nextZ = absoluteXYZ ? val + g92ZOffset : curZ + val;
       else if (axis === 'E') nextE = val;
       else if (axis === 'I') arcI = val;
       else if (axis === 'J') arcJ = val;
@@ -1030,6 +1096,8 @@ export function parseGcodeLayers(
       startIndex,
       endIndex,
       travelPositions: trv,
+      hasPause: layerHasPause.has(l),
+      pauseIsFilamentChange: layerPauseIsFilamentChange.has(l),
     });
   }
 

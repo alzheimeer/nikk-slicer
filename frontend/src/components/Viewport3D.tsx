@@ -10,6 +10,7 @@ import {
   buildAllTrianglesSupportMap,
   buildSupportPaintOverlayGeometry,
   getGeometryTriangleCount,
+  paintPlanarOnMesh,
   paintSphereWorldOnMesh,
   smartFillOnGeometry,
   type SupportPaintMap,
@@ -504,13 +505,15 @@ function applyAlwaysOnTopGizmoStyle(ctrl: unknown) {
 export interface SupportPaintBrushConfig {
   active: boolean;
   isTarget: boolean;
-  tool: 'sphere' | 'smart_fill';
+  tool: 'sphere' | 'smart_fill' | 'planar';
   action: SupportPaintValue;
   radiusMm: number;
   smartFillAngle: number;
   overhangsOnly: boolean;
   highlightOverhangs: boolean;
   overhangThresholdDeg: number;
+  planeOffsetMm?: number;    // Distancia máxima al plano para Relleno Planar (mm)
+  planarConnected?: boolean; // Solo triángulos conectados al clickeado
   onUpdatePaintMap: (next: SupportPaintMap) => void;
   onHoverCursor: (
     cursor: { pos: [number, number, number]; normal: [number, number, number] } | null,
@@ -827,7 +830,7 @@ function SceneObjectItemPreview({
       supportPaintConfig.onPaintingChange?.(true);
     }
     if (isMove && !(e.buttons & 1) && !(e.buttons & 2)) return;
-    if (isMove && supportPaintConfig.tool === 'smart_fill') return;
+    if (isMove && (supportPaintConfig.tool === 'smart_fill' || supportPaintConfig.tool === 'planar')) return;
     const effAction: SupportPaintValue = e.shiftKey
       ? 0
       : e.button === 2 || (e.buttons & 2) !== 0
@@ -835,27 +838,38 @@ function SceneObjectItemPreview({
         : supportPaintConfig.action;
     const curMap = latestMapRef.current;
     const targetGeo = hitMesh.geometry as THREE.BufferGeometry;
-    const nextMap =
-      supportPaintConfig.tool === 'smart_fill' && e.faceIndex != null
-        ? smartFillOnGeometry(
-          targetGeo,
-          e.faceIndex,
-          supportPaintConfig.smartFillAngle,
-          effAction,
-          supportPaintConfig.overhangsOnly,
-          supportPaintConfig.overhangThresholdDeg,
-          curMap,
-        )
-        : paintSphereWorldOnMesh(
-          hitMesh,
-          e.point,
-          supportPaintConfig.radiusMm,
-          effAction,
-          supportPaintConfig.overhangsOnly,
-          supportPaintConfig.overhangThresholdDeg,
-          curMap,
-          e.faceIndex,
-        );
+    let nextMap: SupportPaintMap | null = null;
+    if (supportPaintConfig.tool === 'planar' && e.faceIndex != null) {
+      nextMap = paintPlanarOnMesh(
+        hitMesh,
+        e.faceIndex,
+        supportPaintConfig.planeOffsetMm ?? 0.5,
+        supportPaintConfig.planarConnected ?? false,
+        effAction,
+        curMap,
+      );
+    } else if (supportPaintConfig.tool === 'smart_fill' && e.faceIndex != null) {
+      nextMap = smartFillOnGeometry(
+        targetGeo,
+        e.faceIndex,
+        supportPaintConfig.smartFillAngle,
+        effAction,
+        supportPaintConfig.overhangsOnly,
+        supportPaintConfig.overhangThresholdDeg,
+        curMap,
+      );
+    } else {
+      nextMap = paintSphereWorldOnMesh(
+        hitMesh,
+        e.point,
+        supportPaintConfig.radiusMm,
+        effAction,
+        supportPaintConfig.overhangsOnly,
+        supportPaintConfig.overhangThresholdDeg,
+        curMap,
+        e.faceIndex,
+      );
+    }
     if (nextMap) {
       latestMapRef.current = nextMap;
       supportPaintConfig.onUpdatePaintMap(nextMap);
@@ -1603,34 +1617,45 @@ function SingleInstancePreview({
       supportPaintConfig.onPaintingChange?.(true);
     }
     if (isMove && !(e.buttons & 1) && !(e.buttons & 2)) return;
-    if (isMove && supportPaintConfig.tool === 'smart_fill') return;
+    if (isMove && (supportPaintConfig.tool === 'smart_fill' || supportPaintConfig.tool === 'planar')) return;
     const effAction: SupportPaintValue = e.shiftKey
       ? 0
       : e.button === 2 || (e.buttons & 2) !== 0
         ? 2
         : supportPaintConfig.action;
     const curMap = latestInstMapRef.current;
-    const nextMap =
-      supportPaintConfig.tool === 'smart_fill' && e.faceIndex != null
-        ? smartFillOnGeometry(
-          stlBaseResult.geo,
-          e.faceIndex,
-          supportPaintConfig.smartFillAngle,
-          effAction,
-          supportPaintConfig.overhangsOnly,
-          supportPaintConfig.overhangThresholdDeg,
-          curMap,
-        )
-        : paintSphereWorldOnMesh(
-          hitMesh,
-          e.point,
-          supportPaintConfig.radiusMm,
-          effAction,
-          supportPaintConfig.overhangsOnly,
-          supportPaintConfig.overhangThresholdDeg,
-          curMap,
-          e.faceIndex,
-        );
+    let nextMap: SupportPaintMap | null = null;
+    if (supportPaintConfig.tool === 'planar' && e.faceIndex != null) {
+      nextMap = paintPlanarOnMesh(
+        hitMesh,
+        e.faceIndex,
+        supportPaintConfig.planeOffsetMm ?? 0.5,
+        supportPaintConfig.planarConnected ?? false,
+        effAction,
+        curMap,
+      );
+    } else if (supportPaintConfig.tool === 'smart_fill' && e.faceIndex != null) {
+      nextMap = smartFillOnGeometry(
+        stlBaseResult.geo,
+        e.faceIndex,
+        supportPaintConfig.smartFillAngle,
+        effAction,
+        supportPaintConfig.overhangsOnly,
+        supportPaintConfig.overhangThresholdDeg,
+        curMap,
+      );
+    } else {
+      nextMap = paintSphereWorldOnMesh(
+        hitMesh,
+        e.point,
+        supportPaintConfig.radiusMm,
+        effAction,
+        supportPaintConfig.overhangsOnly,
+        supportPaintConfig.overhangThresholdDeg,
+        curMap,
+        e.faceIndex,
+      );
+    }
     if (nextMap) {
       latestInstMapRef.current = nextMap;
       supportPaintConfig.onUpdatePaintMap(nextMap);
@@ -2635,12 +2660,14 @@ export function Viewport3D({
   const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
   const [exportApplyTransforms, setExportApplyTransforms] = useState<boolean>(true);
   const [exportCenterOnBed, setExportCenterOnBed] = useState<boolean>(true);
-  const [supportBrushTool, setSupportBrushTool] = useState<'sphere' | 'smart_fill'>('sphere');
+  const [supportBrushTool, setSupportBrushTool] = useState<'sphere' | 'smart_fill' | 'planar'>('sphere');
   const [supportBrushAction, setSupportBrushAction] = useState<1 | 2 | 0>(2);
   const [supportSmartFillAngle, setSupportSmartFillAngle] = useState<number>(35);
   const [supportOverhangsOnly, setSupportOverhangsOnly] = useState<boolean>(false);
   const [supportHighlightOverhangs, setSupportHighlightOverhangs] = useState<boolean>(true);
   const [supportOverhangThresholdDeg, setSupportOverhangThresholdDeg] = useState<number>(45);
+  const [supportPlanarOffsetMm, setSupportPlanarOffsetMm] = useState<number>(0.5);
+  const [supportPlanarConnected, setSupportPlanarConnected] = useState<boolean>(false);
   const [targetPaintTriCount, setTargetPaintTriCount] = useState<number>(0);
   const [hoveredBrushCursor, setHoveredBrushCursor] = useState<{
     pos: [number, number, number];
@@ -5087,8 +5114,8 @@ export function Viewport3D({
                         })}
                       </div>
 
-                      {/* Herramienta: Pincel Esférico vs Relleno Inteligente */}
-                      <div className="grid grid-cols-2 gap-1">
+                      {/* Herramienta: Pincel Esférico vs Relleno Inteligente vs Relleno Planar */}
+                      <div className="grid grid-cols-3 gap-1">
                         <button
                           type="button"
                           onClick={() => setSupportBrushTool('sphere')}
@@ -5109,6 +5136,16 @@ export function Viewport3D({
                         >
                           {t.supportPainting.toolSmartFill}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setSupportBrushTool('planar')}
+                          className={`rounded-lg border py-1 text-[10px] font-semibold transition ${supportBrushTool === 'planar'
+                            ? 'border-violet-500 bg-violet-500/20 text-violet-200'
+                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                            }`}
+                        >
+                          R. Planar
+                        </button>
                       </div>
 
                       {supportBrushTool === 'sphere' ? (
@@ -5127,7 +5164,7 @@ export function Viewport3D({
                             className="h-1.5 w-full cursor-pointer accent-cyan-400"
                           />
                         </div>
-                      ) : (
+                      ) : supportBrushTool === 'smart_fill' ? (
                         <div>
                           <div className="mb-0.5 flex items-center justify-between text-[11px]">
                             <span className="text-slate-300">{t.supportPainting.smartFillAngleLabel}</span>
@@ -5142,6 +5179,34 @@ export function Viewport3D({
                             onChange={(e) => setSupportSmartFillAngle(Number(e.target.value))}
                             className="h-1.5 w-full cursor-pointer accent-cyan-400"
                           />
+                        </div>
+                      ) : (
+                        /* Relleno Planar controls */
+                        <div className="space-y-1.5">
+                          <div>
+                            <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                              <span className="text-slate-300">Offset plano</span>
+                              <span className="font-mono font-semibold text-violet-300">{supportPlanarOffsetMm.toFixed(1)} mm</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={10}
+                              step={0.1}
+                              value={supportPlanarOffsetMm}
+                              onChange={(e) => setSupportPlanarOffsetMm(Number(e.target.value))}
+                              className="h-1.5 w-full cursor-pointer accent-violet-400"
+                            />
+                          </div>
+                          <label className="flex cursor-pointer items-center justify-between gap-2 text-[10px] text-slate-300">
+                            <span>Solo conectados</span>
+                            <input
+                              type="checkbox"
+                              checked={supportPlanarConnected}
+                              onChange={(e) => setSupportPlanarConnected(e.target.checked)}
+                              className="accent-violet-400"
+                            />
+                          </label>
                         </div>
                       )}
 
@@ -6046,6 +6111,8 @@ export function Viewport3D({
                         overhangsOnly: supportOverhangsOnly,
                         highlightOverhangs: supportHighlightOverhangs,
                         overhangThresholdDeg: supportOverhangThresholdDeg,
+                        planeOffsetMm: supportPlanarOffsetMm,
+                        planarConnected: supportPlanarConnected,
                         onUpdatePaintMap: (nextMap) => {
                           onChangeSceneObjects?.(
                             sceneObjects.map((o) =>
@@ -6177,6 +6244,8 @@ export function Viewport3D({
                     overhangsOnly: supportOverhangsOnly,
                     highlightOverhangs: supportHighlightOverhangs,
                     overhangThresholdDeg: supportOverhangThresholdDeg,
+                    planeOffsetMm: supportPlanarOffsetMm,
+                    planarConnected: supportPlanarConnected,
                     onUpdatePaintMap: (nextMap) => {
                       const nextInstances = instances.map((it, i) =>
                         i === idx ? { ...it, support_paint_map: nextMap } : it,

@@ -367,3 +367,102 @@ export function buildSupportPaintOverlayGeometry(
   overlay.computeVertexNormals();
   return overlay;
 }
+
+/**
+ * Relleno Planar: pinta todos los triángulos paralelos al triángulo clickeado
+ * y dentro de `planeOffsetMm` mm de su plano.
+ * Si `connectedOnly=true`, solo rellena triángulos conectados al clickeado.
+ */
+export function paintPlanarOnMesh(
+  mesh: THREE.Mesh,
+  hitFaceIndex: number,
+  planeOffsetMm: number,
+  connectedOnly: boolean,
+  state: SupportPaintValue,
+  currentMap: SupportPaintMap,
+): SupportPaintMap | null {
+  const geo = mesh.geometry as THREE.BufferGeometry;
+  if (!geo?.attributes?.position) return null;
+  mesh.updateMatrixWorld(true);
+
+  const idx = getTriangleMeshIndex(geo);
+  if (hitFaceIndex < 0 || hitFaceIndex >= idx.triCount) return null;
+
+  const matWorld = mesh.matrixWorld;
+  const normMat = new THREE.Matrix3().getNormalMatrix(matWorld);
+
+  // Normal y centroide del triángulo clickeado en espacio mundo
+  const refNormLocal = new THREE.Vector3(
+    idx.normals[hitFaceIndex * 3],
+    idx.normals[hitFaceIndex * 3 + 1],
+    idx.normals[hitFaceIndex * 3 + 2],
+  );
+  const refNormWorld = refNormLocal.clone().applyMatrix3(normMat).normalize();
+
+  const refCentLocal = new THREE.Vector3(
+    idx.centroids[hitFaceIndex * 3],
+    idx.centroids[hitFaceIndex * 3 + 1],
+    idx.centroids[hitFaceIndex * 3 + 2],
+  );
+  const refCentWorld = refCentLocal.clone().applyMatrix4(matWorld);
+
+  // Constante del plano: d = n · p
+  const planeD = refNormWorld.dot(refCentWorld);
+
+  // Umbral de paralelismo: cos(5°) ≈ 0.9962
+  const parallelThresh = Math.cos((5 * Math.PI) / 180);
+
+  const next: SupportPaintMap = { ...currentMap };
+
+  const isCoplanar = (t: number): boolean => {
+    const tnx = idx.normals[t * 3];
+    const tny = idx.normals[t * 3 + 1];
+    const tnz = idx.normals[t * 3 + 2];
+    const tnWorld = new THREE.Vector3(tnx, tny, tnz).applyMatrix3(normMat).normalize();
+    const cosA = Math.abs(refNormWorld.dot(tnWorld));
+    if (cosA < parallelThresh) return false;
+
+    const tcx = idx.centroids[t * 3];
+    const tcy = idx.centroids[t * 3 + 1];
+    const tcz = idx.centroids[t * 3 + 2];
+    const tcWorld = new THREE.Vector3(tcx, tcy, tcz).applyMatrix4(matWorld);
+    const dist = Math.abs(refNormWorld.dot(tcWorld) - planeD);
+    return dist <= planeOffsetMm;
+  };
+
+  if (connectedOnly) {
+    // BFS desde hitFaceIndex por triángulos adyacentes y coplanares
+    const visited = new Set<number>();
+    const queue: number[] = [hitFaceIndex];
+    visited.add(hitFaceIndex);
+    while (queue.length > 0) {
+      const t = queue.shift()!;
+      if (isCoplanar(t)) {
+        if (state === 0) {
+          delete next[t];
+        } else {
+          next[t] = state;
+        }
+        for (const nb of idx.adj[t]) {
+          if (!visited.has(nb)) {
+            visited.add(nb);
+            queue.push(nb);
+          }
+        }
+      }
+    }
+  } else {
+    // Todos los triángulos paralelos y coplanares, sin importar conectividad
+    for (let t = 0; t < idx.triCount; t++) {
+      if (isCoplanar(t)) {
+        if (state === 0) {
+          delete next[t];
+        } else {
+          next[t] = state;
+        }
+      }
+    }
+  }
+
+  return next;
+}
