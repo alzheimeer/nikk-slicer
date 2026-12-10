@@ -556,6 +556,7 @@ function SceneObjectItemPreview({
   onObjectContextMenu,
   onCommitOffset,
   onDraggingChange,
+  onStartDirectDrag,
 }: {
   obj: SceneObjectTransform;
   isSelected: boolean;
@@ -570,6 +571,7 @@ function SceneObjectItemPreview({
   onObjectContextMenu?: (ev: ThreeEvent<MouseEvent>) => void;
   onCommitOffset: (patch: Partial<SceneObjectTransform>) => void;
   onDraggingChange: (dragging: boolean) => void;
+  onStartDirectDrag?: (ev: ThreeEvent<PointerEvent>) => void;
 }) {
   const [rawGeo, setRawGeo] = useState<THREE.BufferGeometry | null>(null);
   const [groupNode, setGroupNode] = useState<THREE.Group | null>(null);
@@ -966,6 +968,19 @@ function SceneObjectItemPreview({
           if (colorPaintConfig?.active) {
             e.stopPropagation();
             applyColorPaintAtEvent(e, false);
+            return;
+          }
+          if (
+            !ghostMode &&
+            isSelected &&
+            e.button === 0 &&
+            activeCadTool !== 'cut' &&
+            activeCadTool !== 'measure' &&
+            activeCadTool !== 'lay_on_face' &&
+            onStartDirectDrag
+          ) {
+            e.stopPropagation();
+            onStartDirectDrag(e);
           }
         }}
         onPointerMove={(e) => {
@@ -1083,6 +1098,68 @@ function MarqueeProjector({
       projectorRef.current = null;
     };
   }, [camera, size, projectorRef]);
+  return null;
+}
+
+function BedPlaneDragController({
+  dragState,
+  onUpdateDelta,
+  onCommit,
+}: {
+  dragState: {
+    startWorldX: number;
+    startWorldZ: number;
+    planeY: number;
+    deltaX: number;
+    deltaY: number;
+    targetIds: string[];
+  } | null;
+  onUpdateDelta: (dx: number, dy: number) => void;
+  onCommit: (dx: number, dy: number, targetIds: string[]) => void;
+}) {
+  const { camera, gl } = useThree();
+  const latestDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  latestDeltaRef.current = dragState
+    ? { dx: dragState.deltaX, dy: dragState.deltaY }
+    : { dx: 0, dy: 0 };
+
+  useEffect(() => {
+    if (!dragState) return;
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -dragState.planeY);
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const hit = new THREE.Vector3();
+
+    const onMove = (ev: PointerEvent) => {
+      const rect = gl.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      if (raycaster.ray.intersectPlane(plane, hit)) {
+        const dx = Math.round((hit.x - dragState.startWorldX) * 10) / 10;
+        const dy = Math.round((-(hit.z - dragState.startWorldZ)) * 10) / 10;
+        latestDeltaRef.current = { dx, dy };
+        onUpdateDelta(dx, dy);
+      }
+    };
+
+    const onUp = () => {
+      onCommit(
+        latestDeltaRef.current.dx,
+        latestDeltaRef.current.dy,
+        dragState.targetIds,
+      );
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [dragState?.startWorldX, dragState?.startWorldZ, dragState?.planeY, camera, gl, onUpdateDelta, onCommit]);
+
   return null;
 }
 
@@ -1378,6 +1455,7 @@ function SingleInstancePreview({
   onSurfaceClick,
   onCommitOffset,
   onDraggingChange,
+  onStartDirectDrag,
 }: {
   loaded: LoadedRawModel;
   inst: ModelInstanceTransform;
@@ -1395,6 +1473,7 @@ function SingleInstancePreview({
   onSurfaceClick?: (point: THREE.Vector3) => void;
   onCommitOffset: (next: { offset_x?: number; offset_y?: number; offset_z?: number; rot_x?: number; rot_y?: number; rot_z?: number }) => void;
   onDraggingChange: (dragging: boolean) => void;
+  onStartDirectDrag?: (ev: ThreeEvent<PointerEvent>) => void;
 }) {
   const groupRef = useRef<THREE.Group | null>(null);
   const latestInstMapRef = useRef<SupportPaintMap>(inst.support_paint_map ?? {});
@@ -1856,6 +1935,22 @@ function SingleInstancePreview({
       object={threeMfBaseResult}
       scale={gpuScale}
       onClick={handleClick}
+      onPointerDown={(e: ThreeEvent<PointerEvent>) => {
+        if (
+          !ghostMode &&
+          isSelected &&
+          e.button === 0 &&
+          !supportPaintConfig?.active &&
+          !colorPaintConfig?.active &&
+          activeCadTool !== 'cut' &&
+          activeCadTool !== 'measure' &&
+          activeCadTool !== 'lay_on_face' &&
+          onStartDirectDrag
+        ) {
+          e.stopPropagation();
+          onStartDirectDrag(e);
+        }
+      }}
       onPointerMove={handlePointerMove}
     />
   ) : stlBaseResult ? (
@@ -1875,6 +1970,19 @@ function SingleInstancePreview({
           if (colorPaintConfig?.active) {
             e.stopPropagation();
             applySingleColorPaintAtEvent(e, false);
+            return;
+          }
+          if (
+            !ghostMode &&
+            isSelected &&
+            e.button === 0 &&
+            activeCadTool !== 'cut' &&
+            activeCadTool !== 'measure' &&
+            activeCadTool !== 'lay_on_face' &&
+            onStartDirectDrag
+          ) {
+            e.stopPropagation();
+            onStartDirectDrag(e);
           }
         }}
         onPointerMove={handlePointerMove}
@@ -2664,6 +2772,15 @@ export function Viewport3D({
     y: number;
     objectId: string;
   } | null>(null);
+  const [directDrag, setDirectDrag] = useState<{
+    startWorldX: number;
+    startWorldZ: number;
+    planeY: number;
+    deltaX: number;
+    deltaY: number;
+    targetIds: string[];
+  } | null>(null);
+  const justFinishedDirectDragRef = useRef(false);
   const [viewMode, setViewMode] = useState<'stl' | 'gcode'>('stl');
   const [pauseNoteDraft, setPauseNoteDraft] = useState<string>('');
   const [showPauseInput, setShowPauseInput] = useState<boolean>(false);
@@ -6303,6 +6420,16 @@ export function Viewport3D({
               : sceneObjects
             ).map((obj) => {
               const isSel = selectedSet.has(obj.object_id);
+              const isDragged = Boolean(
+                viewMode === 'stl' && directDrag && directDrag.targetIds.includes(obj.object_id),
+              );
+              const effectiveObj = isDragged
+                ? {
+                    ...obj,
+                    offset_x: Math.round((obj.offset_x + directDrag!.deltaX) * 10) / 10,
+                    offset_y: Math.round((obj.offset_y + directDrag!.deltaY) * 10) / 10,
+                  }
+                : obj;
               const isPaintTarget =
                 viewMode === 'stl' &&
                 (activeCadTool === 'support_blocker' || activeCadTool === 'color_paint') &&
@@ -6310,7 +6437,7 @@ export function Viewport3D({
               return (
                 <SceneObjectItemPreview
                   key={obj.object_id}
-                  obj={obj}
+                  obj={effectiveObj}
                   isSelected={isSel}
                   fitsInVolume={fitsInVolume}
                   ghostMode={viewMode === 'gcode'}
@@ -6393,6 +6520,7 @@ export function Viewport3D({
                       : undefined
                   }
                   onSelect={(ev) => {
+                    if (justFinishedDirectDragRef.current) return;
                     if (ev.shiftKey || ev.metaKey || ev.ctrlKey) {
                       onSelectObjects?.(
                         isSel
@@ -6402,6 +6530,20 @@ export function Viewport3D({
                     } else {
                       onSelectObjects?.([obj.object_id]);
                     }
+                  }}
+                  onStartDirectDrag={(ev) => {
+                    const targetIds =
+                      selectedObjectIds.length > 0 && selectedSet.has(obj.object_id)
+                        ? selectedObjectIds
+                        : [obj.object_id];
+                    setDirectDrag({
+                      startWorldX: ev.point.x,
+                      startWorldZ: ev.point.z,
+                      planeY: ev.point.y,
+                      deltaX: 0,
+                      deltaY: 0,
+                      targetIds,
+                    });
                   }}
                   onCommitOffset={(patch) => {
                     if (!onChangeSceneObjects) return;
@@ -6458,11 +6600,22 @@ export function Viewport3D({
                   }));
               })()
             : instances
-          ).map((inst, idx) => (
+          ).map((inst, idx) => {
+            const isDraggedInst = Boolean(
+              viewMode === 'stl' && directDrag && directDrag.targetIds.includes(inst.instance_id),
+            );
+            const effectiveInst = isDraggedInst
+              ? {
+                  ...inst,
+                  offset_x: Math.round((inst.offset_x + directDrag!.deltaX) * 10) / 10,
+                  offset_y: Math.round((inst.offset_y + directDrag!.deltaY) * 10) / 10,
+                }
+              : inst;
+            return (
             <SingleInstancePreview
               key={inst.instance_id}
               loaded={loadedModel}
-              inst={inst}
+              inst={effectiveInst}
               isSelected={idx === safeIdx}
               fitsInVolume={fitsInVolume}
               ghostMode={viewMode === 'gcode'}
@@ -6522,7 +6675,20 @@ export function Viewport3D({
                   }
                   : undefined
               }
-              onSelectInstance={() => setActiveInstanceIdx(idx)}
+              onSelectInstance={() => {
+                if (justFinishedDirectDragRef.current) return;
+                setActiveInstanceIdx(idx);
+              }}
+              onStartDirectDrag={(ev) => {
+                setDirectDrag({
+                  startWorldX: ev.point.x,
+                  startWorldZ: ev.point.z,
+                  planeY: ev.point.y,
+                  deltaX: 0,
+                  deltaY: 0,
+                  targetIds: [inst.instance_id],
+                });
+              }}
               onSurfaceClick={(pt) => {
                 if (activeCadTool === 'support_blocker' && onChangeSupportBlockers) {
                   const nx = Math.round(pt.x * 10) / 10;
@@ -6549,7 +6715,8 @@ export function Viewport3D({
               onCommitOffset={(patch) => updateActiveInstance(patch)}
               onDraggingChange={setIsDraggingGizmo}
             />
-          ))
+            );
+          })
         )}
 
         {/* Aro 3D del pincel de pintura de soportes o color proyectado sobre la superficie */}
@@ -6674,9 +6841,61 @@ export function Viewport3D({
           />
         )}
 
+        <BedPlaneDragController
+          dragState={directDrag}
+          onUpdateDelta={(dx, dy) => {
+            setDirectDrag((prev) => (prev ? { ...prev, deltaX: dx, deltaY: dy } : null));
+          }}
+          onCommit={(dx, dy, targetIds) => {
+            setDirectDrag(null);
+            if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+              justFinishedDirectDragRef.current = true;
+              window.setTimeout(() => {
+                justFinishedDirectDragRef.current = false;
+              }, 80);
+              if (sceneObjects.length > 0 && onChangeSceneObjects) {
+                const targetSetDrag = new Set(targetIds);
+                onChangeSceneObjects(
+                  sceneObjects.map((o) => {
+                    if (!targetSetDrag.has(o.object_id)) return o;
+                    const nextX = Math.round((o.offset_x + dx) * 10) / 10;
+                    const nextY = Math.round((o.offset_y + dy) * 10) / 10;
+                    return {
+                      ...o,
+                      offset_x: nextX,
+                      offset_y: nextY,
+                      plate_id: resolvePlateIdAtXY(nextX, nextY),
+                    };
+                  }),
+                );
+              } else if (instances.length > 0) {
+                const targetSetDrag = new Set(targetIds);
+                const updated = instances.map((it) => {
+                  if (!targetSetDrag.has(it.instance_id)) return it;
+                  const nextX = Math.round((it.offset_x + dx) * 10) / 10;
+                  const nextY = Math.round((it.offset_y + dy) * 10) / 10;
+                  return {
+                    ...it,
+                    offset_x: nextX,
+                    offset_y: nextY,
+                    plate_id: resolvePlateIdAtXY(nextX, nextY),
+                  };
+                });
+                const act = updated[safeIdx] ?? updated[0];
+                onChangeTransform({
+                  ...transform,
+                  offsetX: act.offset_x,
+                  offsetY: act.offset_y,
+                  instances: updated,
+                });
+              }
+            }
+          }}
+        />
+
         <OrbitControls
           makeDefault
-          enabled={!isDraggingGizmo && !marqueeRect && !isPaintingSupport && !((activeCadTool === 'support_blocker' || activeCadTool === 'color_paint') && isHoveringPaintMesh)}
+          enabled={!isDraggingGizmo && !directDrag && !marqueeRect && !isPaintingSupport && !((activeCadTool === 'support_blocker' || activeCadTool === 'color_paint') && isHoveringPaintMesh)}
           enableDamping
           dampingFactor={0.08}
           minDistance={25}
