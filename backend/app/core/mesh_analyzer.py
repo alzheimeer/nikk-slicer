@@ -10,6 +10,7 @@ import re
 import threading
 import uuid
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
 import zipfile
 from collections import OrderedDict
 from pathlib import Path
@@ -48,8 +49,289 @@ _THREEMF_SCENE_OBJS_CACHE: OrderedDict[
 ] = OrderedDict()
 _RAW_MESH_CACHE: OrderedDict[tuple[str, int, int], trimesh.Trimesh] = OrderedDict()
 _RAW_MESH_CACHE_MAX = 4
+_THREEMF_STREAM_CACHE: OrderedDict[tuple[str, int, int], dict[str, object]] = OrderedDict()
+_THREEMF_STREAM_CACHE_MAX = 3
 _HEAVY_3MF_XML_BYTES = 200 * 1024 * 1024
 _HEAVY_STL_BYTES = 20 * 1024 * 1024
+
+
+def _parse_3mf_matrix(raw: str | None) -> np.ndarray:
+    """Convierte el atributo `transform` (12 floats 3MF) en matriz homogénea 4x4."""
+    mat = np.eye(4, dtype=np.float64)
+    if not raw:
+        return mat
+    try:
+        vals = [float(x) for x in raw.strip().split()]
+        if len(vals) == 12:
+            mat[:3, 0] = [vals[0], vals[1], vals[2]]
+            mat[:3, 1] = [vals[3], vals[4], vals[5]]
+            mat[:3, 2] = [vals[6], vals[7], vals[8]]
+            mat[:3, 3] = [vals[9], vals[10], vals[11]]
+    except ValueError:
+        pass
+    return mat
+
+
+def _parse_3mf_streaming_cached(threemf_path: Path) -> dict[str, object]:
+    """Parser SAX/streaming con `libexpat` (`xml.parsers.expat`) estilo OrcaSlicer `bbs_3mf.cpp`.
+
+    Evita construir árboles DOM en memoria para `.3mf` grandes (>200 MB XML) y extrae en una
+    sola pasada: paleta (`project_settings.config`), extrusores/nombres (`model_settings.config`),
+    vértices, triángulos, `paint_color`, `pid`/`p1`, `components` y `<build><item>`.
+    """
+    cache_key = _threemf_cache_key(threemf_path)
+    if cache_key is not None:
+        with _THREEMF_CACHE_LOCK:
+            cached = _THREEMF_STREAM_CACHE.get(cache_key)
+            if cached is not None:
+                _THREEMF_STREAM_CACHE.move_to_end(cache_key)
+                return cached
+
+    project_palette: list[str] = []
+    obj_meta_extruder: dict[str, int] = {}
+    obj_meta_name: dict[str, str] = {}
+    part_meta_list: dict[str, list[dict[str, object]]] = {}
+
+    objects_by_key: dict[tuple[str, str], dict[str, object]] = {}
+    colors_by_group: dict[tuple[str, str], list[str]] = {}
+    build_items: list[tuple[str, np.ndarray]] = []
+    root_model_path: str | None = None
+
+    with zipfile.ZipFile(threemf_path, "r") as zf:
+        names = zf.namelist()
+        names_lower = {n.lower(): n for n in names}
+
+        if "metadata/project_settings.config" in names_lower:
+            try:
+                proj = json.loads(
+                    zf.read(names_lower["metadata/project_settings.config"]).decode(
+                        "utf-8", errors="ignore"
+                    )
+                )
+                for col in proj.get("filament_colour", []):
+                    norm = _normalize_hex(str(col))
+                    if norm:
+                        project_palette.append(norm)
+            except (ValueError, KeyError):
+                pass
+
+        if "metadata/model_settings.config" in names_lower:
+            try:
+                ms_root = ET.fromstring(
+                    zf.read(names_lower["metadata/model_settings.config"]).decode(
+                        "utf-8", errors="ignore"
+                    )
+                )
+                for obj_el in ms_root:
+                    if _strip_ns(obj_el.tag) != "object":
+                        continue
+                    oid = obj_el.attrib.get("id", "")
+                    if not oid:
+                        continue
+                    parts_here: list[dict[str, object]] = []
+                    for ch in obj_el:
+                        cname = _strip_ns(ch.tag)
+                        if cname == "metadata":
+                            k = ch.attrib.get("key", "")
+                            v = ch.attrib.get("value", "")
+                            if k == "name" and v:
+                                obj_meta_name[oid] = v
+                            elif k == "extruder":
+                                try:
+                                    obj_meta_extruder[oid] = max(1, int(v))
+                                except ValueError:
+                                    pass
+                        elif cname == "part":
+                            p_ext: int | None = None
+                            p_name = ""
+                            p_mat = np.eye(4, dtype=np.float64)
+                            for pch in ch:
+                                if _strip_ns(pch.tag) != "metadata":
+                                    continue
+                                pk = pch.attrib.get("key", "")
+                                pv = pch.attrib.get("value", "")
+                                if pk == "name" and pv:
+                                    p_name = pv
+                                elif pk == "extruder":
+                                    try:
+                                        p_ext = max(1, int(pv))
+                                    except ValueError:
+                                        pass
+                                elif pk == "matrix" and pv:
+                                    try:
+                                        nums = [float(x) for x in pv.split()]
+                                        if len(nums) == 16:
+                                            p_mat = np.array(nums, dtype=np.float64).reshape(4, 4)
+                                    except ValueError:
+                                        pass
+                            parts_here.append(
+                                {
+                                    "name": p_name,
+                                    "extruder": p_ext,
+                                    "matrix": p_mat,
+                                }
+                            )
+                    if parts_here:
+                        part_meta_list[oid] = parts_here
+            except Exception:
+                pass
+
+        model_files = [n for n in names if n.lower().endswith(".model")]
+        for mf in model_files:
+            norm_mf = _norm_zip_path(mf)
+            if norm_mf.lower() == "3d/3dmodel.model" or root_model_path is None:
+                root_model_path = norm_mf
+
+            cur_obj: dict[str, object] | None = None
+            cur_group_id: str | None = None
+            cur_group_cols: list[str] = []
+            in_build = False
+            verts_buf: list[float] = []
+            tris_buf: list[int] = []
+            paint_buf: list[str | None] = []
+            has_any_paint_here = False
+            has_pid_here = False
+            counts_here: dict[int, int] = {}
+
+            def start_el(tag: str, attrs: dict[str, str]) -> None:
+                nonlocal cur_obj, cur_group_id, cur_group_cols, in_build
+                nonlocal verts_buf, tris_buf, paint_buf, has_any_paint_here, has_pid_here, counts_here
+                local = tag.rsplit(":", 1)[-1]
+
+                if local == "object":
+                    oid = attrs.get("id", "")
+                    if oid:
+                        cur_obj = {
+                            "id": oid,
+                            "name": attrs.get("name", ""),
+                            "pid": attrs.get("pid"),
+                            "pindex": attrs.get("pindex"),
+                            "verts": None,
+                            "tris": None,
+                            "paint_colors": None,
+                            "has_paint_color_attr": False,
+                            "has_tri_pid_attr": False,
+                            "counts": {},
+                            "components": [],
+                        }
+                        verts_buf = []
+                        tris_buf = []
+                        paint_buf = []
+                        has_any_paint_here = False
+                        has_pid_here = False
+                        counts_here = {}
+                elif cur_obj is not None:
+                    if local == "vertex":
+                        verts_buf.append(float(attrs.get("x", 0.0)))
+                        verts_buf.append(float(attrs.get("y", 0.0)))
+                        verts_buf.append(float(attrs.get("z", 0.0)))
+                    elif local == "triangle":
+                        tris_buf.append(int(attrs.get("v1", 0)))
+                        tris_buf.append(int(attrs.get("v2", 0)))
+                        tris_buf.append(int(attrs.get("v3", 0)))
+                        pc = attrs.get("paint_color")
+                        if pc is not None:
+                            has_any_paint_here = True
+                            paint_buf.append(pc)
+                            ext = decode_paint_color_extruder(pc)
+                            counts_here[ext - 1] = counts_here.get(ext - 1, 0) + 1
+                        elif "pid" in attrs and "p1" in attrs:
+                            has_pid_here = True
+                            try:
+                                p1_idx = int(attrs["p1"])
+                            except ValueError:
+                                p1_idx = 0
+                            counts_here[p1_idx] = counts_here.get(p1_idx, 0) + 1
+                            ext = (p1_idx % 4) + 1
+                            paint_buf.append(_PAINT_DIRECT_CODE.get(ext, "4"))
+                        else:
+                            paint_buf.append(None)
+                            counts_here[0] = counts_here.get(0, 0) + 1
+                    elif local == "component":
+                        cid = attrs.get("objectid")
+                        if cid:
+                            p_attr = next(
+                                (v for k, v in attrs.items() if k == "path" or k.endswith(":path")),
+                                None,
+                            )
+                            next_mp = _norm_zip_path(p_attr) if p_attr else norm_mf
+                            mat = _parse_3mf_matrix(attrs.get("transform"))
+                            comps: list[tuple[str, str, np.ndarray]] = cur_obj["components"]  # type: ignore[assignment]
+                            comps.append((next_mp, cid, mat))
+                elif local in ("basematerials", "colorgroup"):
+                    gid = attrs.get("id", "")
+                    if gid:
+                        cur_group_id = gid
+                        cur_group_cols = []
+                elif cur_group_id is not None and local in ("base", "color"):
+                    c = _normalize_hex(attrs.get("color") or attrs.get("displaycolor"))
+                    if c:
+                        cur_group_cols.append(c)
+                elif local == "build":
+                    in_build = True
+                elif in_build and local == "item":
+                    oid = attrs.get("objectid")
+                    if oid:
+                        build_items.append((oid, _parse_3mf_matrix(attrs.get("transform"))))
+
+            def end_el(tag: str) -> None:
+                nonlocal cur_obj, cur_group_id, cur_group_cols, in_build
+                nonlocal verts_buf, tris_buf, paint_buf
+                local = tag.rsplit(":", 1)[-1]
+                if local == "object" and cur_obj is not None:
+                    if verts_buf and tris_buf:
+                        cur_obj["verts"] = np.array(verts_buf, dtype=np.float64).reshape(-1, 3)
+                        cur_obj["tris"] = np.array(tris_buf, dtype=np.int64).reshape(-1, 3)
+                        cur_obj["paint_colors"] = (
+                            paint_buf if (has_any_paint_here or has_pid_here) else None
+                        )
+                        cur_obj["has_paint_color_attr"] = has_any_paint_here
+                        cur_obj["has_tri_pid_attr"] = has_pid_here
+                        cur_obj["counts"] = counts_here
+                    objects_by_key[(norm_mf, str(cur_obj["id"]))] = cur_obj
+                    cur_obj = None
+                    verts_buf = []
+                    tris_buf = []
+                    paint_buf = []
+                elif local in ("basematerials", "colorgroup") and cur_group_id is not None:
+                    if cur_group_cols:
+                        colors_by_group[(norm_mf, cur_group_id)] = cur_group_cols
+                    cur_group_id = None
+                    cur_group_cols = []
+                elif local == "build":
+                    in_build = False
+
+            parser = expat.ParserCreate()
+            parser.StartElementHandler = start_el
+            parser.EndElementHandler = end_el
+            with zf.open(mf, "r") as stream:
+                while True:
+                    chunk = stream.read(4 * 1024 * 1024)
+                    if not chunk:
+                        parser.Parse(b"", True)
+                        break
+                    parser.Parse(chunk, False)
+
+    if not project_palette and colors_by_group:
+        project_palette = list(next(iter(colors_by_group.values())))
+
+    data: dict[str, object] = {
+        "project_palette": project_palette,
+        "obj_meta_extruder": obj_meta_extruder,
+        "obj_meta_name": obj_meta_name,
+        "part_meta_list": part_meta_list,
+        "objects_by_key": objects_by_key,
+        "colors_by_group": colors_by_group,
+        "build_items": build_items,
+        "root_model_path": root_model_path,
+    }
+    if cache_key is not None:
+        with _THREEMF_CACHE_LOCK:
+            _THREEMF_STREAM_CACHE[cache_key] = data
+            _THREEMF_STREAM_CACHE.move_to_end(cache_key)
+            while len(_THREEMF_STREAM_CACHE) > _THREEMF_STREAM_CACHE_MAX:
+                _THREEMF_STREAM_CACHE.popitem(last=False)
+    return data
 
 
 def _fast_extract_3mf_geometry_only(
@@ -283,24 +565,64 @@ def inspect_3mf_multicolor_info(threemf_path: Path) -> dict[str, object]:
             inf.file_size for inf in zf.infolist() if inf.filename.lower().endswith(".model")
         )
         if total_model_xml > _HEAVY_3MF_XML_BYTES:
-            fast_res: dict[str, object] = {
-                "is_multicolor": False,
-                "parts_count": 1,
-                "extruder_triangle_percentages": {},
-                "active_painted_extruders": 1,
-                "has_triangle_painting": False,
-                "has_paint_colors": False,
-                "detected_filament_colors": [],
-                "filament_colors": [],
-                "geometry_only_fast_mode": True,
+            sdata = _parse_3mf_streaming_cached(threemf_path)
+            s_objs: dict[tuple[str, str], dict[str, object]] = sdata["objects_by_key"]  # type: ignore[assignment]
+            s_root_mp: str | None = sdata.get("root_model_path")  # type: ignore[assignment]
+            s_build: list[tuple[str, np.ndarray]] = sdata.get("build_items", [])  # type: ignore[assignment]
+            s_palette: list[str] = list(sdata.get("project_palette", []))  # type: ignore[arg-type]
+            s_visited: set[tuple[str, str]] = set()
+
+            def _walk_stream_paint(mp: str, oid: str) -> None:
+                nonlocal total_paint_tris, has_paint_color_attr, has_tri_pid_attr
+                o = s_objs.get((mp, oid))
+                if o is None:
+                    return
+                if o.get("tris") is not None and (mp, oid) not in s_visited:
+                    s_visited.add((mp, oid))
+                    tris_arr: np.ndarray = o["tris"]  # type: ignore[assignment]
+                    total_paint_tris += int(len(tris_arr))
+                    if o.get("has_paint_color_attr"):
+                        has_paint_color_attr = True
+                    if o.get("has_tri_pid_attr"):
+                        has_tri_pid_attr = True
+                    ocounts: dict[int, int] = o.get("counts", {})  # type: ignore[assignment]
+                    for k_ext, v_cnt in ocounts.items():
+                        counts[k_ext] = counts.get(k_ext, 0) + v_cnt
+                for next_mp, cid, _ in o.get("components", []):  # type: ignore[attr-defined]
+                    _walk_stream_paint(next_mp, cid)
+
+            if s_root_mp:
+                if s_build:
+                    for b_oid, _ in s_build:
+                        _walk_stream_paint(s_root_mp, b_oid)
+                else:
+                    for mp_k, oid_k in s_objs:
+                        _walk_stream_paint(mp_k, oid_k)
+
+            s_active = sum(1 for c in counts.values() if c > 0)
+            s_pcts: dict[str, float] = {}
+            if total_paint_tris > 0 and (has_paint_color_attr or (has_tri_pid_attr and s_active > 1)):
+                for i_s in sorted(counts.keys()):
+                    c_s = counts[i_s]
+                    if c_s > 0:
+                        s_pcts[f"T{i_s}"] = round((c_s / total_paint_tris) * 100.0, 1)
+
+            stream_res: dict[str, object] = {
+                "has_triangle_painting": bool(
+                    total_paint_tris > 0 and (has_paint_color_attr or (has_tri_pid_attr and s_active > 1))
+                ),
+                "active_painted_extruders": s_active,
+                "extruder_triangle_percentages": s_pcts,
+                "detected_filament_colors": s_palette,
+                "geometry_only_fast_mode": False,
             }
             if cache_key is not None:
                 with _THREEMF_CACHE_LOCK:
-                    _THREEMF_INSPECT_CACHE[cache_key] = _clone_inspect_info(fast_res)
+                    _THREEMF_INSPECT_CACHE[cache_key] = _clone_inspect_info(stream_res)
                     _THREEMF_INSPECT_CACHE.move_to_end(cache_key)
                     while len(_THREEMF_INSPECT_CACHE) > _THREEMF_CACHE_MAX:
                         _THREEMF_INSPECT_CACHE.popitem(last=False)
-            return fast_res
+            return stream_res
 
         if "metadata/project_settings.config" in names_lower:
             try:
@@ -448,17 +770,83 @@ def extract_3mf_parts_and_meshes(
             inf.file_size for inf in zf.infolist() if inf.filename.lower().endswith(".model")
         )
         if total_model_xml > _HEAVY_3MF_XML_BYTES:
-            fast_parts = _fast_extract_3mf_geometry_only(zf, threemf_path.name)
-            if fast_parts:
+            sdata = _parse_3mf_streaming_cached(threemf_path)
+            s_objs: dict[tuple[str, str], dict[str, object]] = sdata["objects_by_key"]  # type: ignore[assignment]
+            s_root_mp: str | None = sdata.get("root_model_path")  # type: ignore[assignment]
+            s_build: list[tuple[str, np.ndarray]] = sdata.get("build_items", [])  # type: ignore[assignment]
+            s_palette: list[str] = list(sdata.get("project_palette", []))  # type: ignore[arg-type]
+            s_obj_ext: dict[str, int] = sdata.get("obj_meta_extruder", {})  # type: ignore[assignment]
+            s_obj_name: dict[str, str] = sdata.get("obj_meta_name", {})  # type: ignore[assignment]
+            s_part_meta: dict[str, list[dict[str, object]]] = sdata.get("part_meta_list", {})  # type: ignore[assignment]
+
+            stream_parts: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]] = []
+
+            def _collect_stream_parts(
+                mp: str,
+                oid: str,
+                cur_mat: np.ndarray,
+                root_oid: str,
+                part_idx_box: list[int],
+            ) -> None:
+                o = s_objs.get((mp, oid))
+                if o is None:
+                    return
+                v_arr: np.ndarray | None = o.get("verts")  # type: ignore[assignment]
+                t_arr: np.ndarray | None = o.get("tris")  # type: ignore[assignment]
+                if v_arr is not None and t_arr is not None and len(v_arr) > 0 and len(t_arr) > 0:
+                    verts_tx = v_arr if np.allclose(cur_mat, np.eye(4)) else (v_arr @ cur_mat[:3, :3].T + cur_mat[:3, 3])
+                    tm = trimesh.Trimesh(vertices=verts_tx, faces=t_arr, process=False)
+                    p_idx = part_idx_box[0]
+                    part_idx_box[0] += 1
+                    p_metas = s_part_meta.get(root_oid, [])
+                    p_meta = p_metas[p_idx] if p_idx < len(p_metas) else {}
+                    ext_val = int(
+                        p_meta.get("extruder")
+                        or s_obj_ext.get(root_oid)
+                        or 1
+                    )
+                    ext_val = max(1, ext_val)
+                    pname = str(
+                        p_meta.get("name")
+                        or o.get("name")
+                        or s_obj_name.get(root_oid)
+                        or f"Parte {len(stream_parts) + 1}"
+                    )
+                    c_hex = s_palette[ext_val - 1] if 1 <= ext_val <= len(s_palette) else None
+                    stream_parts.append(
+                        (
+                            MultimaterialPartInfo(
+                                part_id=f"part_{root_oid}_{len(stream_parts) + 1}",
+                                name=pname,
+                                extruder=ext_val,
+                                color_hex=c_hex,
+                                triangle_count=int(len(t_arr)),
+                            ),
+                            tm,
+                        )
+                    )
+                for next_mp, cid, cmat in o.get("components", []):  # type: ignore[attr-defined]
+                    _collect_stream_parts(next_mp, cid, cur_mat @ cmat, root_oid, part_idx_box)
+
+            if s_root_mp and s_build:
+                for b_oid, b_mat in s_build:
+                    _collect_stream_parts(s_root_mp, b_oid, b_mat, b_oid, [0])
+            else:
+                for (mp_k, oid_k) in s_objs:
+                    o_k = s_objs[(mp_k, oid_k)]
+                    if o_k.get("tris") is not None:
+                        _collect_stream_parts(mp_k, oid_k, np.eye(4, dtype=np.float64), oid_k, [0])
+
+            if stream_parts:
                 if cache_key is not None:
                     with _THREEMF_CACHE_LOCK:
                         _THREEMF_PARTS_CACHE[cache_key] = [
-                            (p.model_copy(), m.copy()) for p, m in fast_parts
+                            (p.model_copy(), m.copy()) for p, m in stream_parts
                         ]
                         _THREEMF_PARTS_CACHE.move_to_end(cache_key)
                         while len(_THREEMF_PARTS_CACHE) > _THREEMF_CACHE_MAX:
                             _THREEMF_PARTS_CACHE.popitem(last=False)
-                return fast_parts
+                return stream_parts
 
         project_palette: list[str] = []
         if "metadata/project_settings.config" in names_lower:
@@ -1725,6 +2113,58 @@ def _extract_3mf_color_verts_cached(threemf_path: Path) -> dict[int, np.ndarray]
 
     with zipfile.ZipFile(threemf_path, "r") as zf:
         names = zf.namelist()
+        total_model_xml = sum(
+            inf.file_size for inf in zf.infolist() if inf.filename.lower().endswith(".model")
+        )
+        if total_model_xml > _HEAVY_3MF_XML_BYTES:
+            sdata = _parse_3mf_streaming_cached(threemf_path)
+            s_objs: dict[tuple[str, str], dict[str, object]] = sdata["objects_by_key"]  # type: ignore[assignment]
+            s_root_mp: str | None = sdata.get("root_model_path")  # type: ignore[assignment]
+            s_build: list[tuple[str, np.ndarray]] = sdata.get("build_items", [])  # type: ignore[assignment]
+
+            def _walk_stream_z(mp: str, oid: str, cur_mat: np.ndarray) -> None:
+                o = s_objs.get((mp, oid))
+                if o is None:
+                    return
+                v_arr: np.ndarray | None = o.get("verts")  # type: ignore[assignment]
+                t_arr: np.ndarray | None = o.get("tris")  # type: ignore[assignment]
+                p_list: list[str | None] | None = o.get("paint_colors")  # type: ignore[assignment]
+                if v_arr is not None and t_arr is not None and len(v_arr) > 0 and len(t_arr) > 0:
+                    verts_tx = v_arr if np.allclose(cur_mat, np.eye(4)) else (v_arr @ cur_mat[:3, :3].T + cur_mat[:3, 3])
+                    if p_list is not None:
+                        tri_by_c: dict[int, list[int]] = {}
+                        for t_idx, pc in enumerate(p_list):
+                            c_idx = (decode_paint_color_extruder(pc) - 1) if pc is not None else 0
+                            tri_by_c.setdefault(c_idx, []).append(t_idx)
+                        for c_idx, t_indices in tri_by_c.items():
+                            v_idx = np.unique(t_arr[t_indices].ravel())
+                            color_chunks.setdefault(c_idx, []).append(verts_tx[v_idx])
+                    else:
+                        color_chunks.setdefault(0, []).append(verts_tx)
+                for next_mp, cid, cmat in o.get("components", []):  # type: ignore[attr-defined]
+                    _walk_stream_z(next_mp, cid, cur_mat @ cmat)
+
+            if s_root_mp and s_build:
+                for b_oid, b_mat in s_build:
+                    _walk_stream_z(s_root_mp, b_oid, b_mat)
+            else:
+                for (mp_k, oid_k) in s_objs:
+                    if s_objs[(mp_k, oid_k)].get("tris") is not None:
+                        _walk_stream_z(mp_k, oid_k, np.eye(4, dtype=np.float64))
+
+            res_stream = {
+                c_idx: np.vstack(chunks) if len(chunks) > 1 else chunks[0]
+                for c_idx, chunks in color_chunks.items()
+                if chunks
+            }
+            if cache_key is not None:
+                with _THREEMF_CACHE_LOCK:
+                    _THREEMF_COLOR_VERTS_CACHE[cache_key] = res_stream
+                    _THREEMF_COLOR_VERTS_CACHE.move_to_end(cache_key)
+                    while len(_THREEMF_COLOR_VERTS_CACHE) > _THREEMF_CACHE_MAX:
+                        _THREEMF_COLOR_VERTS_CACHE.popitem(last=False)
+            return res_stream
+
         objects_by_key: dict[tuple[str, str], ET.Element] = {}
         root_model_path: str | None = None
         root_tree: ET.Element | None = None
@@ -4268,6 +4708,52 @@ def _extract_raw_3mf_parts_with_paint(
 
     with zipfile.ZipFile(threemf_path, "r") as zf:
         names = zf.namelist()
+        total_model_xml = sum(
+            inf.file_size for inf in zf.infolist() if inf.filename.lower().endswith(".model")
+        )
+        if total_model_xml > _HEAVY_3MF_XML_BYTES:
+            sdata = _parse_3mf_streaming_cached(threemf_path)
+            s_objs: dict[tuple[str, str], dict[str, object]] = sdata["objects_by_key"]  # type: ignore[assignment]
+            s_root_mp: str | None = sdata.get("root_model_path")  # type: ignore[assignment]
+            s_build: list[tuple[str, np.ndarray]] = sdata.get("build_items", [])  # type: ignore[assignment]
+
+            def _walk_stream_raw(mp: str, oid: str, cur_mat: np.ndarray) -> None:
+                o = s_objs.get((mp, oid))
+                if o is None:
+                    return
+                v_arr: np.ndarray | None = o.get("verts")  # type: ignore[assignment]
+                t_arr: np.ndarray | None = o.get("tris")  # type: ignore[assignment]
+                p_list: list[str | None] | None = o.get("paint_colors")  # type: ignore[assignment]
+                if v_arr is not None and t_arr is not None and len(v_arr) > 0 and len(t_arr) > 0:
+                    verts_tx = v_arr if np.allclose(cur_mat, np.eye(4)) else (v_arr @ cur_mat[:3, :3].T + cur_mat[:3, 3])
+                    tri_rows: list[tuple[int, int, int, str | None]] = []
+                    if p_list is not None:
+                        for idx_t in range(len(t_arr)):
+                            pc = p_list[idx_t]
+                            if pc is not None and zmap:
+                                ext = decode_paint_color_extruder(pc)
+                                mapped_ext = zmap.get(ext, ext)
+                                if mapped_ext != ext:
+                                    pc = _PAINT_DIRECT_CODE.get(mapped_ext, pc)
+                            tri_rows.append((int(t_arr[idx_t, 0]), int(t_arr[idx_t, 1]), int(t_arr[idx_t, 2]), pc))
+                    else:
+                        for idx_t in range(len(t_arr)):
+                            tri_rows.append((int(t_arr[idx_t, 0]), int(t_arr[idx_t, 1]), int(t_arr[idx_t, 2]), None))
+                    pname = str(o.get("name") or f"Object_{len(raw_parts) + 1}")
+                    pid_str = f"mesh_{len(raw_parts)}"
+                    raw_parts.append((pid_str, pname, verts_tx, tri_rows))
+                for next_mp, cid, cmat in o.get("components", []):  # type: ignore[attr-defined]
+                    _walk_stream_raw(next_mp, cid, cur_mat @ cmat)
+
+            if s_root_mp and s_build:
+                for b_oid, b_mat in s_build:
+                    _walk_stream_raw(s_root_mp, b_oid, b_mat)
+            else:
+                for (mp_k, oid_k) in s_objs:
+                    if s_objs[(mp_k, oid_k)].get("tris") is not None:
+                        _walk_stream_raw(mp_k, oid_k, np.eye(4, dtype=np.float64))
+            return raw_parts, palette
+
         objects_by_key: dict[tuple[str, str], ET.Element] = {}
         root_model_path: str | None = None
         root_tree: ET.Element | None = None
