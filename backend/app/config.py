@@ -278,10 +278,13 @@ def resolve_cli_binary(printer_id: str, catalog_binary: str | None = None) -> Pa
         )
 
     # Printers con catálogo personalizado (OrcaSlicer catalog): respetar binario explícito
+    # siempre que no sea una ruta legacy de Flash Studio / Orca-Flashforge.
     if catalog_binary:
-        candidate = Path(catalog_binary)
-        if candidate.exists():
-            return candidate
+        _cat_low = catalog_binary.lower()
+        if "flash studio" not in _cat_low and "orca-flashforge" not in _cat_low:
+            candidate = Path(catalog_binary)
+            if candidate.exists():
+                return candidate
 
     # Todos los demás perfiles (FLSUN, Ender 3, custom) → OrcaSlicer primero
     # OrcaSlicer: maneja BBL 3MF sin crashear, soporta Z < 0 y Z > 0 nativos,

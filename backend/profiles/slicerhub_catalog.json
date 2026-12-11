@@ -8,7 +8,7 @@
   "machines": {
     "flsun_v400": {
       "cli_engine": "flash_studio_unified",
-      "binary_path": "/Applications/Flash Studio.app/Contents/MacOS/Flash Studio",
+      "binary_path": "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer",
       "reference_flsun_binary": "/Applications/FlsunSlicer.app/Contents/MacOS/FlsunSlicer",
       "kinematics": "delta",
       "origin": "center",
@@ -22,7 +22,7 @@
     },
     "flsun_t1_pro": {
       "cli_engine": "flash_studio_unified",
-      "binary_path": "/Applications/Flash Studio.app/Contents/MacOS/Flash Studio",
+      "binary_path": "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer",
       "reference_flsun_binary": "/Applications/FlsunSlicer.app/Contents/MacOS/FlsunSlicer",
       "kinematics": "delta",
       "origin": "center",
@@ -36,7 +36,7 @@
     },
     "flsun_sr": {
       "cli_engine": "flash_studio_unified",
-      "binary_path": "/Applications/Flash Studio.app/Contents/MacOS/Flash Studio",
+      "binary_path": "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer",
       "reference_flsun_binary": "/Applications/FlsunSlicer.app/Contents/MacOS/FlsunSlicer",
       "kinematics": "delta",
       "origin": "center",
@@ -47,7 +47,7 @@
     },
     "creator5_pro": {
       "cli_engine": "flash_studio",
-      "binary_path": "/Applications/Flash Studio.app/Contents/MacOS/Flash Studio",
+      "binary_path": "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer",
       "kinematics": "corexy_toolchanger_4x",
       "origin": "bottom_left",
       "bed_mm": [
@@ -62,7 +62,7 @@
     },
     "ender3_s1_pro": {
       "cli_engine": "orcaslicer_compat",
-      "binary_path": "/Applications/Flash Studio.app/Contents/MacOS/Flash Studio",
+      "binary_path": "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer",
       "kinematics": "cartesian_bedslinger",
       "origin": "bottom_left",
       "bed_mm": [
