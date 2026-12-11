@@ -2814,3 +2814,16 @@ export async function updatePrintersConfig(
     const blob = await res.blob();
     return { blob, filename };
   }
+
+  export async function fetchArchetypeRecipes(
+    printerId: PrinterId,
+    hasFrontRelief = false,
+  ): Promise<SuggestedRecipeInfo[]> {
+    const qs = new URLSearchParams({
+      printer_id: printerId,
+      has_front_relief: String(hasFrontRelief),
+    });
+    const res = await fetchWithTimeout(`${API_BASE_URL}/models/recipes?${qs.toString()}`, {}, 10000);
+    if (!res.ok) throw new Error(await parseError(res));
+    return res.json();
+  }

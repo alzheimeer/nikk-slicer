@@ -854,6 +854,18 @@ async def export_selection_endpoint(req: ExportSelectionRequest) -> FileResponse
     return FileResponse(path=out_path, media_type=media_type, filename=out_path.name)
 
 
+@app.get("/api/models/recipes", response_model=list[SuggestedRecipeInfo])
+async def get_recipes_for_printer_endpoint(
+    printer_id: PrinterId,
+    has_front_relief: bool = False,
+) -> list[SuggestedRecipeInfo]:
+    """Devuelve las recetas de arquetipo calibradas para la impresora seleccionada."""
+    printer = _resolve_printer_or_400(printer_id)
+    from app.core.mesh_analyzer import get_available_recipes
+
+    return get_available_recipes(printer_id=printer.profile_id, has_front_relief=has_front_relief)
+
+
 @app.post("/api/models/split-objects", response_model=SplitObjectsResponse)
 async def split_objects_endpoint(
     printer_id: PrinterId = Form(...),

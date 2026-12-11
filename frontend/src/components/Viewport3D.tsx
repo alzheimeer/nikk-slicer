@@ -2811,6 +2811,7 @@ export function Viewport3D({
   const [loadedModel, setLoadedModel] = useState<LoadedRawModel | null>(null);
   const [activeCadTool, setActiveCadTool] = useState<CadToolMode | null>('select');
   const [activeInstanceIdx, setActiveInstanceIdx] = useState<number>(0);
+  const [selectedInstanceIndices, setSelectedInstanceIndices] = useState<number[]>([0]);
   const [isDraggingGizmo, setIsDraggingGizmo] = useState<boolean>(false);
   const [cloneCount, setCloneCount] = useState<number>(2);
   const [layCandidates, setLayCandidates] = useState<LayOnFaceCandidate[]>([]);
@@ -2918,6 +2919,13 @@ export function Viewport3D({
 
   const instances = useMemo(() => buildInitialInstances(transform), [transform]);
   const safeIdx = Math.min(instances.length - 1, Math.max(0, activeInstanceIdx));
+  useEffect(() => {
+    setSelectedInstanceIndices((prev) => {
+      const valid = prev.filter((i) => i >= 0 && i < instances.length);
+      if (valid.length === 0 && instances.length > 0) return [safeIdx];
+      return valid;
+    });
+  }, [instances.length, safeIdx]);
   const selectedSceneObj =
     selectedSceneObjs.length === 1 ? selectedSceneObjs[0] : null;
   const activeInstance: ModelInstanceTransform = selectedSceneObj
@@ -3913,7 +3921,17 @@ export function Viewport3D({
     if (instances.length <= 1) return;
     const next = instances.filter((_, i) => i !== idxToRemove);
     setActiveInstanceIdx(Math.max(0, Math.min(next.length - 1, idxToRemove)));
+    setSelectedInstanceIndices([0]);
     onChangeTransform({ ...transform, instances: next });
+  };
+  const handleRemoveSelectedInstances = () => {
+    if (instances.length <= 1 || selectedInstanceIndices.length === 0) return;
+    const selSet = new Set(selectedInstanceIndices);
+    const next = instances.filter((_, i) => !selSet.has(i));
+    const finalNext = next.length > 0 ? next : [instances[0]];
+    setActiveInstanceIdx(0);
+    setSelectedInstanceIndices([0]);
+    onChangeTransform({ ...transform, instances: finalNext });
   };
   removeActiveInstanceRef.current =
     instances.length > 1 ? () => handleRemoveInstance(safeIdx) : null;
@@ -4749,33 +4767,86 @@ export function Viewport3D({
                       })}
                     </>
                   ) : (
-                    instances.map((it, idx) => (
-                      <div
-                        key={it.instance_id}
-                        onClick={() => setActiveInstanceIdx(idx)}
-                        className={`flex cursor-pointer items-center justify-between rounded-lg border px-2 py-1 text-[11px] ${idx === safeIdx
-                          ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-100'
-                          : 'border-slate-800 bg-slate-950/70 text-slate-300'
-                          }`}
-                      >
-                        <span>
-                          Pieza #{idx + 1} · ({it.offset_x}, {it.offset_y}) mm
-                        </span>
-                        {instances.length > 1 && (
+                    <>
+                      <div className="mb-1 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInstanceIndices(instances.map((_, i) => i))}
+                          className="flex-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                        >
+                          Seleccionar Todo ({instances.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInstanceIndices([])}
+                          className="rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[10px] text-slate-300 hover:border-slate-500"
+                        >
+                          Deseleccionar
+                        </button>
+                        {selectedInstanceIndices.length > 0 && instances.length > 1 && (
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRemoveInstance(idx);
-                            }}
-                            className="text-slate-500 hover:text-rose-400"
-                            title="Eliminar copia"
+                            onClick={handleRemoveSelectedInstances}
+                            title="Eliminar piezas seleccionadas"
+                            className="rounded-lg border border-rose-500/45 bg-rose-500/15 px-1.5 py-1 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3 w-3" />
                           </button>
                         )}
                       </div>
-                    ))
+                      {instances.map((it, idx) => {
+                        const isInstSel = selectedInstanceIndices.includes(idx);
+                        return (
+                          <div
+                            key={it.instance_id}
+                            onClick={(e) => {
+                              setActiveInstanceIdx(idx);
+                              if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                                setSelectedInstanceIndices((prev) =>
+                                  prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx],
+                                );
+                              } else {
+                                setSelectedInstanceIndices([idx]);
+                              }
+                            }}
+                            className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${isInstSel || idx === safeIdx
+                              ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-100'
+                              : 'border-slate-800 bg-slate-950/70 text-slate-300'
+                              }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isInstSel}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                setActiveInstanceIdx(idx);
+                                setSelectedInstanceIndices((prev) =>
+                                  prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx],
+                                );
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="accent-cyan-400"
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              Pieza #{idx + 1} · ({it.offset_x}, {it.offset_y}) mm
+                            </span>
+                            {instances.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveInstance(idx);
+                                }}
+                                className="text-slate-500 hover:text-rose-400"
+                                title="Eliminar copia"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </>
                   )}
                 </div>
               </>

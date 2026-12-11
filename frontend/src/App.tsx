@@ -18,6 +18,7 @@ import {
   deleteFullProject,
   deleteUserPrinter,
   fetchAIRecommendation,
+  fetchArchetypeRecipes,
   fetchCachedMeshFile,
   fetchCatalog,
   fetchFullProject,
@@ -1158,7 +1159,7 @@ export function App() {
           mesh_url: o.mesh_url,
           offset_x: Math.round((o.position?.[0] ?? 0) * 100) / 100,
           offset_y: Math.round((o.position?.[1] ?? 0) * 100) / 100,
-          offset_z: 0,
+          offset_z: Math.round((o.position?.[2] ?? 0) * 100) / 100,
           rot_x: 0,
           rot_y: 0,
           rot_z: 0,
@@ -1166,7 +1167,7 @@ export function App() {
           scale_x: null,
           scale_y: null,
           scale_z: null,
-          drop_to_bed: true,
+          drop_to_bed: (o.position?.[2] ?? 0) <= 0.05,
           plate_id: o.plate_id || defaultPlateId,
           has_paint_colors: Boolean(o.has_paint_colors),
           dimensions_mm: o.dimensions_mm,
@@ -1710,6 +1711,49 @@ export function App() {
     },
     [],
   );
+
+  const activeArchetypeRef = useRef<ModelArchetypeId>('GENERAL');
+  activeArchetypeRef.current = activeArchetype;
+  const prevPrinterForRecipesRef = useRef<PrinterId | null>(null);
+  const analysisRefForRecipes = useRef<MeshAnalysisResponse | null>(null);
+  analysisRefForRecipes.current = analysis;
+
+  useEffect(() => {
+    if (!selectedPrinterId) return;
+    if (prevPrinterForRecipesRef.current === null) {
+      prevPrinterForRecipesRef.current = selectedPrinterId;
+      return;
+    }
+    if (prevPrinterForRecipesRef.current === selectedPrinterId) return;
+    prevPrinterForRecipesRef.current = selectedPrinterId;
+
+    let cancelled = false;
+    const hasFrontRelief = Boolean(analysisRefForRecipes.current?.is_multicolor);
+    void fetchArchetypeRecipes(selectedPrinterId, hasFrontRelief)
+      .then((recipes) => {
+        if (cancelled || !Array.isArray(recipes) || recipes.length === 0) return;
+        setAvailableRecipes(recipes);
+        const curArch = activeArchetypeRef.current;
+        if (curArch && curArch !== 'GENERAL') {
+          const matched = recipes.find((r) => r.archetype === curArch);
+          if (matched) {
+            applyArchetypeRecipeToActivePlate(matched, { applyRotation: false });
+          }
+        }
+        setSuggestedRecipeModal((prev) => {
+          if (!prev.open || !prev.initialRecipe) return prev;
+          const updated = recipes.find((r) => r.archetype === prev.initialRecipe?.archetype);
+          return updated ? { ...prev, initialRecipe: updated } : prev;
+        });
+      })
+      .catch(() => {
+        /* silencioso si el backend aún está iniciando */
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPrinterId, applyArchetypeRecipeToActivePlate]);
 
   const buildCurrentPlateProfile = useCallback(
     (): PlateProfile => ({

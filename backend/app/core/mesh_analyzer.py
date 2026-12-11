@@ -2502,14 +2502,19 @@ def analyze_model_file(
             else:
                 paint_map_init: dict[str, list[str | None]] = {}
                 palette_init: list[str] = []
+                parts_for_scene = extracted
                 if has_tri_paint:
                     raw_p_init, palette_init = _extract_raw_3mf_parts_with_paint(model_path)
                     for idx_r, (_, _, _, t_rows) in enumerate(raw_p_init):
                         if idx_r < len(extracted):
                             paint_map_init[extracted[idx_r][0].part_id] = [r[3] for r in t_rows]
+                else:
+                    grouped_res = _group_3mf_parts_by_build_assemblies(model_path, extracted)
+                    if grouped_res is not None:
+                        parts_for_scene, paint_map_init, palette_init = grouped_res
                 scene_objects_list = _export_scene_objects_to_cache(
                     mesh_id,
-                    extracted,
+                    parts_for_scene,
                     paint_colors_by_id=paint_map_init or None,
                     palette=palette_init or None,
                 )
@@ -2698,21 +2703,35 @@ def analyze_model_file(
             ):
                 analysis_res.detected_recipe = build_recipe_for_archetype(
                     "MULTI_OBJECT_BATCH",
+                    printer_id=printer.profile_id,
                     reason=f"Lote de {len(scene_objects_list)} piezas independientes en el plato",
                 )
             else:
-                analysis_res.detected_recipe = cls_info.get("detected_recipe")
+                raw_det = cls_info.get("detected_recipe")
+                if raw_det is not None:
+                    analysis_res.detected_recipe = build_recipe_for_archetype(
+                        raw_det.archetype,
+                        printer_id=printer.profile_id,
+                        has_front_relief=bool(cls_info.get("has_front_relief", False)),
+                        reason=raw_det.reason,
+                        confidence=raw_det.confidence,
+                    )
             analysis_res.available_recipes = get_available_recipes(
-                has_front_relief=bool(cls_info.get("has_front_relief", False))
+                printer_id=printer.profile_id,
+                has_front_relief=bool(cls_info.get("has_front_relief", False)),
             )
         except Exception:
-            analysis_res.detected_recipe = build_recipe_for_archetype("GENERAL")
-            analysis_res.available_recipes = get_available_recipes()
+            analysis_res.detected_recipe = build_recipe_for_archetype("GENERAL", printer_id=printer.profile_id)
+            analysis_res.available_recipes = get_available_recipes(printer_id=printer.profile_id)
     else:
         analysis_res.detected_recipe = build_recipe_for_archetype(
-            "CHARACTER_OR_FACE" if is_multicolor else "GENERAL"
+            "CHARACTER_OR_FACE" if is_multicolor else "GENERAL",
+            printer_id=printer.profile_id,
         )
-        analysis_res.available_recipes = get_available_recipes(has_front_relief=is_multicolor)
+        analysis_res.available_recipes = get_available_recipes(
+            printer_id=printer.profile_id,
+            has_front_relief=is_multicolor,
+        )
 
     return analysis_res
 
@@ -3696,20 +3715,93 @@ _ARCHETYPE_ORDER: tuple[str, ...] = (
 )
 
 
+_ARCHETYPE_PRINTER_TUNING: dict[str, dict[str, Any]] = {
+    "ender3_s1_pro": {
+        "label": "Ender 3 S1 Pro",
+        "vase": {"outer_wall_speed": 40, "outer_wall_line_width": 0.55, "default_acceleration": 1000},
+        "planar": {"outer_wall_speed": 50, "top_surface_speed": 40, "default_acceleration": 1200},
+        "character": {"outer_wall_speed": 45, "outer_wall_acceleration": 800, "default_acceleration": 1200},
+        "mechanical": {"outer_wall_speed": 45, "outer_wall_acceleration": 900, "xy_hole_compensation": 0.10},
+        "batch": {"travel_speed": 180},
+    },
+    "flsun_sr": {
+        "label": "FLSUN Super Racer",
+        "vase": {"outer_wall_speed": 55, "outer_wall_line_width": 0.60, "default_acceleration": 2000},
+        "planar": {"outer_wall_speed": 80, "top_surface_speed": 65, "default_acceleration": 2500},
+        "character": {"outer_wall_speed": 65, "outer_wall_acceleration": 1500, "default_acceleration": 2500},
+        "mechanical": {"outer_wall_speed": 70, "outer_wall_acceleration": 1800, "xy_hole_compensation": 0.10},
+        "batch": {"travel_speed": 250},
+    },
+    "flsun_v400": {
+        "label": "FLSUN V400",
+        "vase": {"outer_wall_speed": 75, "outer_wall_line_width": 0.65, "default_acceleration": 3500},
+        "planar": {"outer_wall_speed": 130, "top_surface_speed": 100, "default_acceleration": 5000},
+        "character": {"outer_wall_speed": 95, "outer_wall_acceleration": 2500, "default_acceleration": 4500},
+        "mechanical": {"outer_wall_speed": 110, "outer_wall_acceleration": 3000, "xy_hole_compensation": 0.12},
+        "batch": {"travel_speed": 350},
+    },
+    "creator5_pro": {
+        "label": "Creator 5 Pro",
+        "vase": {"outer_wall_speed": 85, "outer_wall_line_width": 0.65, "default_acceleration": 4000},
+        "planar": {"outer_wall_speed": 160, "top_surface_speed": 120, "default_acceleration": 6000},
+        "character": {"outer_wall_speed": 120, "outer_wall_acceleration": 3000, "default_acceleration": 5000},
+        "mechanical": {"outer_wall_speed": 120, "outer_wall_acceleration": 3500, "xy_hole_compensation": 0.10},
+        "batch": {"travel_speed": 500},
+    },
+    "flsun_t1_pro": {
+        "label": "FLSUN T1 Pro",
+        "vase": {"outer_wall_speed": 100, "outer_wall_line_width": 0.65, "default_acceleration": 5000},
+        "planar": {"outer_wall_speed": 200, "top_surface_speed": 140, "default_acceleration": 8000},
+        "character": {"outer_wall_speed": 140, "outer_wall_acceleration": 3500, "default_acceleration": 6500},
+        "mechanical": {"outer_wall_speed": 140, "outer_wall_acceleration": 4000, "xy_hole_compensation": 0.12},
+        "batch": {"travel_speed": 500},
+    },
+}
+
+
+def _resolve_profile_id_for_recipe(printer_id: str | None) -> str:
+    if not printer_id:
+        return "creator5_pro"
+    try:
+        from app.config import get_printer_config
+
+        pid = get_printer_config(printer_id).profile_id
+        if pid in _ARCHETYPE_PRINTER_TUNING:
+            return pid
+    except Exception:
+        pass
+    low = str(printer_id).lower()
+    for key in _ARCHETYPE_PRINTER_TUNING:
+        if key in low:
+            return key
+    return "creator5_pro"
+
+
 def build_recipe_for_archetype(
     archetype: str,
     *,
+    printer_id: str | None = None,
     has_front_relief: bool = False,
     reason: str = "",
     confidence: float = 0.88,
 ) -> SuggestedRecipeInfo:
-    """Construye la receta oficial de parámetros para cualquier arquetipo geométrico."""
+    """Construye la receta oficial de parámetros adaptada a la impresora activa."""
+    from app.config import LITHOPHANE_MACHINE_PROFILES
+
     arch = archetype if archetype in _ARCHETYPE_ORDER else "GENERAL"
+    profile_id = _resolve_profile_id_for_recipe(printer_id)
+    pt = _ARCHETYPE_PRINTER_TUNING.get(profile_id, _ARCHETYPE_PRINTER_TUNING["creator5_pro"])
+    m_label = str(pt["label"])
+
     if arch == "VASE_SPIRAL":
+        v = pt["vase"]
         return SuggestedRecipeInfo(
             archetype="VASE_SPIRAL",
             label="Vaso / Espiral",
-            description="Modo espiral continuo (1 pared, 0% relleno, sin tapa superior ni soportes, pared externa 0.65 mm).",
+            description=(
+                f"[{m_label}] Modo espiral continuo (1 pared, 0% relleno, sin tapa ni soportes, "
+                f"pared {v['outer_wall_line_width']} mm a {v['outer_wall_speed']} mm/s, acel. {v['default_acceleration']} mm/s²)."
+            ),
             params={
                 "spiral_mode": True,
                 "smooth_spiral": True,
@@ -3717,33 +3809,51 @@ def build_recipe_for_archetype(
                 "top_shell_layers": 0,
                 "sparse_infill_density": 0,
                 "enable_support": False,
-                "outer_wall_line_width": 0.65,
+                "outer_wall_line_width": v["outer_wall_line_width"],
+                "outer_wall_speed": v["outer_wall_speed"],
+                "default_acceleration": v["default_acceleration"],
             },
             confidence=confidence,
             reason=reason or "Geometría tubular hueca o vaso sin tapa superior.",
         )
     if arch == "LITHOPHANE":
+        litho = LITHOPHANE_MACHINE_PROFILES.get(profile_id, LITHOPHANE_MACHINE_PROFILES["flsun_t1_pro"])
+        litho_params: dict[str, Any] = {
+            "sparse_infill_density": 99,
+            "layer_height": 0.12,
+            "wall_generator": "arachne",
+            "brim_type": "outer_only",
+            "brim_width": 12,
+            "outer_wall_speed": int(litho["outer_wall_speed"]),
+            "inner_wall_speed": int(litho["inner_wall_speed"]),
+            "sparse_infill_speed": int(litho["sparse_infill_speed"]),
+            "top_surface_speed": int(litho["top_surface_speed"]),
+            "default_acceleration": int(litho["default_acceleration"]),
+            "outer_wall_acceleration": int(litho["outer_wall_acceleration"]),
+        }
+        if "default_jerk" in litho:
+            litho_params["default_jerk"] = int(litho["default_jerk"])
         return SuggestedRecipeInfo(
             archetype="LITHOPHANE",
             label="Litofanía",
-            description="Alta definición vertical de canto (0.12 mm, 99% relleno, Arachne, brim 12 mm, pared externa 35 mm/s).",
-            params={
-                "sparse_infill_density": 99,
-                "layer_height": 0.12,
-                "wall_generator": "arachne",
-                "brim_type": "outer_only",
-                "brim_width": 12,
-                "outer_wall_speed": 35,
-            },
+            description=(
+                f"[{m_label}] Alta definición vertical (0.12 mm, 99% relleno, Arachne, brim 12 mm, "
+                f"pared ext. {litho['outer_wall_speed']} mm/s, acel. {litho['default_acceleration']} mm/s²)."
+            ),
+            params=litho_params,
             suggested_rotation={"rot_x": 90.0, "rot_y": 0.0, "rot_z": 0.0},
             confidence=confidence,
             reason=reason or "Placa delgada de alto detalle apta para litofanía vertical.",
         )
     if arch == "PLANAR_OBJECT_OR_BOX":
+        pl = pt["planar"]
         params: dict[str, Any] = {
             "only_one_wall_top": True,
             "top_surface_pattern": "monotonicline",
             "elefant_foot_compensation": 0.15,
+            "outer_wall_speed": pl["outer_wall_speed"],
+            "top_surface_speed": pl["top_surface_speed"],
+            "default_acceleration": pl["default_acceleration"],
         }
         rot: dict[str, float] | None = None
         if has_front_relief:
@@ -3754,8 +3864,9 @@ def build_recipe_for_archetype(
             archetype="PLANAR_OBJECT_OR_BOX",
             label="Tapa / Relieve plano",
             description=(
-                "Superficie superior limpia (1 pared en techo, monotonicline, compensación pie de elefante 0.15 mm"
-                + (", inclinación 30° + brim 10 mm para relieve frontal)." if has_front_relief else ").")
+                f"[{m_label}] Superficie limpia (1 pared en techo, monotonicline, pared {pl['outer_wall_speed']} mm/s, "
+                f"techo {pl['top_surface_speed']} mm/s"
+                + (", inclinación 30° + brim 10 mm)." if has_front_relief else ").")
             ),
             params=params,
             suggested_rotation=rot,
@@ -3763,39 +3874,56 @@ def build_recipe_for_archetype(
             reason=reason or "Geometría plana o caja con caras dominantes.",
         )
     if arch == "CHARACTER_OR_FACE":
+        ch = pt["character"]
         return SuggestedRecipeInfo(
             archetype="CHARACTER_OR_FACE",
             label="Busto / Mascota / Figura",
-            description="Costura trasera oculta, soportes árbol en cama y enfriamiento lento por capa.",
+            description=(
+                f"[{m_label}] Costura trasera oculta, árbol en cama, enfriamiento por capa, "
+                f"pared {ch['outer_wall_speed']} mm/s y acel. ext. {ch['outer_wall_acceleration']} mm/s²."
+            ),
             params={
                 "seam_position": "back",
                 "support_type": "tree(auto)",
                 "support_on_build_plate_only": True,
                 "slow_down_for_layer_cooling": True,
+                "outer_wall_speed": ch["outer_wall_speed"],
+                "outer_wall_acceleration": ch["outer_wall_acceleration"],
+                "default_acceleration": ch["default_acceleration"],
             },
             confidence=confidence,
             reason=reason or "Figura orgánica, busto o personaje multicolor.",
         )
     if arch == "MECHANICAL_OR_TUBULAR":
+        mc = pt["mechanical"]
         return SuggestedRecipeInfo(
             archetype="MECHANICAL_OR_TUBULAR",
             label="Pieza mecánica / Encastre",
-            description="Pared externa precisa, ajuste de arcos (G2/G3) y compensación de agujeros XY +0.10 mm.",
+            description=(
+                f"[{m_label}] Pared precisa, arcos G2/G3, comp. agujeros +{mc['xy_hole_compensation']:.2f} mm, "
+                f"pared {mc['outer_wall_speed']} mm/s."
+            ),
             params={
                 "precise_outer_wall": True,
                 "enable_arc_fitting": True,
-                "xy_hole_compensation": 0.10,
+                "xy_hole_compensation": mc["xy_hole_compensation"],
+                "outer_wall_speed": mc["outer_wall_speed"],
+                "outer_wall_acceleration": mc["outer_wall_acceleration"],
             },
             confidence=confidence,
             reason=reason or "Pieza técnica, cilíndrica o de encastre dimensional.",
         )
     if arch == "MULTI_OBJECT_BATCH":
+        ba = pt["batch"]
         return SuggestedRecipeInfo(
             archetype="MULTI_OBJECT_BATCH",
             label="Lote de varias piezas",
-            description="Impresión secuencial por objeto (by_object) para minimizar retracciones y fallos en cadena.",
+            description=(
+                f"[{m_label}] Impresión secuencial por objeto (by_object) con viajes a {ba['travel_speed']} mm/s."
+            ),
             params={
                 "print_sequence": "by_object",
+                "travel_speed": ba["travel_speed"],
             },
             confidence=confidence,
             reason=reason or "Múltiples piezas independientes detectadas en el plato.",
@@ -3803,17 +3931,25 @@ def build_recipe_for_archetype(
     return SuggestedRecipeInfo(
         archetype="GENERAL",
         label="Estándar",
-        description="Mantiene o restaura los valores base del perfil activo sin ajustes forzados.",
+        description=f"[{m_label}] Mantiene los valores base calibrados de la impresora activa.",
         params={},
         confidence=1.0,
         reason=reason or "Pieza general estándar.",
     )
 
 
-def get_available_recipes(*, has_front_relief: bool = False) -> list[SuggestedRecipeInfo]:
-    """Devuelve el catálogo completo de recetas disponibles para selector manual."""
+def get_available_recipes(
+    *,
+    printer_id: str | None = None,
+    has_front_relief: bool = False,
+) -> list[SuggestedRecipeInfo]:
+    """Devuelve el catálogo completo de recetas adaptado a la impresora activa."""
     return [
-        build_recipe_for_archetype(arch, has_front_relief=has_front_relief)
+        build_recipe_for_archetype(
+            arch,
+            printer_id=printer_id,
+            has_front_relief=has_front_relief,
+        )
         for arch in _ARCHETYPE_ORDER
     ]
 
@@ -4891,6 +5027,149 @@ def _extract_raw_3mf_parts_with_paint(
                             _parse_3mf_transform(item.attrib.get("transform")),
                         )
     return raw_parts, palette
+
+
+def _group_3mf_parts_by_build_assemblies(
+    threemf_path: Path,
+    extracted: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]],
+) -> tuple[
+    list[tuple[MultimaterialPartInfo, trimesh.Trimesh]],
+    dict[str, list[str | None]],
+    list[str],
+] | None:
+    """Agrupa sub-partes de un `.3mf` por cada ensamblaje `<item>` de `<build>` cuando hay 2 o más ensamblajes.
+
+    Ejemplo: `10_zapatos.3mf` tiene 2 ítems (`Zapato_Izq` y `Zapato_Der`), cada uno compuesto por
+    2 sub-objetos de distinto color (`Naranja` + `Blanco`). Al agruparlos, el usuario recibe 2 zapatos
+    unidos con sus colores intactos en `.paint.json` en lugar de 4 piezas sueltas.
+    """
+    if len(extracted) < 2:
+        return None
+    try:
+        with zipfile.ZipFile(threemf_path, "r") as zf:
+            names = zf.namelist()
+            names_lower = {n.lower(): n for n in names}
+            root_path = names_lower.get("3d/3dmodel.model")
+            if not root_path:
+                return None
+            root_xml = ET.fromstring(zf.read(root_path))
+
+            palette: list[str] = []
+            if "metadata/project_settings.config" in names_lower:
+                try:
+                    proj = json.loads(
+                        zf.read(names_lower["metadata/project_settings.config"]).decode("utf-8", errors="ignore")
+                    )
+                    for col in proj.get("filament_colour", []):
+                        hx = _normalize_hex(str(col))
+                        if hx:
+                            palette.append(hx)
+                except Exception:
+                    pass
+
+            obj_names: dict[str, str] = {}
+            if "metadata/model_settings.config" in names_lower:
+                try:
+                    ms_root = ET.fromstring(zf.read(names_lower["metadata/model_settings.config"]))
+                    for obj_el in ms_root.findall("object"):
+                        oid = obj_el.attrib.get("id", "")
+                        for md in obj_el.findall("metadata"):
+                            if md.attrib.get("key") == "name" and md.attrib.get("value"):
+                                obj_names[oid] = str(md.attrib["value"])
+                except Exception:
+                    pass
+
+        objs_by_id: dict[str, ET.Element] = {}
+        build_items: list[str] = []
+        for ch in root_xml:
+            tn = _strip_ns(ch.tag)
+            if tn == "resources":
+                for o in ch:
+                    if _strip_ns(o.tag) == "object" and o.attrib.get("id"):
+                        objs_by_id[o.attrib["id"]] = o
+            elif tn == "build":
+                for it in ch:
+                    if _strip_ns(it.tag) == "item" and it.attrib.get("objectid"):
+                        build_items.append(it.attrib["objectid"])
+
+        if len(build_items) < 2:
+            return None
+
+        def _collect_leaf_ids(oid: str, acc: list[str]) -> None:
+            o = objs_by_id.get(oid)
+            if o is None:
+                return
+            has_mesh = any(_strip_ns(c.tag) == "mesh" for c in o)
+            if has_mesh:
+                acc.append(oid)
+            for c in o:
+                if _strip_ns(c.tag) == "components":
+                    for comp in c:
+                        cid = comp.attrib.get("objectid")
+                        if cid:
+                            _collect_leaf_ids(cid, acc)
+
+        item_groups: list[tuple[str, str, list[str]]] = []
+        has_multi_comp_assembly = False
+        for idx_b, b_oid in enumerate(build_items, start=1):
+            leaves: list[str] = []
+            _collect_leaf_ids(b_oid, leaves)
+            if len(leaves) >= 2:
+                has_multi_comp_assembly = True
+            o_el = objs_by_id.get(b_oid)
+            b_name = (
+                obj_names.get(b_oid)
+                or (o_el.attrib.get("name") if o_el is not None else None)
+                or f"Ensamblaje_{idx_b}"
+            )
+            item_groups.append((b_oid, b_name, leaves))
+
+        if not has_multi_comp_assembly:
+            return None
+
+        total_leaves = sum(len(g[2]) for g in item_groups)
+        if total_leaves != len(extracted):
+            return None
+
+        grouped_parts: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]] = []
+        paint_by_id: dict[str, list[str | None]] = {}
+        resolved_pal: list[str] = list(palette)
+        cursor = 0
+        for idx_g, (b_oid, b_name, leaves) in enumerate(item_groups, start=1):
+            sub_slice = extracted[cursor : cursor + len(leaves)]
+            cursor += len(leaves)
+            if not sub_slice:
+                continue
+            if len(sub_slice) == 1:
+                p_info, p_mesh = sub_slice[0]
+                new_pid = f"asm_{b_oid}_{idx_g}"
+                grouped_parts.append(
+                    (
+                        p_info.model_copy(update={"part_id": new_pid, "name": b_name or p_info.name}),
+                        p_mesh,
+                    )
+                )
+            else:
+                united_info, united_mesh, united_paint, res_pal = _combine_parts_into_single_mesh(
+                    sub_slice,
+                    {},
+                    resolved_pal,
+                    b_name,
+                )
+                new_pid = f"asm_{b_oid}_{idx_g}"
+                grouped_parts.append(
+                    (united_info.model_copy(update={"part_id": new_pid}), united_mesh)
+                )
+                if united_paint and any(united_paint):
+                    paint_by_id[new_pid] = united_paint
+                if res_pal:
+                    resolved_pal = res_pal
+
+        if len(grouped_parts) < 2:
+            return None
+        return grouped_parts, paint_by_id, resolved_pal
+    except Exception:
+        return None
 
 
 def _export_scene_objects_to_cache(

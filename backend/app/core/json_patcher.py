@@ -302,15 +302,15 @@ def _apply_ai_quality_overrides(
         process_data["flush_multiplier"] = f"{max(cur_fm, 1.20):.2f}"
         if str(process_data.get("enable_prime_tower", "0")) == "1":
             try:
-                cur_pv = float(str(process_data.get("prime_volume", "30") or "30"))
+                cur_pv = float(str(process_data.get("prime_volume", "10") or "10"))
             except ValueError:
-                cur_pv = 30.0
-            process_data["prime_volume"] = _fmt(max(cur_pv, 30.0), 0)
+                cur_pv = 10.0
+            process_data["prime_volume"] = _fmt(min(cur_pv, 12.0) if cur_pv > 12.0 else max(cur_pv, 8.0), 0)
             try:
-                cur_pw = float(str(process_data.get("prime_tower_width", "35") or "35"))
+                cur_pw = float(str(process_data.get("prime_tower_width", "12") or "12"))
             except ValueError:
-                cur_pw = 35.0
-            process_data["prime_tower_width"] = _fmt(max(cur_pw, 35.0), 1)
+                cur_pw = 12.0
+            process_data["prime_tower_width"] = _fmt(min(cur_pw, 15.0) if cur_pw > 15.0 else max(cur_pw, 10.0), 1)
 
 
 def _validate_and_normalize_process_data(process_data: dict[str, Any]) -> None:
@@ -500,6 +500,8 @@ def _apply_anti_stringing_and_tower_positioning(
         process_data["flush_into_support"] = "1"
         process_data["flush_into_objects"] = "0"
         process_data["avoid_crossing_perimeters"] = "1"
+        if is_independent_multi:
+            process_data.setdefault("wall_sequence", "inner-outer")
         has_petg = False
         for f_idx, f_path in enumerate(filament_jsons):
             try:
@@ -531,7 +533,7 @@ def _apply_anti_stringing_and_tower_positioning(
                         f_data["slow_down_for_layer_cooling"] = ["1"]
                         f_data["slow_down_layer_time"] = ["8"]
                         f_data["slow_down_min_speed"] = ["15"]
-                        f_data["filament_minimal_purge_on_wipe_tower"] = ["30"]
+                        f_data["filament_minimal_purge_on_wipe_tower"] = ["10"]
                     else:
                         raw_t = f_data.get("nozzle_temperature")
                         if isinstance(raw_t, list) and raw_t:
@@ -545,7 +547,7 @@ def _apply_anti_stringing_and_tower_positioning(
                         f_data["z_hop"] = ["0.4"]
                     changed_fil = True
                 elif is_independent_multi and str(process_data.get("enable_prime_tower", "0")) == "1":
-                    f_data["filament_minimal_purge_on_wipe_tower"] = ["30"]
+                    f_data["filament_minimal_purge_on_wipe_tower"] = ["8"]
                     changed_fil = True
                 if changed_fil:
                     _save_json(f_path, f_data)
@@ -617,36 +619,25 @@ def _apply_prime_tower_anti_detachment(
         cur_prime_vol = 20.0
 
     if max_z_mm > 85.0:
-        process_data["prime_tower_brim_width"] = _fmt(max(cur_brim_w, 6.0), 1)
-        process_data["prime_tower_width"] = _fmt(max(cur_tower_w, 35.0), 1)
-        process_data["prime_volume"] = _fmt(max(cur_prime_vol, 30.0), 0)
-        try:
-            cur_cone = float(str(process_data.get("wipe_tower_cone_angle", "12")).strip() or "12")
-        except ValueError:
-            cur_cone = 12.0
-        process_data["wipe_tower_cone_angle"] = _fmt(max(cur_cone, 12.0), 0)
-        process_data["wipe_tower_rib_width"] = "6.0"
-        process_data["prime_tower_rib_width"] = "6.0"
-        process_data["wipe_tower_extra_rib_length"] = "8"
-        process_data["wipe_tower_fillet_wall"] = "1"
+        process_data["prime_tower_brim_width"] = _fmt(max(cur_brim_w, 5.0), 1)
+        process_data["prime_tower_width"] = "15.0"
+        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 8.0), 12.0), 0)
+        process_data["wipe_tower_cone_angle"] = "3"
     else:
-        # Torre estable estilo Flash Studio (35 mm ancho, 30 mm³ volumen, ángulo cono 12°, Rectángulo, 165% gap)
-        target_w = max(cur_tower_w, 35.0)
-        process_data["prime_tower_width"] = _fmt(target_w, 1)
-        if str(process_data.get("prime_tower_brim_width", "")).strip() == "-1":
-            process_data["prime_tower_brim_width"] = "-1"
-        else:
-            process_data["prime_tower_brim_width"] = _fmt(cur_brim_w if cur_brim_w > 0 else -1.0, 1)
-        process_data["prime_volume"] = _fmt(max(cur_prime_vol, 30.0), 0)
-        process_data["wipe_tower_cone_angle"] = "12"
-        process_data["wipe_tower_rib_width"] = "0"
-        process_data["prime_tower_rib_width"] = "0"
-        process_data["wipe_tower_extra_rib_length"] = "0"
-        process_data["wipe_tower_fillet_wall"] = "0"
-        process_data["wipe_tower_wall_type"] = "rectangle"
-        process_data["prime_tower_infill_gap"] = "165%"
-        process_data["prime_tower_skip_points"] = "1"
-        process_data["prime_tower_enable_framework"] = "0"
+        # Torre compacta óptima para 4 cabezales independientes (12 mm ancho, 8-10 mm³ volumen, Rectángulo, sin cono gigante)
+        process_data["prime_tower_width"] = "12.0"
+        process_data["prime_tower_brim_width"] = "-1"
+        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 8.0), 10.0), 0)
+        process_data["wipe_tower_cone_angle"] = "0"
+    process_data["wipe_tower_rib_width"] = "0"
+    process_data["prime_tower_rib_width"] = "0"
+    process_data["wipe_tower_extra_rib_length"] = "0"
+    process_data["wipe_tower_fillet_wall"] = "0"
+    process_data["wipe_tower_wall_type"] = "rectangle"
+    process_data["prime_tower_infill_gap"] = "165%"
+    process_data["prime_tower_skip_points"] = "1"
+    process_data["enable_prime_tower_interface"] = "0"
+    process_data["prime_tower_enable_framework"] = "0"
 
     if "wipe_tower_bridging" not in process_data:
         process_data["wipe_tower_bridging"] = "10"
@@ -996,14 +987,15 @@ def patch_profiles_for_job(
         process_data["flush_into_support"] = "1"
         process_data["flush_into_objects"] = "0"
         if use_tower:
-            process_data["prime_tower_width"] = "35"
-            process_data["prime_volume"] = "30"
+            is_petg_mat = any(m == "petg" for m in active_slot_mats) or request.material == "petg"
+            process_data["prime_tower_width"] = "12"
+            process_data["prime_volume"] = "10" if is_petg_mat else "8"
             process_data["prime_tower_brim_width"] = "-1"
             process_data["wipe_tower_wall_type"] = "rectangle"
             process_data["prime_tower_infill_gap"] = "165%"
             process_data["prime_tower_skip_points"] = "1"
-            process_data["enable_prime_tower_interface"] = "1"
-            process_data["wipe_tower_cone_angle"] = "12"
+            process_data["enable_prime_tower_interface"] = "0"
+            process_data["wipe_tower_cone_angle"] = "0"
             process_data["wipe_tower_max_purge_speed"] = "90"
             process_data["prime_tower_enable_framework"] = "0"
 
@@ -1216,7 +1208,8 @@ def patch_profiles_for_job(
             process_data["min_wall_width"] = "70%"
             process_data["min_feature_size"] = "20%"
             process_data["precise_wall"] = "1"
-            process_data["seam_position"] = "aligned"
+            if not request.lithophane_mode:
+                process_data["seam_position"] = "aligned"
             process_data["only_one_wall_top"] = "1"
             process_data["slow_down_for_layer_cooling"] = "1"
             cur_ow = float(str(process_data.get("outer_wall_speed", "160")).rstrip("%") or 160)
@@ -1410,6 +1403,9 @@ def _apply_profile_overrides(
         "bridge_speed": ("bridge_speed", "float"),
         "travel_speed": ("travel_speed", "float"),
         "acceleration_print": ("default_acceleration", "float"),
+        "default_acceleration": ("default_acceleration", "float"),
+        "default_jerk": ("default_jerk", "int"),
+        "smooth_spiral": ("smooth_spiral", "bool"),
         "ooze_prevention": ("ooze_prevention", "bool"),
         "standby_temperature_delta": ("standby_temperature_delta", "int"),
         "preheat_time": ("preheat_time", "int"),
@@ -1865,15 +1861,15 @@ def build_sliced_profile_snapshot(
             "tool_mapping": dict(request.part_extruder_map or {}),
             "enable_prime_tower": _as_str(proc.get("enable_prime_tower"), "0") == "1",
             "prime_tower_skip_points": _as_str(proc.get("prime_tower_skip_points"), "1") == "1",
-            "enable_prime_tower_interface": _as_str(proc.get("enable_prime_tower_interface"), "1") == "1",
+            "enable_prime_tower_interface": _as_str(proc.get("enable_prime_tower_interface"), "0") == "1",
             "flush_into_infill": _as_str(proc.get("flush_into_infill"), "0") == "1",
             "flush_into_support": _as_str(proc.get("flush_into_support"), "1") == "1",
-            "prime_volume": _as_float(proc.get("prime_volume"), 30.0),
-            "prime_tower_width": _as_float(proc.get("prime_tower_width"), 35.0),
+            "prime_volume": _as_float(proc.get("prime_volume"), 10.0),
+            "prime_tower_width": _as_float(proc.get("prime_tower_width"), 12.0),
             "prime_tower_brim_width": _as_float(proc.get("prime_tower_brim_width"), -1.0),
             "prime_tower_infill_gap": _as_str(proc.get("prime_tower_infill_gap"), "165%"),
             "wipe_tower_wall_type": _as_str(proc.get("wipe_tower_wall_type"), "rectangle"),
-            "wipe_tower_cone_angle": _as_float(proc.get("wipe_tower_cone_angle"), 12.0),
+            "wipe_tower_cone_angle": _as_float(proc.get("wipe_tower_cone_angle"), 0.0),
             "prime_tower_rib_width": _as_float(proc.get("wipe_tower_rib_width") or proc.get("prime_tower_rib_width"), 0.0),
             "prime_tower_anti_detachment": _as_str(proc.get("enable_prime_tower"), "0") == "1",
             "flush_volumes": proc.get("flush_volumes_matrix") or proc.get("flush_multiplier") or "1.0",
