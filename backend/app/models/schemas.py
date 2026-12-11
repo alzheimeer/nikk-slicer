@@ -147,6 +147,7 @@ class SceneObjectInfo(BaseModel):
     scale: list[float] = Field(default_factory=lambda: [100.0, 100.0, 100.0])
     dimensions_mm: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     plate_id: str = "plate_1"
+    has_paint_colors: bool = False
 
 
 class SplitObjectsResponse(BaseModel):
@@ -241,6 +242,7 @@ class ModelInstanceTransform(BaseModel):
     rot_y: float = 0.0
     rot_z: float = 0.0
     drop_to_bed: bool = True
+    has_paint_colors: bool = False
     plate_id: str = "plate_1"
     overrides: ObjectPrintOverrides | None = None
     support_paint_map: dict[int, int] | None = None
@@ -392,6 +394,7 @@ class SliceRequest(BaseModel):
     offset_y: float = 0.0
     offset_z: float = 0.0
     drop_to_bed: bool = True
+    has_paint_colors: bool = False
     instances: list[ModelInstanceTransform] = Field(default_factory=list)
     extruders_config: list[ExtruderSlotConfig] | None = None
     model_extruder: int = Field(default=0, ge=0, le=3)
@@ -424,6 +427,7 @@ class SceneObjectTransform(BaseModel):
     scale_y: float | None = None
     scale_z: float | None = None
     drop_to_bed: bool = True
+    has_paint_colors: bool = False
     plate_id: str = "plate_1"
     dimensions_mm: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     overrides: ObjectPrintOverrides | None = None
@@ -1294,6 +1298,7 @@ class AnalyzeSupportsAIRequest(BaseModel):
     offset_y: float = 0.0
     offset_z: float = 0.0
     drop_to_bed: bool = True
+    has_paint_colors: bool = False
     scene_objects: list[SceneObjectTransform] = Field(default_factory=list)
     instances: list[ModelInstanceTransform] = Field(default_factory=list)
 

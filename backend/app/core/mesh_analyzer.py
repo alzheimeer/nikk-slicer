@@ -4933,6 +4933,7 @@ def _export_scene_objects_to_cache(
         stl_bytes = exported if isinstance(exported, (bytes, bytearray)) else str(exported).encode("utf-8")
         stl_path.write_bytes(bytes(stl_bytes))
 
+        wrote_paint = False
         if paint_colors_by_id and p_info.part_id in paint_colors_by_id:
             pc_list = paint_colors_by_id[p_info.part_id]
             if any(pc_list):
@@ -4941,6 +4942,7 @@ def _export_scene_objects_to_cache(
                     json.dumps({"paint_colors": pc_list, "palette": palette or []}, separators=(",", ":")),
                     encoding="utf-8",
                 )
+                wrote_paint = True
 
         ext = local_mesh.extents
         out.append(
@@ -4958,6 +4960,7 @@ def _export_scene_objects_to_cache(
                 rotation=[0.0, 0.0, 0.0],
                 scale=[100.0, 100.0, 100.0],
                 dimensions_mm=[round(float(ext[0]), 2), round(float(ext[1]), 2), round(float(ext[2]), 2)],
+                has_paint_colors=wrote_paint,
             )
         )
     return out
@@ -5795,7 +5798,7 @@ def assemble_scene_objects_for_slicer(
 
         explicit_part_ext = override_map.get(obj.object_id)
         paint_list: list[str | None] | None = None
-        if (explicit_part_ext is None or explicit_part_ext == 0) and paint_path.is_file():
+        if paint_path.is_file() and (explicit_part_ext is None or explicit_part_ext == 0 or bool(zone_map)):
             try:
                 p_data = json.loads(paint_path.read_text(encoding="utf-8"))
                 raw_pcs = p_data.get("paint_colors")
@@ -5863,10 +5866,14 @@ def assemble_scene_objects_for_slicer(
             t_lines = "\n".join(t_rows)
             obj_open = f'    <object id="{part_oid}" type="model" name="{obj.name}">'
         else:
-            fallback_ext = zone_map.get(obj.extruder, obj.extruder) if zone_map else obj.extruder
             part_ext_num = max(
                 1,
-                min(4, int(explicit_part_ext) if explicit_part_ext and explicit_part_ext > 0 else fallback_ext),
+                min(
+                    4,
+                    int(explicit_part_ext)
+                    if (explicit_part_ext and explicit_part_ext > 0 and not zone_map)
+                    else int(obj.extruder or 1),
+                ),
             )
             t_rows_single: list[str] = []
             for f_idx, f in enumerate(faces):

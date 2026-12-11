@@ -1168,6 +1168,7 @@ export function App() {
           scale_z: null,
           drop_to_bed: true,
           plate_id: o.plate_id || defaultPlateId,
+          has_paint_colors: Boolean(o.has_paint_colors),
           dimensions_mm: o.dimensions_mm,
         }));
         setSceneObjects(autoSceneObjs);

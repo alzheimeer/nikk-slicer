@@ -113,6 +113,7 @@ export interface ModelInstanceTransform {
   rot_z: number;
   drop_to_bed: boolean;
   plate_id?: string;
+  has_paint_colors?: boolean;
   overrides?: ObjectPrintOverrides;
   support_paint_map?: SupportPaintMap;
   support_paint_mode?: SupportPaintMode;
@@ -294,6 +295,7 @@ export interface SceneObjectInfo {
   scale: [number, number, number];
   dimensions_mm: [number, number, number];
   plate_id?: string;
+  has_paint_colors?: boolean;
 }
 
 export interface SceneObjectTransform {
@@ -315,6 +317,7 @@ export interface SceneObjectTransform {
   drop_to_bed: boolean;
   dimensions_mm: [number, number, number];
   plate_id?: string;
+  has_paint_colors?: boolean;
   overrides?: ObjectPrintOverrides;
   support_paint_map?: SupportPaintMap;
   support_paint_mode?: SupportPaintMode;

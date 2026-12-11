@@ -3299,12 +3299,117 @@ export function SlicerWizard({
                 );
               })()}
 
-              {/* Asignación interactiva: Todos los colores del .3MF (Color #1..#N) -> Cabezal físico (T0–T3) */}
-              {analysis?.is_multicolor &&
-                ((analysis.detected_colors && analysis.detected_colors.length > 1) ||
-                  (analysis.extruder_triangle_percentages &&
-                    Object.keys(analysis.extruder_triangle_percentages).length > 1)) && (() => {
-                  const colorRows =
+              {/* Asignación interactiva: Contextual según el objeto seleccionado (multicolor paint_color vs monocromo) */}
+              {(() => {
+                const selectedMonochromeObj = (() => {
+                  if (
+                    !sceneObjects ||
+                    sceneObjects.length === 0 ||
+                    !selectedObjectIds ||
+                    selectedObjectIds.length !== 1
+                  ) {
+                    return null;
+                  }
+                  const sel = sceneObjects.find((o) => o.object_id === selectedObjectIds[0]);
+                  if (!sel) return null;
+                  if (sel.has_paint_colors === false) return sel;
+                  if (sel.has_paint_colors === true) return null;
+                  // Proyecto guardado antiguo (sin has_paint_colors): si hay >1 parte en .3mf,
+                  // solo las partes secundarias (no la malla principal pintada) son monocromo.
+                  const parts = analysis?.multimaterial_parts || [];
+                  if (parts.length > 1) {
+                    const maxTris = Math.max(...parts.map((p) => p.triangle_count || 0));
+                    const matched = parts.find(
+                      (p) => p.part_id === sel.object_id || p.name === sel.name,
+                    );
+                    if (matched && matched.triangle_count < maxTris) {
+                      return sel;
+                    }
+                  }
+                  return null;
+                })();
+
+                if (selectedMonochromeObj && onChangeSceneObjects) {
+                  const curExt = Math.max(1, Math.min(4, selectedMonochromeObj.extruder || 1));
+                  const curSlotHex =
+                    extrudersConfig[curExt - 1]?.color_hex ||
+                    selectedMonochromeObj.color_hex ||
+                    '#94A3B8';
+                  const origColorName = selectedMonochromeObj.color_hex
+                    ? COLOR_PRESETS.find(
+                        (p) =>
+                          p.hex.toUpperCase() ===
+                          selectedMonochromeObj.color_hex?.toUpperCase(),
+                      )?.name || selectedMonochromeObj.color_hex
+                    : 'Sin color';
+                  return (
+                    <div className="space-y-1.5 border-t border-purple-500/20 pt-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[11px] font-medium text-cyan-200">
+                          Pieza: {selectedMonochromeObj.name}
+                        </span>
+                        <span className="shrink-0 rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200">
+                          {origColorName}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="h-3.5 w-3.5 shrink-0 rounded-sm border border-white/25"
+                            style={{ backgroundColor: curSlotHex }}
+                          />
+                          <span className="truncate text-[11px] font-medium text-slate-200">
+                            Cabezal asignado
+                          </span>
+                        </div>
+                        <select
+                          value={curExt}
+                          onChange={(e) => {
+                            const nextExt = Number(e.target.value);
+                            const nextHex =
+                              extrudersConfig[nextExt - 1]?.color_hex ||
+                              selectedMonochromeObj.color_hex;
+                            onChangeSceneObjects(
+                              sceneObjects.map((o) =>
+                                o.object_id === selectedMonochromeObj.object_id
+                                  ? { ...o, extruder: nextExt, color_hex: nextHex }
+                                  : o,
+                              ),
+                            );
+                          }}
+                          className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200"
+                        >
+                          {[0, 1, 2, 3].map((slotIdx) => {
+                            const sc = extrudersConfig[slotIdx];
+                            const presetName =
+                              COLOR_PRESETS.find(
+                                (p) =>
+                                  p.hex.toUpperCase() === sc?.color_hex?.toUpperCase(),
+                              )?.name || sc?.color_hex;
+                            return (
+                              <option key={slotIdx} value={slotIdx + 1}>
+                                T{slotIdx} · {presetName} ({sc?.material})
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (
+                  !(
+                    analysis?.is_multicolor &&
+                    ((analysis.detected_colors && analysis.detected_colors.length > 1) ||
+                      (analysis.extruder_triangle_percentages &&
+                        Object.keys(analysis.extruder_triangle_percentages).length > 1))
+                  )
+                ) {
+                  return null;
+                }
+
+                const colorRows =
                     analysis.detected_colors && analysis.detected_colors.length > 0
                       ? analysis.detected_colors
                       : Object.entries(analysis.extruder_triangle_percentages || {})
@@ -3449,10 +3554,15 @@ export function SlicerWizard({
                   );
                 })()}
 
-              {/* Partes multicolor detectadas en archivo .3MF (ocultar si es una sola malla pintada por triángulo) */}
+              {/* Partes multicolor detectadas en archivo .3MF (ocultar si ya hay zonas paint_color activas) */}
               {analysis?.multimaterial_parts &&
                 analysis.multimaterial_parts.length > 0 &&
-                (analysis.multimaterial_parts.length > 1 || !analysis.is_multicolor) && (
+                (analysis.multimaterial_parts.length > 1 || !analysis.is_multicolor) &&
+                !(
+                  analysis.is_multicolor &&
+                  analysis.extruder_triangle_percentages &&
+                  Object.keys(analysis.extruder_triangle_percentages).length > 1
+                ) && (
                 <div className="space-y-1.5 border-t border-purple-500/20 pt-2">
                   <span className="block text-[11px] font-medium text-purple-200">
                     Partes del .3MF → Cabezal (T0–T3)

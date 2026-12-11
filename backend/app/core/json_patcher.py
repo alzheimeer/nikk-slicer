@@ -650,6 +650,22 @@ def _apply_prime_tower_anti_detachment(
 
     if "wipe_tower_bridging" not in process_data:
         process_data["wipe_tower_bridging"] = "10"
+    p_area = machine_data.get("printable_area")
+    if isinstance(p_area, list) and len(p_area) >= 3:
+        try:
+            pts = [
+                (float(pt.split("x")[0]), float(pt.split("x")[1]))
+                for pt in p_area
+                if isinstance(pt, str) and "x" in pt
+            ]
+            if pts:
+                min_x, max_x = min(x for x, _ in pts), max(x for x, _ in pts)
+                min_y, max_y = min(y for _, y in pts), max(y for _, y in pts)
+                if min_x >= -1.0 and min_y >= -1.0 and max_x >= 100.0 and max_y >= 100.0:
+                    process_data.setdefault("wipe_tower_x", [f"{min(max_x - 45.0, max(35.0, max_x * 0.18)):.1f}"])
+                    process_data.setdefault("wipe_tower_y", [f"{max(45.0, max_y - 45.0):.1f}"])
+        except Exception:
+            pass
     process_data["wipe_tower_extra_flow"] = "105%"
     process_data["wipe_tower_extra_spacing"] = "110%"
     try:

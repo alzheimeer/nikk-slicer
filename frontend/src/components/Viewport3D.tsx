@@ -712,11 +712,19 @@ function SceneObjectItemPreview({
   }, [groupNode, obj.drop_to_bed, obj.offset_x, obj.offset_y, transformed]);
 
   const explicitPartExt = partExtruderMap?.[obj.object_id];
-  const hasPaintGroups = Boolean(transformed?.geo.userData?.paintedExtruderGroups) && !explicitPartExt;
+  const hasZoneMapping = Boolean(
+    partExtruderMap && Object.keys(partExtruderMap).some((k) => k.startsWith('zone_')),
+  );
+  const hasPaintGroups =
+    Boolean(transformed?.geo.userData?.paintedExtruderGroups) &&
+    (!explicitPartExt || hasZoneMapping);
   const paintedPalette = (transformed?.geo.userData?.paintedPalette as string[] | undefined) || [];
   const fallbackPalette = ['#EC8B20', '#1C1A18', '#E1DDDC', '#DB3B25'];
 
-  const slotIdx = explicitPartExt ? Math.max(0, explicitPartExt - 1) : Math.max(0, (obj.extruder || 1) - 1);
+  const effMonochromeExt = hasZoneMapping ? undefined : explicitPartExt;
+  const slotIdx = effMonochromeExt
+    ? Math.max(0, effMonochromeExt - 1)
+    : Math.max(0, (obj.extruder || 1) - 1);
   const color = ghostMode
     ? '#22c55e'
     : !fitsInVolume
@@ -5828,44 +5836,6 @@ export function Viewport3D({
                     </span>
                     <span className="text-[9px] text-slate-400">Por Pieza</span>
                   </div>
-                  {targetSceneObj && extruderColors && extruderColors.length > 0 && onChangeSceneObjects && (
-                    <div className="space-y-1">
-                      <span className="block text-[10px] text-slate-400">
-                        Color / Cabezal de esta pieza
-                      </span>
-                      <div className="grid grid-cols-4 gap-1">
-                        {extruderColors.slice(0, 4).map((hex, slotIdx) => {
-                          const extNum = slotIdx + 1;
-                          const active = targetSceneObj.extruder === extNum;
-                          return (
-                            <button
-                              key={extNum}
-                              type="button"
-                              onClick={() => {
-                                onChangeSceneObjects(
-                                  sceneObjects.map((o) =>
-                                    o.object_id === targetSceneObj.object_id
-                                      ? { ...o, extruder: extNum, color_hex: hex }
-                                      : o,
-                                  ),
-                                );
-                              }}
-                              className={`flex items-center justify-center gap-1 rounded-lg border py-1 text-[10px] font-bold transition ${active
-                                ? 'border-cyan-400 bg-cyan-500/20 text-white ring-1 ring-cyan-400/50'
-                                : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-600'
-                                }`}
-                            >
-                              <span
-                                className="h-2.5 w-2.5 rounded-full border border-white/40"
-                                style={{ backgroundColor: hex }}
-                              />
-                              <span>T{slotIdx}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                   <div className="grid grid-cols-2 gap-1.5">
                     <label className="space-y-0.5">
                       <span className="block text-[10px] text-slate-400">
