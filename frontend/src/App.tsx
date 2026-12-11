@@ -1143,6 +1143,37 @@ export function App() {
         setActivePlateId('plate_1');
       }
 
+      if (
+        options.file &&
+        !options.sceneObjectsOverride &&
+        res.scene_objects &&
+        res.scene_objects.length > 1
+      ) {
+        const defaultPlateId = res.plates?.[0]?.id || 'plate_1';
+        const autoSceneObjs: SceneObjectTransform[] = res.scene_objects.map((o) => ({
+          object_id: o.object_id,
+          name: o.name,
+          extruder: o.extruder,
+          color_hex: o.color_hex,
+          mesh_url: o.mesh_url,
+          offset_x: Math.round((o.position?.[0] ?? 0) * 100) / 100,
+          offset_y: Math.round((o.position?.[1] ?? 0) * 100) / 100,
+          offset_z: 0,
+          rot_x: 0,
+          rot_y: 0,
+          rot_z: 0,
+          scale_percent: 100,
+          scale_x: null,
+          scale_y: null,
+          scale_z: null,
+          drop_to_bed: true,
+          plate_id: o.plate_id || defaultPlateId,
+          dimensions_mm: o.dimensions_mm,
+        }));
+        setSceneObjects(autoSceneObjs);
+        setSelectedObjectIds(autoSceneObjs[0]?.object_id ? [autoSceneObjs[0].object_id] : []);
+      }
+
       // Al cargar un archivo .3mf nuevo, inicializar mapeo de partes y zonas de color hacia T0..T3
       // SIN sobrescribir los colores físicos reales configurados en los carretes T0..T3
       if (options.file) {

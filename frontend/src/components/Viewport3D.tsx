@@ -2728,7 +2728,6 @@ export function Viewport3D({
   onSelectObjects,
   onChangeSceneObjects,
   onSplitObjects,
-  onMergeObjects,
   onSplitSceneObject,
   onMergeSceneObjects,
   isSplittingObjects = false,
@@ -2883,25 +2882,30 @@ export function Viewport3D({
   }, [selectedObjectIds.join(',')]);
 
   const handleDeleteSelectedObjects = useCallback(() => {
-    if (sceneObjects.length <= 1 || selectedObjectIds.length === 0 || !onChangeSceneObjects) return;
+    if (sceneObjects.length === 0 || selectedObjectIds.length === 0 || !onChangeSceneObjects) return;
     const rem = sceneObjects.filter((o) => !selectedSet.has(o.object_id));
-    if (rem.length === 0) return;
     onChangeSceneObjects(rem);
-    onSelectObjects?.([rem[0].object_id]);
+    onSelectObjects?.(rem.length > 0 ? [rem[0].object_id] : []);
   }, [sceneObjects, selectedObjectIds.length, selectedSet, onChangeSceneObjects, onSelectObjects]);
+
+  const removeActiveInstanceRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== 'Delete' && ev.key !== 'Backspace') return;
-      const tag = (ev.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (sceneObjects.length > 1 && selectedObjectIds.length > 0) {
+      const target = ev.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (sceneObjects.length > 0 && selectedObjectIds.length > 0) {
         ev.preventDefault();
         handleDeleteSelectedObjects();
+      } else if (sceneObjects.length === 0 && removeActiveInstanceRef.current) {
+        ev.preventDefault();
+        removeActiveInstanceRef.current();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
   }, [sceneObjects.length, selectedObjectIds.length, handleDeleteSelectedObjects]);
 
   const instances = useMemo(() => buildInitialInstances(transform), [transform]);
@@ -3903,6 +3907,8 @@ export function Viewport3D({
     setActiveInstanceIdx(Math.max(0, Math.min(next.length - 1, idxToRemove)));
     onChangeTransform({ ...transform, instances: next });
   };
+  removeActiveInstanceRef.current =
+    instances.length > 1 ? () => handleRemoveInstance(safeIdx) : null;
 
   const handleMeasureClick = (pt: THREE.Vector3) => {
     setMeasurePoints((prev) => (prev.length >= 2 ? [pt] : [...prev, pt]));
@@ -4194,32 +4200,89 @@ export function Viewport3D({
                 </button>
               )}
 
-              {sceneObjects.length > 0 && !sceneObjects.some((o) => o.object_id.startsWith('imp_')) && onMergeObjects ? (
-                <button
-                  type="button"
-                  onClick={onMergeObjects}
-                  title="Unir objetos divididos en el modelo armado original"
-                  className="flex items-center gap-1 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
-                >
-                  <Box className="h-3.5 w-3.5" />
-                  <span>Unir Objetos</span>
-                </button>
-              ) : sceneObjects.length === 0 && onSplitObjects ? (
-                <button
-                  type="button"
-                  disabled={isSplittingObjects}
-                  onClick={() => void onSplitObjects()}
-                  title="Dividir malla en objetos independientes"
-                  className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-purple-200 hover:border-purple-500/60 disabled:opacity-50"
-                >
-                  {isSplittingObjects ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Layers className="h-3.5 w-3.5" />
-                  )}
-                  <span>{t.step2.splitObjects}</span>
-                </button>
-              ) : null}
+              {(() => {
+                const activePlateObjs = sceneObjects.filter(
+                  (o) => (o.plate_id || 'plate_1') === activePlateId,
+                );
+                const selectedInScene = selectedObjectIds.filter((id) =>
+                  sceneObjects.some((o) => o.object_id === id),
+                );
+                const showMergeSelected = selectedInScene.length >= 2 && Boolean(onMergeSceneObjects);
+                const showMergePlate = !showMergeSelected && activePlateObjs.length >= 2 && Boolean(onMergeSceneObjects);
+                const showSplitSelected = selectedInScene.length === 1 && Boolean(onSplitSceneObject);
+                const showSplitLegacy = sceneObjects.length === 0 && Boolean(onSplitObjects);
+
+                return (
+                  <>
+                    {showMergeSelected && onMergeSceneObjects && (
+                      <button
+                        type="button"
+                        disabled={isSplittingObjects}
+                        onClick={() => void onMergeSceneObjects(selectedInScene)}
+                        title={`Unir los ${selectedInScene.length} objetos seleccionados manteniendo sus cambios y colores`}
+                        className="flex items-center gap-1 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                      >
+                        {isSplittingObjects ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Box className="h-3.5 w-3.5" />
+                        )}
+                        <span>Unir Selección ({selectedInScene.length})</span>
+                      </button>
+                    )}
+                    {showMergePlate && onMergeSceneObjects && (
+                      <button
+                        type="button"
+                        disabled={isSplittingObjects}
+                        onClick={() =>
+                          void onMergeSceneObjects(activePlateObjs.map((o) => o.object_id))
+                        }
+                        title="Unir los objetos actuales de esta placa manteniendo sus cambios y colores"
+                        className="flex items-center gap-1 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                      >
+                        {isSplittingObjects ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Box className="h-3.5 w-3.5" />
+                        )}
+                        <span>Unir Objetos</span>
+                      </button>
+                    )}
+                    {showSplitSelected && onSplitSceneObject && (
+                      <button
+                        type="button"
+                        disabled={isSplittingObjects}
+                        onClick={() => void onSplitSceneObject(selectedInScene[0])}
+                        title="Dividir el objeto seleccionado en partes independientes"
+                        className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-purple-200 hover:border-purple-500/60 disabled:opacity-50"
+                      >
+                        {isSplittingObjects ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Layers className="h-3.5 w-3.5" />
+                        )}
+                        <span>Dividir Objeto</span>
+                      </button>
+                    )}
+                    {showSplitLegacy && onSplitObjects && (
+                      <button
+                        type="button"
+                        disabled={isSplittingObjects}
+                        onClick={() => void onSplitObjects()}
+                        title="Dividir malla en objetos independientes"
+                        className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-purple-200 hover:border-purple-500/60 disabled:opacity-50"
+                      >
+                        {isSplittingObjects ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Layers className="h-3.5 w-3.5" />
+                        )}
+                        <span>{t.step2.splitObjects}</span>
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
 
               {(onAutoArrange || sceneObjects.length > 1) && (
                 <button

@@ -781,12 +781,12 @@ def extract_3mf_parts_and_meshes(
 
             stream_parts: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]] = []
 
-            def _collect_stream_parts(
+            def _collect_item_meshes(
                 mp: str,
                 oid: str,
                 cur_mat: np.ndarray,
-                root_oid: str,
-                part_idx_box: list[int],
+                acc_meshes: list[trimesh.Trimesh],
+                acc_names: list[str],
             ) -> None:
                 o = s_objs.get((mp, oid))
                 if o is None:
@@ -795,47 +795,57 @@ def extract_3mf_parts_and_meshes(
                 t_arr: np.ndarray | None = o.get("tris")  # type: ignore[assignment]
                 if v_arr is not None and t_arr is not None and len(v_arr) > 0 and len(t_arr) > 0:
                     verts_tx = v_arr if np.allclose(cur_mat, np.eye(4)) else (v_arr @ cur_mat[:3, :3].T + cur_mat[:3, 3])
-                    tm = trimesh.Trimesh(vertices=verts_tx, faces=t_arr, process=False)
-                    p_idx = part_idx_box[0]
-                    part_idx_box[0] += 1
-                    p_metas = s_part_meta.get(root_oid, [])
-                    p_meta = p_metas[p_idx] if p_idx < len(p_metas) else {}
-                    ext_val = int(
-                        p_meta.get("extruder")
-                        or s_obj_ext.get(root_oid)
-                        or 1
-                    )
-                    ext_val = max(1, ext_val)
-                    pname = str(
-                        p_meta.get("name")
-                        or o.get("name")
-                        or s_obj_name.get(root_oid)
-                        or f"Parte {len(stream_parts) + 1}"
-                    )
-                    c_hex = s_palette[ext_val - 1] if 1 <= ext_val <= len(s_palette) else None
-                    stream_parts.append(
-                        (
-                            MultimaterialPartInfo(
-                                part_id=f"part_{root_oid}_{len(stream_parts) + 1}",
-                                name=pname,
-                                extruder=ext_val,
-                                color_hex=c_hex,
-                                triangle_count=int(len(t_arr)),
-                            ),
-                            tm,
-                        )
-                    )
+                    acc_meshes.append(trimesh.Trimesh(vertices=verts_tx, faces=t_arr, process=False))
+                    if o.get("name"):
+                        acc_names.append(str(o["name"]))
                 for next_mp, cid, cmat in o.get("components", []):  # type: ignore[attr-defined]
-                    _collect_stream_parts(next_mp, cid, cur_mat @ cmat, root_oid, part_idx_box)
+                    _collect_item_meshes(next_mp, cid, cur_mat @ cmat, acc_meshes, acc_names)
+
+            def _append_grouped_part(root_oid: str, meshes_here: list[trimesh.Trimesh], sub_names: list[str]) -> None:
+                if not meshes_here:
+                    return
+                merged_tm = meshes_here[0] if len(meshes_here) == 1 else trimesh.util.concatenate(meshes_here)
+                p_metas = s_part_meta.get(root_oid, [])
+                ext_val = int(
+                    s_obj_ext.get(root_oid)
+                    or (p_metas[0].get("extruder") if p_metas else None)
+                    or 1
+                )
+                ext_val = max(1, ext_val)
+                pname = str(
+                    s_obj_name.get(root_oid)
+                    or (sub_names[0] if len(sub_names) == 1 else "")
+                    or (p_metas[0].get("name") if p_metas else "")
+                    or f"Objeto {len(stream_parts) + 1}"
+                )
+                c_hex = s_palette[ext_val - 1] if 1 <= ext_val <= len(s_palette) else None
+                stream_parts.append(
+                    (
+                        MultimaterialPartInfo(
+                            part_id=f"obj_{root_oid}",
+                            name=pname,
+                            extruder=ext_val,
+                            color_hex=c_hex,
+                            triangle_count=int(len(merged_tm.faces)),
+                        ),
+                        merged_tm,
+                    )
+                )
 
             if s_root_mp and s_build:
                 for b_oid, b_mat in s_build:
-                    _collect_stream_parts(s_root_mp, b_oid, b_mat, b_oid, [0])
+                    m_acc: list[trimesh.Trimesh] = []
+                    n_acc: list[str] = []
+                    _collect_item_meshes(s_root_mp, b_oid, b_mat, m_acc, n_acc)
+                    _append_grouped_part(b_oid, m_acc, n_acc)
             else:
                 for (mp_k, oid_k) in s_objs:
                     o_k = s_objs[(mp_k, oid_k)]
                     if o_k.get("tris") is not None:
-                        _collect_stream_parts(mp_k, oid_k, np.eye(4, dtype=np.float64), oid_k, [0])
+                        m_acc = []
+                        n_acc = []
+                        _collect_item_meshes(mp_k, oid_k, np.eye(4, dtype=np.float64), m_acc, n_acc)
+                        _append_grouped_part(oid_k, m_acc, n_acc)
 
             if stream_parts:
                 if cache_key is not None:
@@ -2071,27 +2081,38 @@ def _parse_3mf_plates_metadata(
 
             # Asignar scene_objects a su placa correspondiente y normalizar su posición al centro de la placa
             if scene_objects_list:
-                # Detectar centroide de cama del .3mf para ajustar offsets locales
-                bed_w = (
-                    float(printer.diameter_mm or 260.0)
-                    if printer is not None and printer.kinematics == "delta"
-                    else float(printer.bed_mm[0] if printer is not None and printer.bed_mm else 256.0)
-                )
+                obj_plate_pairs: list[tuple[SceneObjectInfo, PlateItem]] = []
                 for idx_obj, sc_info in enumerate(scene_objects_list):
                     assigned_pidx = obj_to_plate_idx.get(sc_info.object_id)
+                    if assigned_pidx is None and sc_info.object_id.startswith("obj_"):
+                        assigned_pidx = obj_to_plate_idx.get(sc_info.object_id[4:])
                     if assigned_pidx is None:
-                        # Fallback por índice o proximidad en X
                         assigned_pidx = plate_defs[idx_obj % len(plate_defs)]["index"]
                     target_plate = idx_to_plate.get(assigned_pidx) or plates[0]
                     sc_info.plate_id = target_plate.id
-                    # Si el objeto viene desplazado por el stride del .3mf, recentrar dentro de su placa
+                    obj_plate_pairs.append((sc_info, target_plate))
+
+                # Centrar cada placa por el centroide XY de sus propios objetos (evita arrastre entre placas)
+                by_plate_xy: dict[str, list[tuple[float, float]]] = {}
+                for sc_info, t_pl in obj_plate_pairs:
+                    px = float(sc_info.position[0]) if len(sc_info.position) >= 1 else 0.0
+                    py = float(sc_info.position[1]) if len(sc_info.position) >= 2 else 0.0
+                    by_plate_xy.setdefault(t_pl.id, []).append((px, py))
+                plate_centroids = {
+                    pid_k: (
+                        sum(x for x, _ in pts) / len(pts),
+                        sum(y for _, y in pts) / len(pts),
+                    )
+                    for pid_k, pts in by_plate_xy.items()
+                }
+                for sc_info, target_plate in obj_plate_pairs:
                     px = float(sc_info.position[0]) if len(sc_info.position) >= 1 else 0.0
                     py = float(sc_info.position[1]) if len(sc_info.position) >= 2 else 0.0
                     pz = float(sc_info.position[2]) if len(sc_info.position) >= 3 else 0.0
-                    local_x = ((px + bed_w * 0.5) % bed_w) - bed_w * 0.5 if abs(px) > bed_w * 0.65 else px
+                    pcx, pcy = plate_centroids.get(target_plate.id, (0.0, 0.0))
                     sc_info.position = [
-                        round(local_x + target_plate.center_offset[0], 2),
-                        round(py + target_plate.center_offset[1], 2),
+                        round((px - pcx) + target_plate.center_offset[0], 2),
+                        round((py - pcy) + target_plate.center_offset[1], 2),
                         round(pz, 2),
                     ]
             return plates
@@ -4717,7 +4738,15 @@ def _extract_raw_3mf_parts_with_paint(
             s_root_mp: str | None = sdata.get("root_model_path")  # type: ignore[assignment]
             s_build: list[tuple[str, np.ndarray]] = sdata.get("build_items", [])  # type: ignore[assignment]
 
-            def _walk_stream_raw(mp: str, oid: str, cur_mat: np.ndarray) -> None:
+            def _collect_raw_item(
+                mp: str,
+                oid: str,
+                cur_mat: np.ndarray,
+                verts_acc: list[np.ndarray],
+                tri_rows_acc: list[tuple[int, int, int, str | None]],
+                v_offset_box: list[int],
+                names_acc: list[str],
+            ) -> None:
                 o = s_objs.get((mp, oid))
                 if o is None:
                     return
@@ -4726,7 +4755,11 @@ def _extract_raw_3mf_parts_with_paint(
                 p_list: list[str | None] | None = o.get("paint_colors")  # type: ignore[assignment]
                 if v_arr is not None and t_arr is not None and len(v_arr) > 0 and len(t_arr) > 0:
                     verts_tx = v_arr if np.allclose(cur_mat, np.eye(4)) else (v_arr @ cur_mat[:3, :3].T + cur_mat[:3, 3])
-                    tri_rows: list[tuple[int, int, int, str | None]] = []
+                    v_off = v_offset_box[0]
+                    v_offset_box[0] += len(verts_tx)
+                    verts_acc.append(verts_tx)
+                    if o.get("name"):
+                        names_acc.append(str(o["name"]))
                     if p_list is not None:
                         for idx_t in range(len(t_arr)):
                             pc = p_list[idx_t]
@@ -4735,23 +4768,32 @@ def _extract_raw_3mf_parts_with_paint(
                                 mapped_ext = zmap.get(ext, ext)
                                 if mapped_ext != ext:
                                     pc = _PAINT_DIRECT_CODE.get(mapped_ext, pc)
-                            tri_rows.append((int(t_arr[idx_t, 0]), int(t_arr[idx_t, 1]), int(t_arr[idx_t, 2]), pc))
+                            tri_rows_acc.append((int(t_arr[idx_t, 0]) + v_off, int(t_arr[idx_t, 1]) + v_off, int(t_arr[idx_t, 2]) + v_off, pc))
                     else:
                         for idx_t in range(len(t_arr)):
-                            tri_rows.append((int(t_arr[idx_t, 0]), int(t_arr[idx_t, 1]), int(t_arr[idx_t, 2]), None))
-                    pname = str(o.get("name") or f"Object_{len(raw_parts) + 1}")
-                    pid_str = f"mesh_{len(raw_parts)}"
-                    raw_parts.append((pid_str, pname, verts_tx, tri_rows))
+                            tri_rows_acc.append((int(t_arr[idx_t, 0]) + v_off, int(t_arr[idx_t, 1]) + v_off, int(t_arr[idx_t, 2]) + v_off, None))
                 for next_mp, cid, cmat in o.get("components", []):  # type: ignore[attr-defined]
-                    _walk_stream_raw(next_mp, cid, cur_mat @ cmat)
+                    _collect_raw_item(next_mp, cid, cur_mat @ cmat, verts_acc, tri_rows_acc, v_offset_box, names_acc)
 
             if s_root_mp and s_build:
                 for b_oid, b_mat in s_build:
-                    _walk_stream_raw(s_root_mp, b_oid, b_mat)
+                    va: list[np.ndarray] = []
+                    tra: list[tuple[int, int, int, str | None]] = []
+                    na: list[str] = []
+                    _collect_raw_item(s_root_mp, b_oid, b_mat, va, tra, [0], na)
+                    if va and tra:
+                        merged_v = va[0] if len(va) == 1 else np.vstack(va)
+                        raw_parts.append((f"obj_{b_oid}", na[0] if na else f"Object_{b_oid}", merged_v, tra))
             else:
                 for (mp_k, oid_k) in s_objs:
                     if s_objs[(mp_k, oid_k)].get("tris") is not None:
-                        _walk_stream_raw(mp_k, oid_k, np.eye(4, dtype=np.float64))
+                        va = []
+                        tra = []
+                        na = []
+                        _collect_raw_item(mp_k, oid_k, np.eye(4, dtype=np.float64), va, tra, [0], na)
+                        if va and tra:
+                            merged_v = va[0] if len(va) == 1 else np.vstack(va)
+                            raw_parts.append((f"obj_{oid_k}", na[0] if na else f"Object_{oid_k}", merged_v, tra))
             return raw_parts, palette
 
         objects_by_key: dict[tuple[str, str], ET.Element] = {}
