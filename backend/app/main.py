@@ -208,6 +208,7 @@ from app.models.schemas import (
     SceneObjectTransform,
     SplitObjectsResponse,
     SplitSceneObjectRequest,
+    SuggestedRecipeInfo,
     QualityPreset,
     SendPrintRequest,
     SendPrintResponse,
