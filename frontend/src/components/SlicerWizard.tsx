@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { GlobalProcessingOverlay, type ProcessingOverlayMode } from './GlobalProcessingOverlay';
-import type { AIPriorityMode, PlateItem, PrinterQuickProbeResponse, UploadProgressResponse } from '../services/api';
+import type { AIPriorityMode, ModelArchetypeId, PlateItem, PrinterQuickProbeResponse, SuggestedRecipeInfo, UploadProgressResponse } from '../services/api';
 import { ProfileInspectorDrawer } from './ProfileInspectorDrawer';
 import {
   PRINTER_WATTS,
@@ -681,6 +681,10 @@ interface SlicerWizardProps {
   plates?: PlateItem[];
   activePlateId?: string;
   onCopyProfileToOtherPlates?: () => void;
+  activeArchetype?: ModelArchetypeId;
+  availableRecipes?: SuggestedRecipeInfo[];
+  onSelectArchetype?: (recipe: SuggestedRecipeInfo) => void;
+  onMarkManualOverride?: (key: string) => void;
 }
 
 const COLOR_PRESETS: Array<{ name: string; hex: string }> = [
@@ -842,6 +846,10 @@ export function SlicerWizard({
   plates = [],
   activePlateId = 'plate_1',
   onCopyProfileToOtherPlates,
+  activeArchetype = 'GENERAL',
+  availableRecipes = [],
+  onSelectArchetype,
+  onMarkManualOverride,
   zColorRanges,
   onChangeZColorRanges,
   partExtruderMap,
@@ -5774,6 +5782,10 @@ export function SlicerWizard({
           snapshot={effectiveProfileSnapshot}
           projectTitle={stlFile?.name || 'Proyecto 3D'}
           isSlicing={isSlicing}
+          activeArchetype={activeArchetype}
+          availableRecipes={availableRecipes}
+          onSelectArchetype={onSelectArchetype}
+          onMarkManualOverride={onMarkManualOverride}
           onApplyAndReslice={async (ov) => {
             await onApplyProfileAndReslice?.(ov);
           }}

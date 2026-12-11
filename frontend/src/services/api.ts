@@ -80,6 +80,9 @@ export interface PlateProfile {
   print_sequence?: 'by layer' | 'by object';
   print_order?: 'default' | 'as_obj_list';
   spiral_mode?: boolean;
+  archetype?: ModelArchetypeId;
+  manual_overrides?: string[];
+  recipe_overrides?: Record<string, unknown>;
   auto_leveling: boolean;
   enable_timelapse: boolean;
   layer_pauses: LayerPauseItem[];
@@ -256,7 +259,28 @@ export interface MeshAnalysisResponse {
   plates?: PlateItem[];
   detected_colors?: DetectedColorInfo[];
   scene_objects?: SceneObjectInfo[];
+  detected_recipe?: SuggestedRecipeInfo | null;
+  available_recipes?: SuggestedRecipeInfo[];
   warnings: string[];
+}
+
+export type ModelArchetypeId =
+  | 'VASE_SPIRAL'
+  | 'LITHOPHANE'
+  | 'PLANAR_OBJECT_OR_BOX'
+  | 'CHARACTER_OR_FACE'
+  | 'MECHANICAL_OR_TUBULAR'
+  | 'MULTI_OBJECT_BATCH'
+  | 'GENERAL';
+
+export interface SuggestedRecipeInfo {
+  archetype: ModelArchetypeId;
+  label: string;
+  description: string;
+  params: Record<string, unknown>;
+  suggested_rotation?: { rot_x?: number; rot_y?: number; rot_z?: number } | null;
+  confidence?: number;
+  reason?: string;
 }
 
 export interface SceneObjectInfo {

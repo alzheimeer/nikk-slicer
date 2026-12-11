@@ -17,7 +17,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import type { SlicedProfileFilament, SlicedProfileSnapshot } from '../services/api';
+import type {
+  ModelArchetypeId,
+  SlicedProfileFilament,
+  SlicedProfileSnapshot,
+  SuggestedRecipeInfo,
+} from '../services/api';
 
 type InspectorTab =
   | 'quality'
@@ -35,6 +40,10 @@ interface ProfileInspectorDrawerProps {
   projectTitle: string;
   isSlicing: boolean;
   onApplyAndReslice: (overrides: Record<string, unknown>) => Promise<void> | void;
+  activeArchetype?: ModelArchetypeId;
+  availableRecipes?: SuggestedRecipeInfo[];
+  onSelectArchetype?: (recipe: SuggestedRecipeInfo) => void;
+  onMarkManualOverride?: (key: string) => void;
 }
 
 type FieldInputType = 'number' | 'text' | 'boolean' | 'select' | 'readonly';
@@ -267,6 +276,10 @@ export function ProfileInspectorDrawer({
   projectTitle,
   isSlicing,
   onApplyAndReslice,
+  activeArchetype = 'GENERAL',
+  availableRecipes = [],
+  onSelectArchetype,
+  onMarkManualOverride,
 }: ProfileInspectorDrawerProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<InspectorTab>('quality');
@@ -332,6 +345,7 @@ export function ProfileInspectorDrawer({
   };
 
   const setFieldValue = (key: string, value: unknown) => {
+    onMarkManualOverride?.(key);
     setDraftEdits((prev) => {
       const next = { ...prev, [key]: value };
       if (key === 'support_type') {
@@ -426,6 +440,29 @@ export function ProfileInspectorDrawer({
             {t.profileInspector.currentGcodeHint}
           </span>
         </div>
+
+        {/* Selector manual de arquetipo (Tipo de pieza) */}
+        {availableRecipes.length > 0 && onSelectArchetype && (
+          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-cyan-500/30 bg-slate-950/80 px-2.5 py-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-cyan-300">
+              Tipo de pieza
+            </span>
+            <select
+              value={activeArchetype}
+              onChange={(e) => {
+                const picked = availableRecipes.find((r) => r.archetype === e.target.value);
+                if (picked) onSelectArchetype(picked);
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-cyan-100 focus:border-cyan-400 focus:outline-none"
+            >
+              {availableRecipes.map((r) => (
+                <option key={r.archetype} value={r.archetype}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Buscador rápido */}
         <div className="relative mt-2.5">

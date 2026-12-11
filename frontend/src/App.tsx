@@ -4,6 +4,7 @@ import { useI18n } from './i18n/I18nContext';
 import { useSessionHistory } from './hooks/useSessionHistory';
 import { ErrorJournalModal } from './components/ErrorJournalModal';
 import { QuoteCalculatorModal } from './components/QuoteCalculatorModal';
+import { SuggestedRecipeModal } from './components/SuggestedRecipeModal';
 import { SystemSetupModal } from './components/SystemSetupModal';
 import { TimelapseModal } from './components/TimelapseModal';
 import {
@@ -60,6 +61,7 @@ import {
   type MachineProfileInfo,
   type MaterialType,
   type MeshAnalysisResponse,
+  type ModelArchetypeId,
   type ModelInstanceTransform,
   type ModelTransform,
   type NozzleDiameter,
@@ -75,6 +77,7 @@ import {
   type SavedProjectRecord,
   type SceneObjectTransform,
   type SliceResponse,
+  type SuggestedRecipeInfo,
   type SupportType,
   type UploadProgressResponse,
   type ZColorRange,
@@ -447,6 +450,14 @@ export function App() {
   const [printOrder, setPrintOrder] = useState<'default' | 'as_obj_list'>('default');
   const [spiralMode, setSpiralMode] = useState(false);
   const [aiStrategyLabel, setAiStrategyLabel] = useState<string | null>(null);
+  const [activeArchetype, setActiveArchetype] = useState<ModelArchetypeId>('GENERAL');
+  const [manualOverrides, setManualOverrides] = useState<string[]>([]);
+  const [recipeOverrides, setRecipeOverrides] = useState<Record<string, unknown>>({});
+  const [availableRecipes, setAvailableRecipes] = useState<SuggestedRecipeInfo[]>([]);
+  const [suggestedRecipeModal, setSuggestedRecipeModal] = useState<{
+    open: boolean;
+    initialRecipe: SuggestedRecipeInfo | null;
+  }>({ open: false, initialRecipe: null });
 
   const [initialSliceSnapshot, setInitialSliceSnapshot] = useState<{
     sliceResult: SliceResponse;
@@ -1097,9 +1108,24 @@ export function App() {
       if (seq !== analyzeSeqRef.current) return;
       setMeshId(res.mesh_id);
       setAnalysis(res);
+      if (Array.isArray(res.available_recipes) && res.available_recipes.length > 0) {
+        setAvailableRecipes(res.available_recipes);
+      }
       if (!options.preserveUserSettings) {
         setSupports(res.suggests_supports);
         setAdhesionType(res.suggests_raft ? 'raft' : 'none');
+      }
+      if (options.file && res.detected_recipe && res.detected_recipe.archetype !== 'GENERAL') {
+        const curVals = buildCurrentProfileValuesForRecipe();
+        const params = res.detected_recipe.params || {};
+        const diffCount = Object.entries(params).filter(([k, v]) => {
+          const cur = curVals[k];
+          if (cur === undefined || cur === null) return true;
+          return String(cur) !== String(v);
+        }).length;
+        if (diffCount >= 2) {
+          setSuggestedRecipeModal({ open: true, initialRecipe: res.detected_recipe });
+        }
       }
 
       if (options.file && res.plates && res.plates.length > 1) {
@@ -1548,6 +1574,111 @@ export function App() {
     ai_quality_overrides: [...(prof.ai_quality_overrides || [])],
   });
 
+  const buildCurrentProfileValuesForRecipe = useCallback((): Record<
+    string,
+    string | number | boolean | null | undefined
+  > => {
+    const lh =
+      layerHeightOverride ??
+      (qualityPreset === 'rapidez_extrema' ? 0.28 : 0.2);
+    return {
+      spiral_mode: spiralMode,
+      smooth_spiral: false,
+      wall_loops: 2,
+      top_shell_layers: 4,
+      sparse_infill_density: infillDensityOverride ?? 15,
+      enable_support: supports,
+      support_type: supportType,
+      support_on_build_plate_only: supportOnBuildPlateOnly,
+      layer_height: lh,
+      wall_generator: 'arachne',
+      brim_type: adhesionType === 'brim' ? 'outer_only' : 'no_brim',
+      brim_width: adhesionType === 'brim' ? brimWidthMm : 0,
+      outer_wall_speed: outerWallSpeedOverride ?? 150,
+      only_one_wall_top: false,
+      top_surface_pattern: 'monotonicline',
+      elefant_foot_compensation: 0.1,
+      seam_position: 'aligned',
+      slow_down_for_layer_cooling: true,
+      precise_outer_wall: false,
+      enable_arc_fitting: false,
+      xy_hole_compensation: 0,
+      print_sequence: printSequence === 'by object' ? 'by_object' : 'by_layer',
+      ...(recipeOverrides as Record<string, string | number | boolean | null | undefined>),
+    };
+  }, [
+    adhesionType,
+    brimWidthMm,
+    infillDensityOverride,
+    layerHeightOverride,
+    outerWallSpeedOverride,
+    printSequence,
+    qualityPreset,
+    recipeOverrides,
+    spiralMode,
+    supportOnBuildPlateOnly,
+    supportType,
+    supports,
+  ]);
+
+  const applyArchetypeRecipeToActivePlate = useCallback(
+    (recipe: SuggestedRecipeInfo, options?: { applyRotation?: boolean }) => {
+      setActiveArchetype(recipe.archetype);
+      const params = recipe.params || {};
+      if (recipe.archetype === 'GENERAL') {
+        setRecipeOverrides({});
+        setSpiralMode(false);
+        return;
+      }
+      setRecipeOverrides({ ...params });
+      if (typeof params.spiral_mode === 'boolean') {
+        setSpiralMode(params.spiral_mode);
+      } else {
+        setSpiralMode(false);
+      }
+      if (typeof params.layer_height === 'number') {
+        setLayerHeightOverride(params.layer_height);
+      }
+      if (typeof params.sparse_infill_density === 'number') {
+        setInfillDensityOverride(params.sparse_infill_density);
+      }
+      if (typeof params.enable_support === 'boolean') {
+        setSupports(params.enable_support);
+      }
+      if (params.support_type === 'tree(auto)' || params.support_type === 'normal(auto)') {
+        setSupportType(params.support_type);
+      }
+      if (typeof params.support_on_build_plate_only === 'boolean') {
+        setSupportOnBuildPlateOnly(params.support_on_build_plate_only);
+      }
+      if (params.brim_type === 'outer_only' || params.brim_type === 'brim_only') {
+        setAdhesionType('brim');
+      }
+      if (typeof params.brim_width === 'number') {
+        setBrimWidthMm(params.brim_width);
+      }
+      if (typeof params.outer_wall_speed === 'number') {
+        setOuterWallSpeedOverride(params.outer_wall_speed);
+      }
+      if (params.print_sequence === 'by_object' || params.print_sequence === 'by object') {
+        setPrintSequence('by object');
+      }
+      if (recipe.archetype === 'LITHOPHANE') {
+        setLithophaneMode(true);
+      }
+      if (options?.applyRotation && recipe.suggested_rotation) {
+        const sr = recipe.suggested_rotation;
+        setTransform((prev) => ({
+          ...prev,
+          rotX: typeof sr.rot_x === 'number' ? sr.rot_x : prev.rotX,
+          rotY: typeof sr.rot_y === 'number' ? sr.rot_y : prev.rotY,
+          rotZ: typeof sr.rot_z === 'number' ? sr.rot_z : prev.rotZ,
+        }));
+      }
+    },
+    [],
+  );
+
   const buildCurrentPlateProfile = useCallback(
     (): PlateProfile => ({
       lithophane_mode: lithophaneMode,
@@ -1585,6 +1716,9 @@ export function App() {
       layer_pauses: [...layerPauses],
       ai_quality_overrides: [...aiQualityOverrides],
       ai_strategy_label: aiStrategyLabel,
+      archetype: activeArchetype,
+      manual_overrides: [...manualOverrides],
+      recipe_overrides: { ...recipeOverrides },
     }),
     [
       lithophaneMode,
@@ -1621,6 +1755,9 @@ export function App() {
       layerPauses,
       aiQualityOverrides,
       aiStrategyLabel,
+      activeArchetype,
+      manualOverrides,
+      recipeOverrides,
     ],
   );
 
@@ -1720,6 +1857,13 @@ export function App() {
       Array.isArray(prof.ai_quality_overrides) ? [...prof.ai_quality_overrides] : [],
     );
     setAiStrategyLabel(prof.ai_strategy_label ?? null);
+    setActiveArchetype(prof.archetype || 'GENERAL');
+    setManualOverrides(Array.isArray(prof.manual_overrides) ? [...prof.manual_overrides] : []);
+    setRecipeOverrides(
+      prof.recipe_overrides && typeof prof.recipe_overrides === 'object'
+        ? { ...prof.recipe_overrides }
+        : {},
+    );
     window.setTimeout(() => {
       isSwitchingPlateProfileRef.current = false;
     }, 0);
@@ -3588,6 +3732,7 @@ export function App() {
         is_multicolor: Boolean(analysis.is_multicolor),
         filament_changes: sliceResult.filament_by_slot?.filter((s) => s.grams > 0).length ?? 0,
         current_profile: buildCurrentAiProfileContext(sliceResult),
+        manual_overrides: manualOverrides,
         current_support_config: {
           enabled: supports,
           support_type: supportType,
@@ -3865,6 +4010,7 @@ export function App() {
         dimensions_mm: analysis.dimensions_mm,
         overhang_ratio: analysis.overhang_ratio,
         base_contact_area_mm2: analysis.base_contact_area_mm2,
+        manual_overrides: manualOverrides,
         current_support_config: {
           enabled: supports,
           support_type: supportType,
@@ -5529,6 +5675,14 @@ export function App() {
             plates={plates}
             activePlateId={activePlateId}
             onCopyProfileToOtherPlates={handleCopyProfileToOtherPlates}
+            activeArchetype={activeArchetype}
+            availableRecipes={availableRecipes}
+            onSelectArchetype={(recipe) => {
+              applyArchetypeRecipeToActivePlate(recipe, { applyRotation: false });
+            }}
+            onMarkManualOverride={(key) => {
+              setManualOverrides((prev) => (prev.includes(key) ? prev : [...prev, key]));
+            }}
             errorMsg={errorMsg}
             detectedVolumes={printersConfig?.detected_volumes ?? []}
             configuredSdVolume={configuredSdVolume}
@@ -5817,6 +5971,20 @@ export function App() {
               };
             })()
             : {}),
+        }}
+      />
+
+      <SuggestedRecipeModal
+        open={suggestedRecipeModal.open}
+        initialRecipe={suggestedRecipeModal.initialRecipe}
+        availableRecipes={availableRecipes}
+        currentProfileValues={buildCurrentProfileValuesForRecipe()}
+        onApplyRecipe={(recipe) => {
+          applyArchetypeRecipeToActivePlate(recipe, { applyRotation: true });
+          setSuggestedRecipeModal({ open: false, initialRecipe: null });
+        }}
+        onKeepProfile={() => {
+          setSuggestedRecipeModal({ open: false, initialRecipe: null });
         }}
       />
 

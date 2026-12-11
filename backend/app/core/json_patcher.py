@@ -1168,6 +1168,22 @@ def patch_profiles_for_job(
     else:
         process_data["spiral_mode"] = "0"
 
+    recipe_ov = getattr(request, "recipe_overrides", None) or {}
+    if isinstance(recipe_ov, dict) and recipe_ov:
+        for rk, rv in recipe_ov.items():
+            if rv is None:
+                continue
+            if rk == "sparse_infill_density":
+                process_data["sparse_infill_density"] = f"{int(float(rv))}%"
+            elif rk == "print_sequence":
+                process_data["print_sequence"] = "by object" if str(rv) in ("by_object", "by object") else "by layer"
+            elif isinstance(rv, bool):
+                process_data[rk] = "1" if rv else "0"
+            else:
+                process_data[rk] = str(rv)
+        if str(process_data.get("spiral_mode", "0")) == "1":
+            process_data["enable_prime_tower"] = "0"
+
     # 4. Aceleraciones, blindaje en capas extremas y seguro matemático de caudal volumétrico
     machine_limits = get_machine_thermal_kinematic_limits(request.printer_id)
     default_accel = int(machine_limits["default_acceleration"])

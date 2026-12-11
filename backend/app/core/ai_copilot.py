@@ -2508,6 +2508,30 @@ def optimize_slice_with_ai(
     if want_fuzzy:
         changed_params.append("Superficie Rugosa ON")
 
+    manual_set = set(getattr(req, "manual_overrides", None) or [])
+    if manual_set:
+        if "layer_height" in manual_set and cur_prof.get("layer_height") is not None:
+            layer_height = float(cur_prof["layer_height"])
+        if "outer_wall_speed" in manual_set and cur_prof.get("outer_wall_speed") is not None:
+            outer_speed = int(cur_prof["outer_wall_speed"])
+        if (
+            ("infill_density" in manual_set or "sparse_infill_density" in manual_set)
+            and cur_prof.get("infill_density") is not None
+        ):
+            infill_density = int(cur_prof["infill_density"])
+        if ("supports" in manual_set or "enable_support" in manual_set) and cur_sup.get("enable_support") is not None:
+            supports_req = bool(cur_sup["enable_support"])
+        if "support_type" in manual_set and cur_sup.get("support_type"):
+            sup_type = cur_sup["support_type"]
+        if "support_style" in manual_set and cur_sup.get("support_style"):
+            sup_style = str(cur_sup["support_style"])
+        if ("adhesion_type" in manual_set or "brim_type" in manual_set) and cur_prof.get("adhesion_type"):
+            adh_type = cur_prof["adhesion_type"]
+        if ("brim_width" in manual_set or "brim_width_mm" in manual_set) and cur_prof.get("brim_width_mm") is not None:
+            brim_w = float(cur_prof["brim_width_mm"])
+        if "fuzzy_skin" in manual_set and cur_prof.get("fuzzy_skin") is not None:
+            want_fuzzy = bool(cur_prof["fuzzy_skin"])
+
     return AIOptimizeSliceResponse(
         strategy_label=strategy_label,
         explanation=explanation,

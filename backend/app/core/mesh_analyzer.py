@@ -32,6 +32,7 @@ from app.models.schemas import (
     PlateItem,
     SceneObjectInfo,
     SceneObjectTransform,
+    SuggestedRecipeInfo,
 )
 
 CRITICAL_OVERHANG_COS = math.cos(math.radians(50.0))  # ~0.6428 -> nz < -0.6428 implica >50°
@@ -2217,6 +2218,41 @@ def analyze_model_file(
             0,
             "3MF externo / alta densidad: cargada solo geometría para respuesta rápida.",
         )
+
+    if len(mesh.faces) > 0 and len(mesh.faces) <= 600_000:
+        try:
+            cls_info = _classify_mesh_geometry(
+                mesh,
+                [],
+                is_3mf=is_3mf,
+                is_multicolor=is_multicolor,
+                model_path_stem=model_path.stem,
+                scale_factor=1.0,
+            )
+            # Si hay múltiples objetos independientes en escena (>= 3) y no es figura multicolor, clasificar como Lote
+            if (
+                len(scene_objects_list) >= 3
+                and not is_multicolor
+                and cls_info.get("category") in ("GENERAL", "PLANAR_OBJECT_OR_BOX", "MECHANICAL_OR_TUBULAR")
+            ):
+                analysis_res.detected_recipe = build_recipe_for_archetype(
+                    "MULTI_OBJECT_BATCH",
+                    reason=f"Lote de {len(scene_objects_list)} piezas independientes en el plato",
+                )
+            else:
+                analysis_res.detected_recipe = cls_info.get("detected_recipe")
+            analysis_res.available_recipes = get_available_recipes(
+                has_front_relief=bool(cls_info.get("has_front_relief", False))
+            )
+        except Exception:
+            analysis_res.detected_recipe = build_recipe_for_archetype("GENERAL")
+            analysis_res.available_recipes = get_available_recipes()
+    else:
+        analysis_res.detected_recipe = build_recipe_for_archetype(
+            "CHARACTER_OR_FACE" if is_multicolor else "GENERAL"
+        )
+        analysis_res.available_recipes = get_available_recipes(has_front_relief=is_multicolor)
+
     return analysis_res
 
 
@@ -3188,6 +3224,139 @@ def _collect_multipoint_candidate_mats(
     return mats
 
 
+_ARCHETYPE_ORDER: tuple[str, ...] = (
+    "VASE_SPIRAL",
+    "LITHOPHANE",
+    "PLANAR_OBJECT_OR_BOX",
+    "CHARACTER_OR_FACE",
+    "MECHANICAL_OR_TUBULAR",
+    "MULTI_OBJECT_BATCH",
+    "GENERAL",
+)
+
+
+def build_recipe_for_archetype(
+    archetype: str,
+    *,
+    has_front_relief: bool = False,
+    reason: str = "",
+    confidence: float = 0.88,
+) -> SuggestedRecipeInfo:
+    """Construye la receta oficial de parámetros para cualquier arquetipo geométrico."""
+    arch = archetype if archetype in _ARCHETYPE_ORDER else "GENERAL"
+    if arch == "VASE_SPIRAL":
+        return SuggestedRecipeInfo(
+            archetype="VASE_SPIRAL",
+            label="Vaso / Espiral",
+            description="Modo espiral continuo (1 pared, 0% relleno, sin tapa superior ni soportes, pared externa 0.65 mm).",
+            params={
+                "spiral_mode": True,
+                "smooth_spiral": True,
+                "wall_loops": 1,
+                "top_shell_layers": 0,
+                "sparse_infill_density": 0,
+                "enable_support": False,
+                "outer_wall_line_width": 0.65,
+            },
+            confidence=confidence,
+            reason=reason or "Geometría tubular hueca o vaso sin tapa superior.",
+        )
+    if arch == "LITHOPHANE":
+        return SuggestedRecipeInfo(
+            archetype="LITHOPHANE",
+            label="Litofanía",
+            description="Alta definición vertical de canto (0.12 mm, 99% relleno, Arachne, brim 12 mm, pared externa 35 mm/s).",
+            params={
+                "sparse_infill_density": 99,
+                "layer_height": 0.12,
+                "wall_generator": "arachne",
+                "brim_type": "outer_only",
+                "brim_width": 12,
+                "outer_wall_speed": 35,
+            },
+            suggested_rotation={"rot_x": 90.0, "rot_y": 0.0, "rot_z": 0.0},
+            confidence=confidence,
+            reason=reason or "Placa delgada de alto detalle apta para litofanía vertical.",
+        )
+    if arch == "PLANAR_OBJECT_OR_BOX":
+        params: dict[str, Any] = {
+            "only_one_wall_top": True,
+            "top_surface_pattern": "monotonicline",
+            "elefant_foot_compensation": 0.15,
+        }
+        rot: dict[str, float] | None = None
+        if has_front_relief:
+            params["support_on_build_plate_only"] = True
+            params["brim_width"] = 10
+            rot = {"rot_x": 30.0, "rot_y": 0.0, "rot_z": 0.0}
+        return SuggestedRecipeInfo(
+            archetype="PLANAR_OBJECT_OR_BOX",
+            label="Tapa / Relieve plano",
+            description=(
+                "Superficie superior limpia (1 pared en techo, monotonicline, compensación pie de elefante 0.15 mm"
+                + (", inclinación 30° + brim 10 mm para relieve frontal)." if has_front_relief else ").")
+            ),
+            params=params,
+            suggested_rotation=rot,
+            confidence=confidence,
+            reason=reason or "Geometría plana o caja con caras dominantes.",
+        )
+    if arch == "CHARACTER_OR_FACE":
+        return SuggestedRecipeInfo(
+            archetype="CHARACTER_OR_FACE",
+            label="Busto / Mascota / Figura",
+            description="Costura trasera oculta, soportes árbol en cama y enfriamiento lento por capa.",
+            params={
+                "seam_position": "back",
+                "support_type": "tree(auto)",
+                "support_on_build_plate_only": True,
+                "slow_down_for_layer_cooling": True,
+            },
+            confidence=confidence,
+            reason=reason or "Figura orgánica, busto o personaje multicolor.",
+        )
+    if arch == "MECHANICAL_OR_TUBULAR":
+        return SuggestedRecipeInfo(
+            archetype="MECHANICAL_OR_TUBULAR",
+            label="Pieza mecánica / Encastre",
+            description="Pared externa precisa, ajuste de arcos (G2/G3) y compensación de agujeros XY +0.10 mm.",
+            params={
+                "precise_outer_wall": True,
+                "enable_arc_fitting": True,
+                "xy_hole_compensation": 0.10,
+            },
+            confidence=confidence,
+            reason=reason or "Pieza técnica, cilíndrica o de encastre dimensional.",
+        )
+    if arch == "MULTI_OBJECT_BATCH":
+        return SuggestedRecipeInfo(
+            archetype="MULTI_OBJECT_BATCH",
+            label="Lote de varias piezas",
+            description="Impresión secuencial por objeto (by_object) para minimizar retracciones y fallos en cadena.",
+            params={
+                "print_sequence": "by_object",
+            },
+            confidence=confidence,
+            reason=reason or "Múltiples piezas independientes detectadas en el plato.",
+        )
+    return SuggestedRecipeInfo(
+        archetype="GENERAL",
+        label="Estándar",
+        description="Mantiene o restaura los valores base del perfil activo sin ajustes forzados.",
+        params={},
+        confidence=1.0,
+        reason=reason or "Pieza general estándar.",
+    )
+
+
+def get_available_recipes(*, has_front_relief: bool = False) -> list[SuggestedRecipeInfo]:
+    """Devuelve el catálogo completo de recetas disponibles para selector manual."""
+    return [
+        build_recipe_for_archetype(arch, has_front_relief=has_front_relief)
+        for arch in _ARCHETYPE_ORDER
+    ]
+
+
 def _classify_mesh_geometry(
     eval_mesh: trimesh.Trimesh,
     extracted_parts: list[tuple[Any, trimesh.Trimesh]],
@@ -3233,8 +3402,8 @@ def _classify_mesh_geometry(
             normal_area_pct[a] + normal_area_pct[b] for a, b in pairs
         )
 
-        # PLANAR_OBJECT_OR_BOX: forma plana o par de caras dominante >= 20%
-        is_planar = (thin_ratio < 0.30 and mid_ratio < 0.80) or max_pair_pct >= 0.20
+        # PLANAR_OBJECT_OR_BOX: forma plana o par de caras dominante >= 50%
+        is_planar = (thin_ratio < 0.30 and mid_ratio < 0.80) or max_pair_pct >= 0.50
 
         # MECHANICAL_OR_TUBULAR: simetría radial en sección central
         is_cylindrical = False
@@ -3347,7 +3516,44 @@ def _classify_mesh_geometry(
             except Exception:
                 pass
 
-        if is_cylindrical:
+        stem_low = (model_path_stem or "").lower()
+        is_vase = (
+            is_cylindrical
+            and not is_multicolor
+            and (
+                any(tok in stem_low for tok in ("vase", "vaso", "jarron", "espiral", "spiral", "maceta", "planter"))
+                or (normal_area_pct["+Z"] < 0.08 and float(extents[2]) >= 35.0)
+            )
+        )
+        is_litho = any(tok in stem_low for tok in ("litho", "litofan", "litofania")) or (
+            is_planar
+            and thin_ratio < 0.12
+            and float(sorted_ext[0]) <= 8.0
+            and float(sorted_ext[2]) >= 50.0
+            and len(eval_mesh.faces) >= 40000
+        )
+        is_batch = (
+            len(extracted_parts) >= 3
+            and not is_multicolor
+            and not is_character
+            and not is_vase
+            and not is_litho
+        )
+        has_front_relief = bool(is_multicolor or aesthetic_face_area_pct >= 10.0)
+
+        if is_vase:
+            category = "VASE_SPIRAL"
+            semantic_summary = f"Vaso o recipiente hueco ({round(float(extents[2]), 1)} mm altura)"
+            aesthetic_badge = "Modo Espiral sugerido"
+        elif is_litho:
+            category = "LITHOPHANE"
+            semantic_summary = f"Litofanía / relieve fino ({round(float(sorted_ext[0]), 1)} mm espesor)"
+            aesthetic_badge = "Litofanía 99% · 0.12 mm"
+        elif is_batch:
+            category = "MULTI_OBJECT_BATCH"
+            semantic_summary = f"Lote de {len(extracted_parts)} piezas independientes"
+            aesthetic_badge = "Impresión por objeto"
+        elif is_cylindrical:
             category = "MECHANICAL_OR_TUBULAR"
             semantic_summary = (
                 f"Pieza cilíndrica o tubular "
@@ -3378,6 +3584,12 @@ def _classify_mesh_geometry(
             )
             aesthetic_badge = ""
 
+        detected_recipe = build_recipe_for_archetype(
+            category,
+            has_front_relief=has_front_relief,
+            reason=semantic_summary,
+        )
+
         return {
             "category": category,
             "aesthetic_face_normal": aesthetic_face_normal,
@@ -3385,6 +3597,8 @@ def _classify_mesh_geometry(
             "back_face_normal": back_face_normal,
             "semantic_summary": semantic_summary,
             "aesthetic_badge": aesthetic_badge,
+            "has_front_relief": has_front_relief,
+            "detected_recipe": detected_recipe,
         }
     except Exception:
         return {

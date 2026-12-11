@@ -93,11 +93,34 @@ class PlateProfile(BaseModel):
     print_sequence: Literal["by layer", "by object"] = "by layer"
     print_order: Literal["default", "as_obj_list"] = "default"
     spiral_mode: bool = False
+    archetype: str = "GENERAL"
+    manual_overrides: list[str] = Field(default_factory=list)
+    recipe_overrides: dict[str, Any] = Field(default_factory=dict)
     auto_leveling: bool = False
     enable_timelapse: bool = False
     layer_pauses: list[dict[str, Any]] = Field(default_factory=list)
     ai_quality_overrides: list[str] = Field(default_factory=list)
     ai_strategy_label: str | None = None
+
+
+class SuggestedRecipeInfo(BaseModel):
+    """Receta sugerida por arquetipo geométrico (Vaso, Litofanía, Relieve, Figura, Mecánica, Lote, Estándar)."""
+
+    archetype: Literal[
+        "VASE_SPIRAL",
+        "LITHOPHANE",
+        "PLANAR_OBJECT_OR_BOX",
+        "CHARACTER_OR_FACE",
+        "MECHANICAL_OR_TUBULAR",
+        "MULTI_OBJECT_BATCH",
+        "GENERAL",
+    ] = "GENERAL"
+    label: str = "Estándar"
+    description: str = ""
+    params: dict[str, Any] = Field(default_factory=dict)
+    suggested_rotation: dict[str, float] | None = None
+    confidence: float = 0.85
+    reason: str = ""
 
 
 class PlateItem(BaseModel):
@@ -163,6 +186,8 @@ class MeshAnalysisResponse(BaseModel):
     plates: list[PlateItem] = Field(default_factory=list)
     detected_colors: list[DetectedColorInfo] = Field(default_factory=list)
     scene_objects: list[SceneObjectInfo] = Field(default_factory=list)
+    detected_recipe: SuggestedRecipeInfo | None = None
+    available_recipes: list[SuggestedRecipeInfo] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
 
@@ -345,6 +370,9 @@ class SliceRequest(BaseModel):
     print_sequence: Literal["by layer", "by object"] = "by layer"
     print_order: Literal["default", "as_obj_list"] = "default"
     spiral_mode: bool = False
+    archetype: str = "GENERAL"
+    manual_overrides: list[str] = Field(default_factory=list)
+    recipe_overrides: dict[str, Any] = Field(default_factory=dict)
     ai_strategy_label: str | None = None
     model_filename: str | None = None
     prime_tower_mode: Literal["auto", "off", "ultra_save"] = "auto"
@@ -689,6 +717,7 @@ class AIOptimizeSliceRequest(BaseModel):
     current_profile: dict[str, Any] = Field(default_factory=dict)
     current_support_config: dict[str, Any] = Field(default_factory=dict)
     current_slice_metrics: dict[str, Any] = Field(default_factory=dict)
+    manual_overrides: list[str] = Field(default_factory=list)
 
 
 class AIOptimizeSliceResponse(BaseModel):

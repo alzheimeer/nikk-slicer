@@ -1226,6 +1226,10 @@ def _filter_and_normalize_active_plate(req: SliceRequest, printer: PrinterConfig
                     "print_sequence": prof.print_sequence,
                     "print_order": prof.print_order,
                     "spiral_mode": prof.spiral_mode,
+                    "spiral_mode": prof.spiral_mode,
+                    "archetype": prof.archetype,
+                    "manual_overrides": list(prof.manual_overrides or []),
+                    "recipe_overrides": dict(prof.recipe_overrides or {}),
                     "auto_leveling": prof.auto_leveling,
                     "enable_timelapse": prof.enable_timelapse,
                 }
