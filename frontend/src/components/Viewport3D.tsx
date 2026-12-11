@@ -3696,8 +3696,8 @@ export function Viewport3D({
   const [cloneLimitNotice, setCloneLimitNotice] = useState<string | null>(null);
 
   const cloneCapacityInfo = useMemo(() => {
-    const HARD_MAX_OBJECTS = 100;
-    const MAX_SAFE_TRIS = 2_500_000;
+    const HARD_MAX_OBJECTS = 150;
+    const MAX_SAFE_TRIS = 20_000_000;
     const isSceneMode = sceneObjects.length > 0;
     const onActivePlate = isSceneMode
       ? sceneObjects.filter((o) => (o.plate_id || 'plate_1') === activePlateId)
@@ -3825,7 +3825,7 @@ export function Viewport3D({
     if (maxAllowed <= 0) {
       setCloneLimitNotice(
         reason === 'complexity'
-          ? 'Límite máximo alcanzado: demasiados triángulos para laminar sin trabar la app (máx. 2.5M triángulos / 100 piezas).'
+          ? 'Límite máximo alcanzado: demasiados triángulos para laminar sin trabar la app (máx. 20M triángulos / 150 piezas).'
           : 'No caben más copias en esta cama por tamaño físico.',
       );
       return;
@@ -3840,7 +3840,7 @@ export function Viewport3D({
             : 'cama actual';
       setCloneLimitNotice(
         maxByTris < maxByBed
-          ? `Límite máximo seguro: ${maxAllowed} copias (máx. 2.5M triángulos / 100 piezas para laminar sin trabarse).`
+          ? `Límite máximo seguro: ${maxAllowed} copias (máx. 20M triángulos / 150 piezas para laminar sin trabarse).`
           : `Límite máximo por tamaño en ${bedLabel}: ${maxAllowed} copias.`,
       );
     } else {
@@ -4685,7 +4685,7 @@ export function Viewport3D({
                   </span>
                   <span className="text-slate-500">
                     {cloneCapacityInfo.reason === 'complexity'
-                      ? '2.5M triángulos máx.'
+                      ? '20M triángulos máx.'
                       : 'Por tamaño de cama'}
                   </span>
                 </div>
