@@ -2341,6 +2341,7 @@ def analyze_model_file(
     drop_to_bed: bool = True,
     instances: list[ModelInstanceTransform] | None = None,
     scene_objects: list[SceneObjectTransform] | None = None,
+    material: str = "pla",
 ) -> MeshAnalysisResponse:
     """Lee un `.stl` o `.3mf`, extrae partes multicolor, ensambla instancias y evalúa geometría."""
     is_3mf = model_path.suffix.lower() == ".3mf"
@@ -2705,6 +2706,7 @@ def analyze_model_file(
                     "MULTI_OBJECT_BATCH",
                     printer_id=printer.profile_id,
                     reason=f"Lote de {len(scene_objects_list)} piezas independientes en el plato",
+                    material=material,
                 )
             else:
                 raw_det = cls_info.get("detected_recipe")
@@ -2715,22 +2717,27 @@ def analyze_model_file(
                         has_front_relief=bool(cls_info.get("has_front_relief", False)),
                         reason=raw_det.reason,
                         confidence=raw_det.confidence,
+                        material=material,
+                        suggested_rotation=raw_det.suggested_rotation,
                     )
             analysis_res.available_recipes = get_available_recipes(
                 printer_id=printer.profile_id,
                 has_front_relief=bool(cls_info.get("has_front_relief", False)),
+                material=material,
             )
         except Exception:
-            analysis_res.detected_recipe = build_recipe_for_archetype("GENERAL", printer_id=printer.profile_id)
-            analysis_res.available_recipes = get_available_recipes(printer_id=printer.profile_id)
+            analysis_res.detected_recipe = build_recipe_for_archetype("GENERAL", printer_id=printer.profile_id, material=material)
+            analysis_res.available_recipes = get_available_recipes(printer_id=printer.profile_id, material=material)
     else:
         analysis_res.detected_recipe = build_recipe_for_archetype(
             "CHARACTER_OR_FACE" if is_multicolor else "GENERAL",
             printer_id=printer.profile_id,
+            material=material,
         )
         analysis_res.available_recipes = get_available_recipes(
             printer_id=printer.profile_id,
             has_front_relief=is_multicolor,
+            material=material,
         )
 
     return analysis_res
@@ -3709,6 +3716,7 @@ _ARCHETYPE_ORDER: tuple[str, ...] = (
     "LITHOPHANE",
     "PLANAR_OBJECT_OR_BOX",
     "CHARACTER_OR_FACE",
+    "CURVED_ORGANIC_SHELL",
     "MECHANICAL_OR_TUBULAR",
     "MULTI_OBJECT_BATCH",
     "GENERAL",
@@ -3721,6 +3729,7 @@ _ARCHETYPE_PRINTER_TUNING: dict[str, dict[str, Any]] = {
         "vase": {"outer_wall_speed": 40, "outer_wall_line_width": 0.55, "default_acceleration": 1000},
         "planar": {"outer_wall_speed": 50, "top_surface_speed": 40, "default_acceleration": 1200},
         "character": {"outer_wall_speed": 45, "outer_wall_acceleration": 800, "default_acceleration": 1200},
+        "curved_shell": {"outer_wall_speed_pla": 45, "outer_wall_speed_petg": 38, "outer_wall_acceleration": 800, "default_acceleration": 1200},
         "mechanical": {"outer_wall_speed": 45, "outer_wall_acceleration": 900, "xy_hole_compensation": 0.10},
         "batch": {"travel_speed": 180},
     },
@@ -3729,6 +3738,7 @@ _ARCHETYPE_PRINTER_TUNING: dict[str, dict[str, Any]] = {
         "vase": {"outer_wall_speed": 55, "outer_wall_line_width": 0.60, "default_acceleration": 2000},
         "planar": {"outer_wall_speed": 80, "top_surface_speed": 65, "default_acceleration": 2500},
         "character": {"outer_wall_speed": 65, "outer_wall_acceleration": 1500, "default_acceleration": 2500},
+        "curved_shell": {"outer_wall_speed_pla": 65, "outer_wall_speed_petg": 45, "outer_wall_acceleration": 1200, "default_acceleration": 2000},
         "mechanical": {"outer_wall_speed": 70, "outer_wall_acceleration": 1800, "xy_hole_compensation": 0.10},
         "batch": {"travel_speed": 250},
     },
@@ -3737,6 +3747,7 @@ _ARCHETYPE_PRINTER_TUNING: dict[str, dict[str, Any]] = {
         "vase": {"outer_wall_speed": 75, "outer_wall_line_width": 0.65, "default_acceleration": 3500},
         "planar": {"outer_wall_speed": 130, "top_surface_speed": 100, "default_acceleration": 5000},
         "character": {"outer_wall_speed": 95, "outer_wall_acceleration": 2500, "default_acceleration": 4500},
+        "curved_shell": {"outer_wall_speed_pla": 85, "outer_wall_speed_petg": 55, "outer_wall_acceleration": 2000, "default_acceleration": 3800},
         "mechanical": {"outer_wall_speed": 110, "outer_wall_acceleration": 3000, "xy_hole_compensation": 0.12},
         "batch": {"travel_speed": 350},
     },
@@ -3745,6 +3756,7 @@ _ARCHETYPE_PRINTER_TUNING: dict[str, dict[str, Any]] = {
         "vase": {"outer_wall_speed": 85, "outer_wall_line_width": 0.65, "default_acceleration": 4000},
         "planar": {"outer_wall_speed": 160, "top_surface_speed": 120, "default_acceleration": 6000},
         "character": {"outer_wall_speed": 120, "outer_wall_acceleration": 3000, "default_acceleration": 5000},
+        "curved_shell": {"outer_wall_speed_pla": 90, "outer_wall_speed_petg": 60, "outer_wall_acceleration": 2000, "default_acceleration": 4000},
         "mechanical": {"outer_wall_speed": 120, "outer_wall_acceleration": 3500, "xy_hole_compensation": 0.10},
         "batch": {"travel_speed": 500},
     },
@@ -3753,6 +3765,7 @@ _ARCHETYPE_PRINTER_TUNING: dict[str, dict[str, Any]] = {
         "vase": {"outer_wall_speed": 100, "outer_wall_line_width": 0.65, "default_acceleration": 5000},
         "planar": {"outer_wall_speed": 200, "top_surface_speed": 140, "default_acceleration": 8000},
         "character": {"outer_wall_speed": 140, "outer_wall_acceleration": 3500, "default_acceleration": 6500},
+        "curved_shell": {"outer_wall_speed_pla": 100, "outer_wall_speed_petg": 70, "outer_wall_acceleration": 2500, "default_acceleration": 4500},
         "mechanical": {"outer_wall_speed": 140, "outer_wall_acceleration": 4000, "xy_hole_compensation": 0.12},
         "batch": {"travel_speed": 500},
     },
@@ -3784,6 +3797,8 @@ def build_recipe_for_archetype(
     has_front_relief: bool = False,
     reason: str = "",
     confidence: float = 0.88,
+    material: str = "pla",
+    suggested_rotation: dict[str, float] | None = None,
 ) -> SuggestedRecipeInfo:
     """Construye la receta oficial de parámetros adaptada a la impresora activa."""
     from app.config import LITHOPHANE_MACHINE_PROFILES
@@ -3894,6 +3909,83 @@ def build_recipe_for_archetype(
             confidence=confidence,
             reason=reason or "Figura orgánica, busto o personaje multicolor.",
         )
+    if arch == "CURVED_ORGANIC_SHELL":
+        cs = pt["curved_shell"]
+        mat_low = (material or "pla").strip().lower()
+        is_petg = mat_low == "petg"
+        if is_petg:
+            ow_speed = int(cs["outer_wall_speed_petg"])
+            min_lh = 0.10
+            max_lh = 0.20
+            oh1, oh2, oh3, oh4 = 40, 25, 15, 10
+            fan_min, fan_max = 30, 45
+            oh_fan, br_fan = 95, 100
+            layer_time, min_spd = 12, 10
+            sup_z, sup_xy, sup_if_layers, sup_if_sp = 0.28, 0.65, 3, 0.40
+        else:
+            ow_speed = int(cs["outer_wall_speed_pla"])
+            min_lh = 0.08 if mat_low == "pla" else 0.12
+            max_lh = 0.20
+            oh1, oh2, oh3, oh4 = 55, 35, 20, 12
+            fan_min = 75 if mat_low == "pla" else 25
+            fan_max = 100 if mat_low == "pla" else 40
+            oh_fan = 100 if mat_low == "pla" else 60
+            br_fan = 100 if mat_low == "pla" else 60
+            layer_time, min_spd = 8, 12
+            sup_z = 0.20 if mat_low == "pla" else 0.24
+            sup_xy, sup_if_layers, sup_if_sp = 0.55, 3, 0.20
+
+        mat_label = mat_low.upper()
+        return SuggestedRecipeInfo(
+            archetype="CURVED_ORGANIC_SHELL",
+            label="Esfera / Carcasa Curva",
+            description=(
+                f"[{m_label} · {mat_label}] Capa adaptativa ({min_lh:.2f}–{max_lh:.2f} mm), "
+                f"voladizos progresivos ({oh1}/{oh2}/{oh3}/{oh4} mm/s), fan voladizos {oh_fan}%, "
+                f"cuna árbol solo en cama (28°) y brim 6 mm sin balsa."
+            ),
+            params={
+                "layer_height": 0.16,
+                "adaptive_layer_height": True,
+                "min_layer_height": min_lh,
+                "max_layer_height": max_lh,
+                "wall_generator": "arachne",
+                "detect_overhang_wall": True,
+                "wall_sequence": "inner-outer",
+                "seam_position": "back",
+                "outer_wall_speed": ow_speed,
+                "outer_wall_acceleration": int(cs["outer_wall_acceleration"]),
+                "default_acceleration": int(cs["default_acceleration"]),
+                "enable_overhang_speed": True,
+                "overhang_1_4_speed": oh1,
+                "overhang_2_4_speed": oh2,
+                "overhang_3_4_speed": oh3,
+                "overhang_4_4_speed": oh4,
+                "fan_min_speed": fan_min,
+                "fan_max_speed": fan_max,
+                "overhang_fan_speed": oh_fan,
+                "bridge_fan_speed": br_fan,
+                "slow_down_for_layer_cooling": True,
+                "slow_down_layer_time": layer_time,
+                "slow_down_min_speed": min_spd,
+                "enable_support": True,
+                "support_type": "tree(auto)",
+                "support_style": "organic",
+                "support_on_build_plate_only": True,
+                "dont_support_bridges": True,
+                "support_threshold_angle": 28,
+                "support_top_z_distance": sup_z,
+                "support_interface_top_layers": sup_if_layers,
+                "support_interface_spacing": sup_if_sp,
+                "support_object_xy_distance": sup_xy,
+                "brim_type": "outer_only",
+                "brim_width": 6,
+                "raft_layers": 0,
+            },
+            suggested_rotation=suggested_rotation,
+            confidence=confidence,
+            reason=reason or "Carcasa o esfera orgánica curva sin base plana dominante.",
+        )
     if arch == "MECHANICAL_OR_TUBULAR":
         mc = pt["mechanical"]
         return SuggestedRecipeInfo(
@@ -3942,16 +4034,57 @@ def get_available_recipes(
     *,
     printer_id: str | None = None,
     has_front_relief: bool = False,
+    material: str = "pla",
 ) -> list[SuggestedRecipeInfo]:
-    """Devuelve el catálogo completo de recetas adaptado a la impresora activa."""
+    """Devuelve el catálogo completo de recetas adaptado a la impresora y material activos."""
     return [
         build_recipe_for_archetype(
             arch,
             printer_id=printer_id,
             has_front_relief=has_front_relief,
+            material=material,
         )
         for arch in _ARCHETYPE_ORDER
     ]
+
+
+def _detect_concave_cavity_info(eval_mesh: trimesh.Trimesh) -> tuple[float, list[float] | None]:
+    """Detecta caras cóncavas internas (agujeros/sockets) y devuelve (% área, dirección promedio)."""
+    try:
+        normals = np.asarray(eval_mesh.face_normals, dtype=np.float64)
+        areas = np.asarray(eval_mesh.area_faces, dtype=np.float64)
+        centers = np.asarray(eval_mesh.triangles_center, dtype=np.float64)
+        total_area = float(areas.sum()) or 1.0
+        if len(centers) < 20:
+            return (0.0, None)
+
+        centroid = centers.mean(axis=0)
+        dirs = centers - centroid
+        norms = np.linalg.norm(dirs, axis=1, keepdims=True)
+        valid = norms[:, 0] > 1e-6
+        if not np.any(valid):
+            return (0.0, None)
+
+        dirs_n = np.zeros_like(dirs)
+        dirs_n[valid] = dirs[valid] / norms[valid]
+        inward_dot = np.sum(normals * dirs_n, axis=1)
+        inw_mask = valid & (inward_dot < -0.15)
+        concave_area_pct = float(areas[inw_mask].sum()) / total_area * 100.0
+        if concave_area_pct < 0.5:
+            return (round(concave_area_pct, 2), None)
+
+        w = areas[inw_mask]
+        avg_dir = (dirs_n[inw_mask] * w[:, None]).sum(axis=0)
+        dir_norm = float(np.linalg.norm(avg_dir))
+        if dir_norm < 1e-6:
+            return (round(concave_area_pct, 2), None)
+        unit = avg_dir / dir_norm
+        return (
+            round(concave_area_pct, 2),
+            [round(float(unit[0]), 4), round(float(unit[1]), 4), round(float(unit[2]), 4)],
+        )
+    except Exception:
+        return (0.0, None)
 
 
 def _classify_mesh_geometry(
@@ -4038,6 +4171,7 @@ def _classify_mesh_geometry(
             "personaje", "figura", "sheep", "oveja", "cat", "dog",
             "bunny", "dragon", "skull", "face", "rostro", "cara",
             "cuerpo", "body", "mando", "bebe", "baby",
+            "cabeza", "torso", "casco", "esfera", "huevo",
         )
         is_character_name = any(tok in model_path_stem.lower() for tok in char_keywords)
         x_sym = 1.0 - abs(normal_area_pct["+X"] - normal_area_pct["-X"]) / max(
@@ -4061,6 +4195,26 @@ def _classify_mesh_geometry(
                 and not is_cylindrical
             )
         )
+
+        hull_vol_ratio = 0.0
+        try:
+            hull_v = abs(float(eval_mesh.convex_hull.volume))
+            if hull_v > 1e-6:
+                hull_vol_ratio = abs(float(eval_mesh.volume)) / hull_v
+        except Exception:
+            hull_vol_ratio = 0.0
+
+        bottom_flat_area_mm2 = 0.0
+        try:
+            z_min_m = float(eval_mesh.vertices[:, 2].min()) * scale_factor
+            centers_z_m = eval_mesh.triangles_center[:, 2] * scale_factor
+            bot_mask_m = (centers_z_m <= z_min_m + 0.45) & (normals[:, 2] < -0.85)
+            bottom_flat_area_mm2 = float(areas[bot_mask_m].sum()) * (scale_factor ** 2)
+        except Exception:
+            bottom_flat_area_mm2 = 0.0
+
+        xy_proj_area = float(extents[0] * extents[1])
+        concave_area_pct, cavity_normal = _detect_concave_cavity_info(eval_mesh)
 
         aesthetic_face_normal: list[float] | None = None
         aesthetic_face_area_pct: float = 0.0
@@ -4136,7 +4290,18 @@ def _classify_mesh_geometry(
             and not is_vase
             and not is_litho
         )
+        is_curved_shell = (
+            not is_planar
+            and not is_cylindrical
+            and not is_vase
+            and not is_litho
+            and not is_batch
+            and normal_entropy >= 1.55
+            and hull_vol_ratio >= 0.78
+            and bottom_flat_area_mm2 < max(120.0, xy_proj_area * 0.05)
+        )
         has_front_relief = bool(is_multicolor or aesthetic_face_area_pct >= 10.0)
+        suggested_rot_cls: dict[str, float] | None = None
 
         if is_vase:
             category = "VASE_SPIRAL"
@@ -4166,6 +4331,48 @@ def _classify_mesh_geometry(
                     f"Carcasa o cuadro (par dominante {round(max_pair_pct * 100.0, 0):.0f}%)"
                 )
             aesthetic_badge = "Cara decorada hacia arriba (protected)" if aesthetic_face_normal else "Cara plana"
+        elif is_curved_shell:
+            category = "CURVED_ORGANIC_SHELL"
+            if cavity_normal is not None:
+                aesthetic_face_normal = cavity_normal
+                aesthetic_face_area_pct = max(aesthetic_face_area_pct, round(concave_area_pct, 1))
+            elif aesthetic_face_normal is None:
+                hero_fb = _detect_hero_face_normal(eval_mesh, extracted_parts, is_3mf)
+                if hero_fb is not None:
+                    aesthetic_face_normal = hero_fb
+                    aesthetic_face_area_pct = max(aesthetic_face_area_pct, 25.0)
+
+            cav_ref = np.array(aesthetic_face_normal, dtype=np.float64) if aesthetic_face_normal is not None else None
+            rot_cands = [
+                (0.0, 0.0, 0.0, np.eye(3)),
+                (-90.0, 0.0, 0.0, _rot_x_mat(-90.0)),
+                (90.0, 0.0, 0.0, _rot_x_mat(90.0)),
+                (0.0, -90.0, 0.0, _rot_y_mat(-90.0)),
+                (0.0, 90.0, 0.0, _rot_y_mat(90.0)),
+                (-45.0, 0.0, 0.0, _rot_x_mat(-45.0)),
+            ]
+            best_cand_key: tuple[int, float, float] | None = None
+            verts_scaled = np.asarray(eval_mesh.vertices, dtype=np.float64) * scale_factor
+            centers_scaled = np.asarray(eval_mesh.triangles_center, dtype=np.float64) * scale_factor
+            for rx_c, ry_c, rz_c, r_c in rot_cands:
+                rot_cz_c = centers_scaled @ r_c[2, :].T
+                rot_n_c = normals @ r_c.T
+                z_min_c = float((verts_scaled @ r_c[2, :].T).min())
+                contact_c = float(areas[(rot_cz_c - z_min_c <= 0.4) & (rot_n_c[:, 2] < -0.5)].sum()) * (scale_factor ** 2)
+                cav_up = 1 if (cav_ref is not None and float((r_c @ cav_ref)[2]) >= 0.5) else 0
+                if cav_ref is not None and float((r_c @ cav_ref)[2]) < -0.1:
+                    continue
+                cand_key = (cav_up, contact_c, -float((verts_scaled @ r_c[2, :].T).max() - z_min_c))
+                if best_cand_key is None or cand_key > best_cand_key:
+                    best_cand_key = cand_key
+                    suggested_rot_cls = {"rot_x": rx_c, "rot_y": ry_c, "rot_z": rz_c}
+
+            semantic_summary = (
+                f"Esfera o carcasa curva ({round(float(extents[0]), 1)}×{round(float(extents[1]), 1)}×{round(float(extents[2]), 1)} mm"
+                + (f", cavidades={concave_area_pct:.1f}%" if concave_area_pct >= 0.5 else "")
+                + ")"
+            )
+            aesthetic_badge = "Cavidades protegidas (+Z) · Cuna curva (protected)"
         elif is_character:
             category = "CHARACTER_OR_FACE"
             semantic_summary = (
@@ -4185,6 +4392,7 @@ def _classify_mesh_geometry(
             category,
             has_front_relief=has_front_relief,
             reason=semantic_summary,
+            suggested_rotation=suggested_rot_cls,
         )
 
         return {
@@ -4192,6 +4400,8 @@ def _classify_mesh_geometry(
             "aesthetic_face_normal": aesthetic_face_normal,
             "aesthetic_face_area_pct": aesthetic_face_area_pct,
             "back_face_normal": back_face_normal,
+            "cavity_normal": cavity_normal,
+            "concave_area_pct": concave_area_pct,
             "semantic_summary": semantic_summary,
             "aesthetic_badge": aesthetic_badge,
             "has_front_relief": has_front_relief,
@@ -4310,10 +4520,13 @@ def evaluate_orientation_candidates(
         is_multicolor
         or any(
             tok in model_path.stem.lower()
-            for tok in ("robot", "char", "fig", "head", "bust", "mini", "toy", "personaje", "figura", "sheep", "oveja")
+            for tok in (
+                "robot", "char", "fig", "head", "bust", "mini", "toy",
+                "personaje", "figura", "sheep", "oveja",
+                "cabeza", "torso", "casco", "esfera", "huevo",
+            )
         )
     )
-    hero_face_detected = bool(hero_vec_np is not None and is_character_like)
 
     # scale_factor debe estar definido ANTES de _classify_mesh_geometry y _eval_r_mat
     scale_factor = max(0.05, scale_percent / 100.0)
@@ -4323,15 +4536,30 @@ def evaluate_orientation_candidates(
         eval_mesh, extracted, is_3mf, is_multicolor, model_path.stem, scale_factor
     )
     object_category = geom_class["category"]
+    hero_face_detected = bool(
+        hero_vec_np is not None
+        and (is_character_like or object_category in ("CHARACTER_OR_FACE", "CURVED_ORGANIC_SHELL"))
+    )
     aesthetic_face_normal_raw = geom_class["aesthetic_face_normal"]
     aesthetic_face_np = (
         np.array(aesthetic_face_normal_raw, dtype=np.float64)
         if aesthetic_face_normal_raw is not None
         else None
     )
+    cavity_normal_raw = geom_class.get("cavity_normal")
+    cavity_vec_np = (
+        np.array(cavity_normal_raw, dtype=np.float64)
+        if cavity_normal_raw is not None
+        else None
+    )
     # Para CHARACTER_OR_FACE: usar hero_vec_np como aesthetic si disponible
     if object_category == "CHARACTER_OR_FACE" and hero_vec_np is not None:
         aesthetic_face_np = hero_vec_np
+    elif object_category == "CURVED_ORGANIC_SHELL":
+        if cavity_vec_np is not None:
+            aesthetic_face_np = cavity_vec_np
+        elif hero_vec_np is not None and aesthetic_face_np is None:
+            aesthetic_face_np = hero_vec_np
     # Umbral: voladizo sobre cara estética = soporte que daña la pieza
     _AESTHETIC_OH_COS = math.cos(math.radians(45.0))
 
@@ -4420,9 +4648,13 @@ def evaluate_orientation_candidates(
             else:
                 base_contact_area_mm2 = 1.0
 
+        is_fixed_bed = printer.kinematics in ("delta", "corexy")
         stability_warning: str | None = None
         if base_contact_area_mm2 < 120.0:
-            stability_warning = "Base muy pequeña · Requiere Brim/Balsa y Soportes"
+            if is_fixed_bed and base_contact_area_mm2 >= 20.0:
+                stability_warning = "Base estrecha · Usar Brim 8 mm"
+            else:
+                stability_warning = "Base muy pequeña · Requiere Brim/Balsa y Soportes"
 
         purge_weight = 0.55 if is_multicolor else 0.0
         hero_elev_deg: float | None = None
@@ -4474,6 +4706,22 @@ def evaluate_orientation_candidates(
             if object_category == "CHARACTER_OR_FACE" and aes_z < -0.1:
                 hero_penalty = max(hero_penalty, 9.0)
                 aesthetic_status = "exposed"
+
+        if object_category == "CURVED_ORGANIC_SHELL":
+            cav_target = cavity_vec_np if cavity_vec_np is not None else aesthetic_face_np
+            if cav_target is not None:
+                cav_z = float((r_mat @ cav_target)[2])
+                if cav_z < -0.1:
+                    hero_penalty = max(hero_penalty, 10.0)
+                    aesthetic_status = "exposed"
+                elif cav_z > 0.85:
+                    # Cara curva casi horizontal mirando arriba -> efecto escalera en frente/ojos
+                    hero_penalty = max(hero_penalty, 1.45)
+                    aesthetic_status = "protected"
+                else:
+                    # Cara vertical/inclinada: mínimo contacto de soporte y sin escalones frontales
+                    hero_penalty = min(hero_penalty, 0.85)
+                    aesthetic_status = "protected"
 
         # Zonas de contacto y separación máxima (span_mm) en z <= min_z + 0.6 mm
         touch_xy = rot_hull[rot_hull[:, 2] <= float(p_min[2]) + 0.6][:, :2]
@@ -4655,18 +4903,32 @@ def evaluate_orientation_candidates(
         },
     ]
 
-    def _rank_score(o: dict[str, Any]) -> tuple[int, int, float]:
+    is_fixed_bed_rank = printer.kinematics in ("delta", "corexy")
+
+    def _rank_score(o: dict[str, Any]) -> tuple[int, int, int, float]:
         ev = o["ev"]
         fits_pen = 0 if ev["fits_bed"] else 1
-        stab_pen = 1 if ev.get("stability_warning") else 0
-        base_score = (
-            ev["est_time_proxy"]
-            * (1.0 + ev["overhang_ratio_pct"] / 120.0)
+        exposed_pen = 1 if ev.get("aesthetic_status") == "exposed" else 0
+        contact_area = float(ev.get("contact_area_mm2", 0.0))
+        extreme_instab_pen = 1 if contact_area < 12.0 else 0
+
+        if contact_area >= 120.0:
+            stab_factor = 1.0
+        elif is_fixed_bed_rank:
+            stab_factor = 1.08
+        elif float(ev.get("dz", 0.0)) > 70.0:
+            stab_factor = 1.45
+        else:
+            stab_factor = 1.20
+
+        time_tiebreaker = 1.0 + 0.08 * (float(ev["est_time_proxy"]) / max(orig_time, 1e-6))
+        aesthetic_score = (
+            (float(ev["overhang_ratio_pct"]) + 2.5)
             * float(ev.get("hero_face_penalty", 1.0))
+            * stab_factor
+            * time_tiebreaker
         )
-        if is_vertical_figure and o["id"] == "back_down" and fits_pen == 0 and stab_pen == 0:
-            base_score *= 0.85
-        return (fits_pen, stab_pen, base_score)
+        return (fits_pen, exposed_pen, extreme_instab_pen, aesthetic_score)
 
     best_opt = min(raw_options, key=_rank_score)
     recommended_id = best_opt["id"]

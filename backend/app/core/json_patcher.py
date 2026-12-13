@@ -925,10 +925,10 @@ def patch_profiles_for_job(
         if request.lithophane_mode:
             filament_data["fan_min_speed"] = ["85"]
             filament_data["fan_max_speed"] = ["100"]
-        elif profile_id == "flsun_v400" and filament_key == "petg_master":
-            # En V400 con PETG limitar ventilador de capa a 15-35% para garantizar fusión
-            filament_data["fan_min_speed"] = ["15"]
-            filament_data["fan_max_speed"] = ["35"]
+        elif profile_id in ("flsun_v400", "flsun_t1_pro") and filament_key == "petg_master":
+            # En V400/T1 Pro con PETG limitar ventilador de capa para garantizar fusión y evitar curling
+            filament_data["fan_min_speed"] = ["15"] if profile_id == "flsun_v400" else ["30"]
+            filament_data["fan_max_speed"] = ["35"] if profile_id == "flsun_v400" else ["45"]
         _apply_bed_temps(filament_data, request.bed_temp)
 
         volumetric_limit = (
@@ -1178,8 +1178,40 @@ def patch_profiles_for_job(
 
     recipe_ov = getattr(request, "recipe_overrides", None) or {}
     if isinstance(recipe_ov, dict) and recipe_ov:
+        _FILAMENT_RECIPE_KEYS = {
+            "fan_min_speed",
+            "fan_max_speed",
+            "overhang_fan_speed",
+            "bridge_fan_speed",
+            "slow_down_for_layer_cooling",
+            "slow_down_layer_time",
+            "slow_down_min_speed",
+        }
+        _MACHINE_RECIPE_KEYS = {
+            "adaptive_layer_height",
+            "min_layer_height",
+            "max_layer_height",
+        }
+        fil_recipe_updates: dict[str, str] = {}
         for rk, rv in recipe_ov.items():
             if rv is None:
+                continue
+            if rk in _FILAMENT_RECIPE_KEYS:
+                fil_recipe_updates[rk] = ("1" if rv else "0") if isinstance(rv, bool) else str(rv)
+                if rk == "bridge_fan_speed":
+                    process_data["bridge_fan_speed"] = fil_recipe_updates[rk]
+                continue
+            if rk in _MACHINE_RECIPE_KEYS:
+                if rk == "adaptive_layer_height":
+                    val_str = "1" if (isinstance(rv, bool) and rv) or str(rv).lower() in ("1", "true") else "0"
+                    machine_data["adaptive_layer_height"] = val_str
+                    process_data["adaptive_layer_height"] = val_str
+                else:
+                    val_str = str(rv)
+                    if isinstance(machine_data.get(rk), list) and machine_data[rk]:
+                        machine_data[rk] = [val_str for _ in machine_data[rk]]
+                    else:
+                        machine_data[rk] = [val_str] * slots
                 continue
             if rk == "sparse_infill_density":
                 process_data["sparse_infill_density"] = f"{int(float(rv))}%"
@@ -1189,6 +1221,19 @@ def patch_profiles_for_job(
                 process_data[rk] = "1" if rv else "0"
             else:
                 process_data[rk] = str(rv)
+        if fil_recipe_updates and filament_jsons:
+            seen_fpaths: set[Path] = set()
+            for f_path in filament_jsons:
+                if f_path in seen_fpaths:
+                    continue
+                seen_fpaths.add(f_path)
+                try:
+                    f_data = _load_json(f_path)
+                    for fk, fv in fil_recipe_updates.items():
+                        f_data[fk] = [fv]
+                    _save_json(f_path, f_data)
+                except Exception:
+                    pass
         if str(process_data.get("spiral_mode", "0")) == "1":
             process_data["enable_prime_tower"] = "0"
 
@@ -1223,6 +1268,18 @@ def patch_profiles_for_job(
         process_data["line_width"] = f"{thick_lw:.2f}"
         process_data["outer_wall_line_width"] = f"{thick_lw:.2f}"
         process_data["inner_wall_line_width"] = f"{thick_lw + 0.02:.2f}"
+
+    if isinstance(recipe_ov, dict):
+        if recipe_ov.get("default_acceleration") is not None:
+            try:
+                default_accel = min(default_accel, int(round(float(recipe_ov["default_acceleration"]))))
+            except (TypeError, ValueError):
+                pass
+        if recipe_ov.get("outer_wall_acceleration") is not None:
+            try:
+                outer_accel = min(outer_accel, int(round(float(recipe_ov["outer_wall_acceleration"]))))
+            except (TypeError, ValueError):
+                pass
 
     process_data["default_acceleration"] = str(default_accel)
     process_data["outer_wall_acceleration"] = str(outer_accel)

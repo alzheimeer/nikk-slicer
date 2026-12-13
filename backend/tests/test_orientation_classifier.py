@@ -160,5 +160,72 @@ class TestEvaluateOrientationCandidates:
             assert "aesthetic_status" in opt, f"Falta aesthetic_status en {opt.get('id')}"
 
 
+class TestCurvedOrganicShell:
+    """Pruebas del arquetipo CURVED_ORGANIC_SHELL, cavidades y ruteo de receta PETG."""
+
+    @pytest.fixture(scope="class")
+    def printer(self):
+        return get_printer_config("flsun_t1_pro")
+
+    def test_synthetic_ellipsoid_classified_as_curved_shell(self):
+        s = trimesh.creation.icosphere(subdivisions=3, radius=30.0)
+        s.apply_scale([1.3, 0.85, 0.72])
+        res = _classify_mesh_geometry(s, [], False, False, "organic_head", scale_factor=1.0)
+        assert res["category"] == "CURVED_ORGANIC_SHELL", f"Got {res['category']}"
+
+    def test_01_cabeza_naranja_orientation_and_archetype(self, printer):
+        sample_3mf = Path("/Volumes/Mao/Archivos_3D/MaoSlicer/modelosTest/igy/01_cabeza_naranja.3mf")
+        if not sample_3mf.exists():
+            pytest.skip("Modelo de prueba 01_cabeza_naranja.3mf no disponible en disco")
+        result = evaluate_orientation_candidates(sample_3mf, printer, "test_cabeza", scale_percent=100.0)
+        assert result["object_category"] == "CURVED_ORGANIC_SHELL"
+        assert result["recommended_id"] == "side_profile"
+        rec = next(o for o in result["options"] if o["is_recommended"])
+        assert rec["rotation"]["ry"] in (-90.0, 90.0)
+        assert rec["aesthetic_status"] == "protected"
+        assert rec["overhang_ratio_pct"] < 10.0
+
+    def test_curved_shell_petg_recipe_and_patcher_routing(self, tmp_path):
+        import json
+        from backend.app.core.mesh_analyzer import build_recipe_for_archetype
+        from backend.app.core.json_patcher import patch_profiles_for_job
+        from backend.app.models.schemas import SliceRequest
+
+        recipe = build_recipe_for_archetype("CURVED_ORGANIC_SHELL", printer_id="flsun_t1_pro", material="petg")
+        assert recipe.archetype == "CURVED_ORGANIC_SHELL"
+        assert recipe.params["overhang_fan_speed"] == 95
+        assert recipe.params["support_threshold_angle"] == 28
+        assert recipe.params["raft_layers"] == 0
+
+        req = SliceRequest(
+            printer_id="flsun_t1_pro",
+            material="petg",
+            nozzle_temp=245,
+            bed_temp=80,
+            nozzle_diameter=0.4,
+            supports=True,
+            support_type="tree(auto)",
+            adhesion_type="brim",
+            recipe_overrides=recipe.params,
+        )
+        patched = patch_profiles_for_job(req, tmp_path / "job_curved_petg")
+        proc = json.loads(patched.process_json.read_text(encoding="utf-8"))
+        mach = json.loads(patched.machine_json.read_text(encoding="utf-8"))
+        fil = json.loads(patched.filament_json.read_text(encoding="utf-8"))
+
+        assert fil["overhang_fan_speed"] == ["95"]
+        assert fil["fan_min_speed"] == ["30"]
+        assert fil["fan_max_speed"] == ["45"]
+        assert fil["slow_down_layer_time"] == ["12"]
+        assert mach["adaptive_layer_height"] == "1"
+        assert mach["min_layer_height"][0] == "0.1" or mach["min_layer_height"][0] == "0.10"
+        assert proc["adaptive_layer_height"] == "1"
+        assert proc["support_threshold_angle"] == "28"
+        assert proc["overhang_1_4_speed"] == "40"
+        assert proc["overhang_4_4_speed"] == "10"
+        assert int(proc["outer_wall_acceleration"]) <= 2500
+        assert int(proc["default_acceleration"]) <= 4500
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

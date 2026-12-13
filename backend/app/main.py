@@ -560,6 +560,7 @@ def analyze_mesh_endpoint(
     scene_objects_json: str | None = Form(None),
     active_plate_id: str | None = Form(None),
     plates_json: str | None = Form(None),
+    material: str = Form("pla"),
     file: UploadFile | None = File(None),
 ) -> MeshAnalysisResponse:
     """Guarda/reutiliza la malla (.stl/.3mf) en caché, aplica transformaciones CAD y analiza volumen."""
@@ -668,6 +669,7 @@ def analyze_mesh_endpoint(
             drop_to_bed=drop_to_bed,
             instances=parsed_instances,
             scene_objects=parsed_scene_objects or None,
+            material=material,
         )
     except ValueError as exc:
         if file is not None:
@@ -859,12 +861,17 @@ async def export_selection_endpoint(req: ExportSelectionRequest) -> FileResponse
 async def get_recipes_for_printer_endpoint(
     printer_id: PrinterId,
     has_front_relief: bool = False,
+    material: str = "pla",
 ) -> list[SuggestedRecipeInfo]:
-    """Devuelve las recetas de arquetipo calibradas para la impresora seleccionada."""
+    """Devuelve las recetas de arquetipo calibradas para la impresora y material seleccionados."""
     printer = _resolve_printer_or_400(printer_id)
     from app.core.mesh_analyzer import get_available_recipes
 
-    return get_available_recipes(printer_id=printer.profile_id, has_front_relief=has_front_relief)
+    return get_available_recipes(
+        printer_id=printer.profile_id,
+        has_front_relief=has_front_relief,
+        material=material,
+    )
 
 
 @app.post("/api/models/split-objects", response_model=SplitObjectsResponse)
@@ -1242,10 +1249,11 @@ def _filter_and_normalize_active_plate(req: SliceRequest, printer: PrinterConfig
                     "spiral_mode": prof.spiral_mode,
                     "archetype": prof.archetype,
                     "manual_overrides": list(prof.manual_overrides or []),
-                    "recipe_overrides": dict(prof.recipe_overrides or {}),
                     "auto_leveling": prof.auto_leveling,
                     "enable_timelapse": prof.enable_timelapse,
                 }
+                if prof.recipe_overrides:
+                    prof_updates["recipe_overrides"] = dict(prof.recipe_overrides)
                 if prof.layer_height is not None:
                     prof_updates["layer_height_override"] = prof.layer_height
                 if prof.infill_density is not None:
@@ -2068,6 +2076,8 @@ async def slice_endpoint(
     scene_objects_json: str | None = Form(None),
     quality_overrides_json: str | None = Form(None),
     profile_overrides_json: str | None = Form(None),
+    recipe_overrides_json: str | None = Form(None),
+    archetype: str | None = Form(None),
     support_blockers_json: str | None = Form(None),
     file: UploadFile | None = File(None),
 ) -> SliceResponse:
@@ -2145,6 +2155,17 @@ async def slice_endpoint(
         except Exception as exc:
             raise HTTPException(
                 status_code=400, detail=f"profile_overrides_json inválido: {exc}"
+            ) from exc
+
+    parsed_recipe_overrides: dict[str, Any] = {}
+    if recipe_overrides_json:
+        try:
+            raw_ro = json.loads(recipe_overrides_json)
+            if isinstance(raw_ro, dict):
+                parsed_recipe_overrides = raw_ro
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400, detail=f"recipe_overrides_json inválido: {exc}"
             ) from exc
 
     parsed_support_blockers: list[Any] = []
@@ -2237,6 +2258,8 @@ async def slice_endpoint(
             part_extruder_map=parsed_part_map,
             quality_overrides=parsed_quality_overrides,
             profile_overrides=parsed_profile_overrides,
+            recipe_overrides=parsed_recipe_overrides,
+            archetype=archetype or "GENERAL",
             support_blockers=parsed_support_blockers,
         )
     except ValidationError as exc:

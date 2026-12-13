@@ -151,16 +151,26 @@ interface LastSessionData {
   mesh_id: string;
   file_name: string;
   printer_id?: PrinterId;
+  material?: MaterialType;
   transform?: ModelTransform;
   part_extruder_map?: Record<string, number>;
   z_color_ranges?: ZColorRange[];
   supports?: boolean;
   support_type?: SupportType;
+  support_style?: string;
   support_on_build_plate_only?: boolean;
   support_z_distance?: number;
   support_xy_distance?: number;
   adhesion_type?: AdhesionType;
   brim_width_mm?: number;
+  layer_height_override?: number | null;
+  outer_wall_speed_override?: number | null;
+  infill_density_override?: number | null;
+  spiral_mode?: boolean;
+  print_sequence?: 'by layer' | 'by object';
+  archetype?: ModelArchetypeId;
+  recipe_overrides?: Record<string, unknown>;
+  manual_overrides?: string[];
   scene_objects?: SceneObjectTransform[];
   selected_object_ids?: string[];
   plates?: PlateItem[];
@@ -898,16 +908,26 @@ export function App() {
           mesh_id: meshId,
           file_name: stlFile.name,
           printer_id: selectedPrinterId,
+          material,
           transform,
           part_extruder_map: partExtruderMap,
           z_color_ranges: zColorRanges,
           supports,
           support_type: supportType,
+          support_style: supportStyle,
           support_on_build_plate_only: supportOnBuildPlateOnly,
           support_z_distance: supportZDistance,
           support_xy_distance: supportXyDistance,
           adhesion_type: adhesionType,
           brim_width_mm: brimWidthMm,
+          layer_height_override: layerHeightOverride,
+          outer_wall_speed_override: outerWallSpeedOverride,
+          infill_density_override: infillDensityOverride,
+          spiral_mode: spiralMode,
+          print_sequence: printSequence,
+          archetype: activeArchetype,
+          recipe_overrides: recipeOverrides,
+          manual_overrides: manualOverrides,
           scene_objects: sceneObjects,
           selected_object_ids: selectedObjectIds,
           plates,
@@ -924,16 +944,26 @@ export function App() {
     meshId,
     stlFile,
     selectedPrinterId,
+    material,
     transform,
     partExtruderMap,
     zColorRanges,
     supports,
     supportType,
+    supportStyle,
     supportOnBuildPlateOnly,
     supportZDistance,
     supportXyDistance,
     adhesionType,
     brimWidthMm,
+    layerHeightOverride,
+    outerWallSpeedOverride,
+    infillDensityOverride,
+    spiralMode,
+    printSequence,
+    activeArchetype,
+    recipeOverrides,
+    manualOverrides,
     sceneObjects,
     selectedObjectIds,
     plates,
@@ -1091,6 +1121,7 @@ export function App() {
           sceneObjects: effSceneObjs.length > 0 ? effSceneObjs : undefined,
           activePlateId: effActivePlateId,
           plates: effPlates,
+          material,
         });
       } catch (cachedErr) {
         if (options.cachedMeshId && stlFile) {
@@ -1101,6 +1132,7 @@ export function App() {
             sceneObjects: effSceneObjs.length > 0 ? effSceneObjs : undefined,
             activePlateId: effActivePlateId,
             plates: effPlates,
+            material,
           });
         } else {
           throw cachedErr;
@@ -1360,6 +1392,227 @@ export function App() {
     setOrientationsError(null);
   };
 
+  const reevaluateSettingsForOrientation = useCallback(
+    async (
+      opt: OrientationOption,
+      targetObjectId?: string | null,
+      options?: {
+        meshIdOverride?: string | null;
+        recipeOverride?: SuggestedRecipeInfo | null;
+        signal?: AbortSignal;
+      },
+    ) => {
+      const effMeshId = options?.meshIdOverride ?? meshId;
+      if (!effMeshId) return;
+
+      let localController: AbortController | null = null;
+      let localTimer: number | null = null;
+      let effSignal = options?.signal;
+      if (!effSignal) {
+        if (supportsAIAbortRef.current) {
+          supportsAIAbortRef.current.abort();
+        }
+        localController = new AbortController();
+        supportsAIAbortRef.current = localController;
+        effSignal = localController.signal;
+        localTimer = window.setTimeout(() => {
+          localController?.abort(new DOMException('Timeout', 'TimeoutError'));
+        }, 12000);
+      }
+
+      try {
+        const nextTransform =
+          sceneObjects.length === 0
+            ? applyRotationToTransform(
+                transform,
+                opt.rotation.rx,
+                opt.rotation.ry,
+                opt.rotation.rz,
+              )
+            : transform;
+
+        let nextSceneObjects: SceneObjectTransform[] | undefined;
+        if (sceneObjects.length > 0) {
+          if (targetObjectId) {
+            nextSceneObjects = sceneObjects.map((obj) =>
+              obj.object_id === targetObjectId
+                ? {
+                    ...obj,
+                    rot_x: opt.rotation.rx,
+                    rot_y: opt.rotation.ry,
+                    rot_z: opt.rotation.rz,
+                    offset_z: 0,
+                    drop_to_bed: true,
+                  }
+                : obj,
+            );
+          } else {
+            const perObj = opt.per_object_rotations;
+            nextSceneObjects = sceneObjects.map((obj) => {
+              const r = perObj?.[obj.object_id] ?? opt.rotation;
+              return {
+                ...obj,
+                rot_x: r.rx,
+                rot_y: r.ry,
+                rot_z: r.rz,
+                offset_z: 0,
+                drop_to_bed: true,
+              };
+            });
+          }
+        }
+
+        const supRes = await analyzeSupportsAI(
+          {
+            printer_id: selectedPrinterId,
+            material,
+            mesh_id: effMeshId,
+            lang: lang === 'en' ? 'en' : 'es',
+            scale_percent: nextTransform.scalePercent,
+            scale_x: nextTransform.scaleX ?? null,
+            scale_y: nextTransform.scaleY ?? null,
+            scale_z: nextTransform.scaleZ ?? null,
+            rot_x: nextTransform.rotX,
+            rot_y: nextTransform.rotY,
+            rot_z: nextTransform.rotZ,
+            offset_x: nextTransform.offsetX,
+            offset_y: nextTransform.offsetY,
+            offset_z: nextTransform.offsetZ,
+            drop_to_bed: nextTransform.dropToBed,
+            scene_objects: nextSceneObjects,
+            instances:
+              !nextSceneObjects && nextTransform.instances?.length
+                ? nextTransform.instances
+                : undefined,
+          },
+          effSignal,
+        );
+        if (effSignal.aborted) return;
+
+        const activeArch =
+          options?.recipeOverride?.archetype ?? activeArchetypeRef.current;
+        const activeRecipeObj =
+          options?.recipeOverride ??
+          availableRecipes.find((r) => r.archetype === activeArch) ??
+          null;
+
+        const pieces = supRes.pieces || [];
+        const allNone =
+          pieces.length > 0 && pieces.every((p) => p.recommended_type === 'none');
+        const finalSupports = !(allNone && opt.overhang_ratio_pct <= 2.5);
+
+        let finalSupportType: SupportType = supportType;
+        let finalSupportStyle: string = supportStyle;
+        if (
+          activeArch === 'CURVED_ORGANIC_SHELL' ||
+          activeArch === 'CHARACTER_OR_FACE'
+        ) {
+          finalSupportType = 'tree(auto)';
+          finalSupportStyle = 'organic';
+          setSupportOnBuildPlateOnly(true);
+        } else {
+          finalSupportType =
+            supRes.overall_recommended_type === 'normal(auto)'
+              ? 'normal(auto)'
+              : 'tree(auto)';
+          const recStyle = pieces[0]?.recommended_style;
+          if (recStyle && recStyle !== 'default') {
+            finalSupportStyle = recStyle;
+          } else {
+            finalSupportStyle =
+              finalSupportType === 'normal(auto)' ? 'snug' : 'organic';
+          }
+        }
+
+        setSupports(finalSupports);
+        setSupportType(finalSupportType);
+        setSupportStyle(finalSupportStyle as typeof supportStyle);
+
+        const recipeParams = activeRecipeObj?.params || {};
+        const primarySup = pieces[0]?.suggested_settings;
+        if (
+          typeof recipeParams.support_top_z_distance !== 'number' &&
+          typeof primarySup?.support_top_z_distance === 'number'
+        ) {
+          setSupportZDistance(primarySup.support_top_z_distance);
+        }
+        if (
+          typeof recipeParams.support_object_xy_distance !== 'number' &&
+          typeof primarySup?.support_object_xy_distance === 'number'
+        ) {
+          setSupportXyDistance(primarySup.support_object_xy_distance);
+        }
+
+        const requiresBrim =
+          pieces.some((p) => p.suggested_settings?.requires_brim) ||
+          Boolean(opt.stability_warning);
+        const contactArea = opt.contact_area_mm2;
+        let finalAdhesion: AdhesionType = 'none';
+        let finalBrimWidth = 6;
+
+        if (activeArch === 'CURVED_ORGANIC_SHELL') {
+          if (contactArea < 250 || requiresBrim) {
+            finalAdhesion = 'brim';
+            finalBrimWidth = contactArea < 120 ? 8 : 6;
+          }
+        } else if (contactArea >= 350 && !requiresBrim) {
+          finalAdhesion = 'none';
+        } else if (
+          contactArea < 60 &&
+          opt.z_height_mm > 65 &&
+          activeArch !== 'CHARACTER_OR_FACE'
+        ) {
+          finalAdhesion = 'raft';
+        } else {
+          finalAdhesion = 'brim';
+          finalBrimWidth = contactArea < 120 ? 8 : 6;
+        }
+
+        setAdhesionType(finalAdhesion);
+        setBrimWidthMm(finalBrimWidth);
+        aiAuditSeqRef.current += 1;
+
+        setRecipeOverrides((prev) => ({
+          ...prev,
+          ...(activeRecipeObj && activeArch !== 'GENERAL' ? activeRecipeObj.params : {}),
+          enable_support: finalSupports,
+          support_type: finalSupportType,
+          support_style: finalSupportStyle,
+          brim_type: finalAdhesion === 'brim' ? 'outer_only' : 'no_brim',
+          brim_width: finalBrimWidth,
+          raft_layers: finalAdhesion === 'raft' ? 2 : 0,
+        }));
+
+        const supLabel = finalSupports ? `Soportes ${finalSupportType}` : 'Sin soportes';
+        const adhLabel =
+          finalAdhesion === 'brim'
+            ? `Brim ${finalBrimWidth} mm`
+            : finalAdhesion === 'raft'
+              ? 'Balsa (Raft)'
+              : 'Sin adherencia';
+        setAutoOrientMsg(`${opt.title} · ${supLabel} · ${adhLabel}`);
+      } catch {
+        /* silencioso si fue abortado o timeout */
+      } finally {
+        if (localTimer !== null) window.clearTimeout(localTimer);
+        if (localController && supportsAIAbortRef.current === localController) {
+          supportsAIAbortRef.current = null;
+        }
+      }
+    },
+    [
+      meshId,
+      sceneObjects,
+      transform,
+      selectedPrinterId,
+      material,
+      lang,
+      availableRecipes,
+      supportType,
+      supportStyle,
+    ],
+  );
+
   const handleAutoOrient = async () => {
     if (!meshId && !stlFile) return;
     orientationsUserCancelledRef.current = false;
@@ -1433,6 +1686,9 @@ export function App() {
         setSelectedOrientationId(rec.id);
         applyOrientationToScene(rec, res.target_object_id);
         setAutoOrientMsg(`${rec.title}: ${rec.explanation}`);
+        void reevaluateSettingsForOrientation(rec, res.target_object_id, {
+          meshIdOverride: res.mesh_id,
+        });
       }
     } finally {
       orientationsAbortRef.current = null;
@@ -1444,6 +1700,7 @@ export function App() {
     setSelectedOrientationId(opt.id);
     setAutoOrientMsg(`${opt.title}: ${opt.explanation}`);
     applyOrientationToScene(opt, orientationsData?.target_object_id);
+    void reevaluateSettingsForOrientation(opt, orientationsData?.target_object_id);
   };
 
   const handleAnalyzeSupportsAI = async () => {
@@ -1656,6 +1913,7 @@ export function App() {
 
   const applyArchetypeRecipeToActivePlate = useCallback(
     (recipe: SuggestedRecipeInfo, options?: { applyRotation?: boolean }) => {
+      aiAuditSeqRef.current += 1;
       setActiveArchetype(recipe.archetype);
       const params = recipe.params || {};
       if (recipe.archetype === 'GENERAL') {
@@ -1681,14 +1939,25 @@ export function App() {
       if (params.support_type === 'tree(auto)' || params.support_type === 'normal(auto)') {
         setSupportType(params.support_type);
       }
+      if (typeof params.support_style === 'string' && params.support_style) {
+        setSupportStyle(params.support_style as typeof supportStyle);
+      }
       if (typeof params.support_on_build_plate_only === 'boolean') {
         setSupportOnBuildPlateOnly(params.support_on_build_plate_only);
       }
-      if (params.brim_type === 'outer_only' || params.brim_type === 'brim_only') {
+      if (params.brim_type === 'no_brim' && params.raft_layers === 0) {
+        setAdhesionType('none');
+      } else if (params.brim_type === 'outer_only' || params.brim_type === 'brim_only') {
         setAdhesionType('brim');
       }
       if (typeof params.brim_width === 'number') {
         setBrimWidthMm(params.brim_width);
+      }
+      if (typeof params.support_top_z_distance === 'number') {
+        setSupportZDistance(params.support_top_z_distance);
+      }
+      if (typeof params.support_object_xy_distance === 'number') {
+        setSupportXyDistance(params.support_object_xy_distance);
       }
       if (typeof params.outer_wall_speed === 'number') {
         setOuterWallSpeedOverride(params.outer_wall_speed);
@@ -1712,33 +1981,124 @@ export function App() {
     [],
   );
 
+  const autoPrepareAfterArchetype = useCallback(
+    async (recipe: SuggestedRecipeInfo) => {
+      if (!meshId && !stlFile) return;
+      if (recipe.archetype === 'VASE_SPIRAL' || recipe.archetype === 'LITHOPHANE') {
+        return;
+      }
+      orientationsUserCancelledRef.current = false;
+      setIsAutoOrienting(true);
+      setOrientationsError(null);
+      setAutoOrientMsg('Calculando posición óptima, soportes y adherencia...');
+
+      const controller = new AbortController();
+      orientationsAbortRef.current = controller;
+      const timerId = window.setTimeout(() => {
+        controller.abort(new DOMException('Timeout', 'TimeoutError'));
+      }, 20000);
+
+      try {
+        const singleSelectedObj =
+          sceneObjects.length > 0 && selectedObjectIds.length === 1
+            ? sceneObjects.find((o) => o.object_id === selectedObjectIds[0]) ?? null
+            : null;
+        const orientRes = await requestAIOrientations({
+          printerId: selectedPrinterId,
+          material,
+          meshId,
+          file: meshId ? null : stlFile,
+          scalePercent: singleSelectedObj?.scale_percent || transform.scalePercent || 100,
+          objectId: singleSelectedObj?.object_id ?? null,
+          sceneObjects: !singleSelectedObj && sceneObjects.length > 1 ? sceneObjects : undefined,
+          signal: controller.signal,
+        });
+        if (orientationsUserCancelledRef.current) return;
+
+        setMeshId(orientRes.mesh_id);
+        const rec =
+          orientRes.options.find((o) => o.id === orientRes.recommended_id) ??
+          orientRes.options[0];
+        if (!rec) return;
+
+        setSelectedOrientationId(rec.id);
+        applyOrientationToScene(rec, orientRes.target_object_id);
+
+        await reevaluateSettingsForOrientation(rec, orientRes.target_object_id, {
+          meshIdOverride: orientRes.mesh_id,
+          recipeOverride: recipe,
+          signal: controller.signal,
+        });
+      } catch {
+        /* silencioso si el usuario canceló o hubo timeout; la receta base ya quedó aplicada */
+      } finally {
+        window.clearTimeout(timerId);
+        if (orientationsAbortRef.current === controller) {
+          orientationsAbortRef.current = null;
+        }
+        setIsAutoOrienting(false);
+      }
+    },
+    [
+      meshId,
+      stlFile,
+      sceneObjects,
+      selectedObjectIds,
+      selectedPrinterId,
+      material,
+      transform,
+      reevaluateSettingsForOrientation,
+    ],
+  );
+
   const activeArchetypeRef = useRef<ModelArchetypeId>('GENERAL');
   activeArchetypeRef.current = activeArchetype;
   const prevPrinterForRecipesRef = useRef<PrinterId | null>(null);
+  const prevMaterialForRecipesRef = useRef<string | null>(null);
   const analysisRefForRecipes = useRef<MeshAnalysisResponse | null>(null);
   analysisRefForRecipes.current = analysis;
+  const autoPrepareAfterArchetypeRef = useRef(autoPrepareAfterArchetype);
+  autoPrepareAfterArchetypeRef.current = autoPrepareAfterArchetype;
+  const meshIdRefForRecipes = useRef(meshId);
+  meshIdRefForRecipes.current = meshId;
+  const stlFileRefForRecipes = useRef(stlFile);
+  stlFileRefForRecipes.current = stlFile;
 
   useEffect(() => {
     if (!selectedPrinterId) return;
-    if (prevPrinterForRecipesRef.current === null) {
+    if (prevPrinterForRecipesRef.current === null && prevMaterialForRecipesRef.current === null) {
       prevPrinterForRecipesRef.current = selectedPrinterId;
+      prevMaterialForRecipesRef.current = material;
       return;
     }
-    if (prevPrinterForRecipesRef.current === selectedPrinterId) return;
+    if (
+      prevPrinterForRecipesRef.current === selectedPrinterId
+      && prevMaterialForRecipesRef.current === material
+    ) {
+      return;
+    }
     prevPrinterForRecipesRef.current = selectedPrinterId;
+    prevMaterialForRecipesRef.current = material;
 
     let cancelled = false;
     const hasFrontRelief = Boolean(analysisRefForRecipes.current?.is_multicolor);
-    void fetchArchetypeRecipes(selectedPrinterId, hasFrontRelief)
+    void fetchArchetypeRecipes(selectedPrinterId, hasFrontRelief, material)
       .then((recipes) => {
         if (cancelled || !Array.isArray(recipes) || recipes.length === 0) return;
         setAvailableRecipes(recipes);
-        const curArch = activeArchetypeRef.current;
-        if (curArch && curArch !== 'GENERAL') {
-          const matched = recipes.find((r) => r.archetype === curArch);
-          if (matched) {
-            applyArchetypeRecipeToActivePlate(matched, { applyRotation: false });
+        const targetArch =
+          activeArchetypeRef.current && activeArchetypeRef.current !== 'GENERAL'
+            ? activeArchetypeRef.current
+            : (analysisRefForRecipes.current?.detected_recipe?.archetype ?? 'GENERAL');
+        const matched = recipes.find((r) => r.archetype === targetArch);
+        const hasLoadedModel = Boolean(meshIdRefForRecipes.current || stlFileRefForRecipes.current);
+        if (hasLoadedModel && matched) {
+          if (targetArch !== 'GENERAL') {
+            const isFixedOrient =
+              matched.archetype === 'LITHOPHANE' || matched.archetype === 'VASE_SPIRAL';
+            applyArchetypeRecipeToActivePlate(matched, { applyRotation: isFixedOrient });
           }
+          void autoPrepareAfterArchetypeRef.current(matched);
         }
         setSuggestedRecipeModal((prev) => {
           if (!prev.open || !prev.initialRecipe) return prev;
@@ -1753,7 +2113,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPrinterId, applyArchetypeRecipeToActivePlate]);
+  }, [selectedPrinterId, material, applyArchetypeRecipeToActivePlate]);
 
   const buildCurrentPlateProfile = useCallback(
     (): PlateProfile => ({
@@ -2836,6 +3196,8 @@ export function App() {
         : overrides?.profileOverrides && Object.keys(overrides.profileOverrides).length > 0
           ? { profile_overrides: overrides.profileOverrides }
           : {}),
+      ...(Object.keys(recipeOverrides).length > 0 ? { recipe_overrides: recipeOverrides } : {}),
+      archetype: activeArchetype,
       ...(supportBlockers.length > 0 ? { support_blockers: supportBlockers } : {}),
       ...(sceneObjects.length > 0 ? { scene_objects: sceneObjects } : {}),
       active_plate_id: activePlateId,
@@ -4787,20 +5149,24 @@ export function App() {
       })
         .then((rec) => {
           if (seq !== aiAuditSeqRef.current) return;
-          setSupports(lithophaneMode ? false : rec.supports);
-          setSupportType(rec.support_type);
-          setSupportOnBuildPlateOnly(rec.support_on_build_plate_only);
-          setSupportZDistance(rec.support_z_distance);
-          setSupportXyDistance(
-            rec.support_xy_distance ?? computeDefaultSupportXY(material, nozzleDiameter),
-          );
-          setAdhesionType(lithophaneMode ? 'brim' : rec.adhesion_type);
-          if (typeof rec.brim_width_mm === 'number') {
-            setBrimWidthMm(
-              lithophaneMode ? Math.max(8, Math.min(10, rec.brim_width_mm)) : rec.brim_width_mm,
+          const hasSpecificArchetype =
+            Boolean(activeArchetypeRef.current) && activeArchetypeRef.current !== 'GENERAL';
+          if (!hasSpecificArchetype) {
+            setSupports(lithophaneMode ? false : rec.supports);
+            setSupportType(rec.support_type);
+            setSupportOnBuildPlateOnly(rec.support_on_build_plate_only);
+            setSupportZDistance(rec.support_z_distance);
+            setSupportXyDistance(
+              rec.support_xy_distance ?? computeDefaultSupportXY(material, nozzleDiameter),
             );
+            setAdhesionType(lithophaneMode ? 'brim' : rec.adhesion_type);
+            if (typeof rec.brim_width_mm === 'number') {
+              setBrimWidthMm(
+                lithophaneMode ? Math.max(8, Math.min(10, rec.brim_width_mm)) : rec.brim_width_mm,
+              );
+            }
+            setAdhesionLabel(rec.adhesion_label || null);
           }
-          setAdhesionLabel(rec.adhesion_label || null);
           if (typeof rec.prime_tower_enabled === 'boolean') {
             setPrimeTowerEnabled(rec.prime_tower_enabled);
           }
@@ -5659,21 +6025,57 @@ export function App() {
             bedTemp={bedTemp}
             onChangeBedTemp={setBedTemp}
             supports={supports}
-            onToggleSupports={setSupports}
+            onToggleSupports={(val) => {
+              setSupports(val);
+              setRecipeOverrides((prev) =>
+                Object.keys(prev).length > 0 ? { ...prev, enable_support: val } : prev,
+              );
+            }}
             supportType={supportType}
-            onChangeSupportType={setSupportType}
+            onChangeSupportType={(val) => {
+              setSupportType(val);
+              setRecipeOverrides((prev) =>
+                Object.keys(prev).length > 0 ? { ...prev, support_type: val } : prev,
+              );
+            }}
             supportStyle={supportStyle}
-            onChangeSupportStyle={setSupportStyle}
+            onChangeSupportStyle={(val) => {
+              setSupportStyle(val);
+              setRecipeOverrides((prev) =>
+                Object.keys(prev).length > 0 ? { ...prev, support_style: val } : prev,
+              );
+            }}
             supportOnBuildPlateOnly={supportOnBuildPlateOnly}
-            onChangeSupportOnBuildPlateOnly={setSupportOnBuildPlateOnly}
+            onChangeSupportOnBuildPlateOnly={(val) => {
+              setSupportOnBuildPlateOnly(val);
+              setRecipeOverrides((prev) =>
+                Object.keys(prev).length > 0 ? { ...prev, support_on_build_plate_only: val } : prev,
+              );
+            }}
             supportZDistance={supportZDistance}
             onChangeSupportZDistance={setSupportZDistance}
             supportXyDistance={supportXyDistance}
             onChangeSupportXyDistance={setSupportXyDistance}
             adhesionType={adhesionType}
-            onChangeAdhesionType={setAdhesionType}
+            onChangeAdhesionType={(val) => {
+              setAdhesionType(val);
+              setRecipeOverrides((prev) =>
+                Object.keys(prev).length > 0
+                  ? {
+                      ...prev,
+                      brim_type: val === 'brim' ? 'outer_only' : 'no_brim',
+                      raft_layers: val === 'raft' ? 2 : 0,
+                    }
+                  : prev,
+              );
+            }}
             brimWidthMm={brimWidthMm}
-            onChangeBrimWidthMm={setBrimWidthMm}
+            onChangeBrimWidthMm={(val) => {
+              setBrimWidthMm(val);
+              setRecipeOverrides((prev) =>
+                Object.keys(prev).length > 0 ? { ...prev, brim_width: val } : prev,
+              );
+            }}
             adhesionLabel={adhesionLabel}
             primeTowerEnabled={primeTowerEnabled}
             onTogglePrimeTower={(en) => {
@@ -5754,7 +6156,10 @@ export function App() {
             activeArchetype={activeArchetype}
             availableRecipes={availableRecipes}
             onSelectArchetype={(recipe) => {
-              applyArchetypeRecipeToActivePlate(recipe, { applyRotation: false });
+              const isFixedOrient =
+                recipe.archetype === 'LITHOPHANE' || recipe.archetype === 'VASE_SPIRAL';
+              applyArchetypeRecipeToActivePlate(recipe, { applyRotation: isFixedOrient });
+              void autoPrepareAfterArchetype(recipe);
             }}
             onMarkManualOverride={(key) => {
               setManualOverrides((prev) => (prev.includes(key) ? prev : [...prev, key]));
@@ -6056,8 +6461,11 @@ export function App() {
         availableRecipes={availableRecipes}
         currentProfileValues={buildCurrentProfileValuesForRecipe()}
         onApplyRecipe={(recipe) => {
-          applyArchetypeRecipeToActivePlate(recipe, { applyRotation: true });
+          const isFixedOrient =
+            recipe.archetype === 'LITHOPHANE' || recipe.archetype === 'VASE_SPIRAL';
+          applyArchetypeRecipeToActivePlate(recipe, { applyRotation: isFixedOrient });
           setSuggestedRecipeModal({ open: false, initialRecipe: null });
+          void autoPrepareAfterArchetype(recipe);
         }}
         onKeepProfile={() => {
           setSuggestedRecipeModal({ open: false, initialRecipe: null });
@@ -6123,42 +6531,6 @@ export function App() {
                     subtitle: t.projectLoading.step1,
                   });
                   try {
-                    const targetPrinter = sess.printer_id || selectedPrinterId;
-                    if (sess.printer_id) {
-                      setSelectedPrinterId(sess.printer_id);
-                    }
-                    const nextTx = sess.transform ?? DEFAULT_TRANSFORM;
-                    setTransform(nextTx);
-                    if (sess.part_extruder_map) setPartExtruderMap(sess.part_extruder_map);
-                    if (sess.z_color_ranges) setZColorRanges(sess.z_color_ranges);
-                    if (typeof sess.supports === 'boolean') setSupports(sess.supports);
-                    if (sess.support_type) setSupportType(sess.support_type);
-                    if (typeof sess.support_on_build_plate_only === 'boolean') {
-                      setSupportOnBuildPlateOnly(sess.support_on_build_plate_only);
-                    }
-                    if (typeof sess.support_z_distance === 'number') {
-                      setSupportZDistance(sess.support_z_distance);
-                    }
-                    if (typeof sess.support_xy_distance === 'number') {
-                      setSupportXyDistance(sess.support_xy_distance);
-                    }
-                    if (sess.adhesion_type) setAdhesionType(sess.adhesion_type);
-                    if (typeof sess.brim_width_mm === 'number') {
-                      setBrimWidthMm(sess.brim_width_mm);
-                    }
-                    if (sess.active_project_id) {
-                      setActiveProjectId(sess.active_project_id);
-                      activeProjectIdRef.current = sess.active_project_id;
-                    }
-                    if (sess.active_project_title) {
-                      setActiveProjectTitle(sess.active_project_title);
-                    }
-
-                    setProjectLoadState({
-                      active: true,
-                      progress: 55,
-                      subtitle: t.projectLoading.step2,
-                    });
                     const restoredPlates =
                       Array.isArray(sess.plates) && sess.plates.length > 0
                         ? sess.plates
@@ -6176,6 +6548,95 @@ export function App() {
                       restoredPlates.some((p) => p.id === sess.active_plate_id)
                         ? sess.active_plate_id
                         : restoredPlates[0].id;
+                    const activePlateProf = restoredPlates.find(
+                      (p) => p.id === restoredActivePlateId,
+                    )?.profile;
+
+                    const targetPrinter = sess.printer_id || selectedPrinterId;
+                    const targetMaterial = (
+                      sess.material ?? activePlateProf?.material ?? material
+                    ) as MaterialType;
+                    skipNextAutoAuditRef.current = true;
+                    aiAuditSeqRef.current += 1;
+                    prevPrinterForRecipesRef.current = targetPrinter;
+                    prevMaterialForRecipesRef.current = targetMaterial;
+
+                    if (sess.printer_id) {
+                      setSelectedPrinterId(sess.printer_id);
+                    }
+                    setMaterial(targetMaterial);
+
+                    const nextTx = sess.transform ?? DEFAULT_TRANSFORM;
+                    setTransform(nextTx);
+                    if (sess.part_extruder_map) setPartExtruderMap(sess.part_extruder_map);
+                    if (sess.z_color_ranges) setZColorRanges(sess.z_color_ranges);
+                    if (typeof sess.supports === 'boolean') setSupports(sess.supports);
+                    if (sess.support_type) setSupportType(sess.support_type);
+                    const effSupportStyle =
+                      sess.support_style ?? activePlateProf?.support_style;
+                    if (effSupportStyle) {
+                      setSupportStyle(effSupportStyle as typeof supportStyle);
+                    }
+                    if (typeof sess.support_on_build_plate_only === 'boolean') {
+                      setSupportOnBuildPlateOnly(sess.support_on_build_plate_only);
+                    }
+                    if (typeof sess.support_z_distance === 'number') {
+                      setSupportZDistance(sess.support_z_distance);
+                    }
+                    if (typeof sess.support_xy_distance === 'number') {
+                      setSupportXyDistance(sess.support_xy_distance);
+                    }
+                    if (sess.adhesion_type) setAdhesionType(sess.adhesion_type);
+                    if (typeof sess.brim_width_mm === 'number') {
+                      setBrimWidthMm(sess.brim_width_mm);
+                    }
+                    const effLh =
+                      sess.layer_height_override !== undefined
+                        ? sess.layer_height_override
+                        : (activePlateProf?.layer_height ?? null);
+                    setLayerHeightOverride(effLh);
+                    const effOuterSpd =
+                      sess.outer_wall_speed_override !== undefined
+                        ? sess.outer_wall_speed_override
+                        : (activePlateProf?.outer_wall_speed ?? null);
+                    setOuterWallSpeedOverride(effOuterSpd);
+                    const effInfill =
+                      sess.infill_density_override !== undefined
+                        ? sess.infill_density_override
+                        : (activePlateProf?.infill_density ?? null);
+                    setInfillDensityOverride(effInfill);
+                    const effSpiral =
+                      sess.spiral_mode ?? activePlateProf?.spiral_mode ?? false;
+                    setSpiralMode(Boolean(effSpiral));
+                    const effSeq =
+                      sess.print_sequence ?? activePlateProf?.print_sequence;
+                    if (effSeq === 'by layer' || effSeq === 'by object') {
+                      setPrintSequence(effSeq);
+                    }
+                    const effArch =
+                      sess.archetype ?? activePlateProf?.archetype ?? 'GENERAL';
+                    activeArchetypeRef.current = effArch;
+                    setActiveArchetype(effArch);
+                    const effRecipeOv =
+                      sess.recipe_overrides ?? activePlateProf?.recipe_overrides ?? {};
+                    setRecipeOverrides({ ...effRecipeOv });
+                    const effManualOv =
+                      sess.manual_overrides ?? activePlateProf?.manual_overrides ?? [];
+                    setManualOverrides([...effManualOv]);
+
+                    if (sess.active_project_id) {
+                      setActiveProjectId(sess.active_project_id);
+                      activeProjectIdRef.current = sess.active_project_id;
+                    }
+                    if (sess.active_project_title) {
+                      setActiveProjectTitle(sess.active_project_title);
+                    }
+
+                    setProjectLoadState({
+                      active: true,
+                      progress: 55,
+                      subtitle: t.projectLoading.step2,
+                    });
                     platesRef.current = restoredPlates;
                     activePlateIdRef.current = restoredActivePlateId;
                     setPlates(restoredPlates);

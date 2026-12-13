@@ -270,6 +270,7 @@ export type ModelArchetypeId =
   | 'LITHOPHANE'
   | 'PLANAR_OBJECT_OR_BOX'
   | 'CHARACTER_OR_FACE'
+  | 'CURVED_ORGANIC_SHELL'
   | 'MECHANICAL_OR_TUBULAR'
   | 'MULTI_OBJECT_BATCH'
   | 'GENERAL';
@@ -448,6 +449,8 @@ export interface SlicePayload {
   scene_objects?: SceneObjectTransform[];
   quality_overrides?: string[];
   profile_overrides?: Record<string, unknown>;
+  recipe_overrides?: Record<string, unknown>;
+  archetype?: ModelArchetypeId;
   support_blockers?: SupportBlockerItem[];
 }
 
@@ -1045,13 +1048,18 @@ export async function analyzeMesh({
   sceneObjects,
   activePlateId,
   plates,
+  material,
 }: AnalyzeMeshParams & {
   sceneObjects?: SceneObjectTransform[];
   activePlateId?: string;
   plates?: PlateItem[];
+  material?: string;
 }): Promise<MeshAnalysisResponse> {
   const form = new FormData();
   form.append('printer_id', printerId);
+  if (material) {
+    form.append('material', material);
+  }
   if (meshId) {
     form.append('mesh_id', meshId);
   } else if (file) {
@@ -1980,6 +1988,12 @@ export async function sliceModel(
   if (payload.profile_overrides && Object.keys(payload.profile_overrides).length > 0) {
     form.append('profile_overrides_json', JSON.stringify(payload.profile_overrides));
   }
+  if (payload.recipe_overrides && Object.keys(payload.recipe_overrides).length > 0) {
+    form.append('recipe_overrides_json', JSON.stringify(payload.recipe_overrides));
+  }
+  if (payload.archetype) {
+    form.append('archetype', payload.archetype);
+  }
   if (payload.support_blockers && payload.support_blockers.length > 0) {
     form.append('support_blockers_json', JSON.stringify(payload.support_blockers));
   }
@@ -2818,10 +2832,12 @@ export async function updatePrintersConfig(
   export async function fetchArchetypeRecipes(
     printerId: PrinterId,
     hasFrontRelief = false,
+    material = 'pla',
   ): Promise<SuggestedRecipeInfo[]> {
     const qs = new URLSearchParams({
       printer_id: printerId,
       has_front_relief: String(hasFrontRelief),
+      material,
     });
     const res = await fetchWithTimeout(`${API_BASE_URL}/models/recipes?${qs.toString()}`, {}, 10000);
     if (!res.ok) throw new Error(await parseError(res));

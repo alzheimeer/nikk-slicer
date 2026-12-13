@@ -2765,11 +2765,12 @@ def evaluate_orientations_with_ai(
     prompt = (
         "Eres un experto en impresión 3D FDM y laminado multicolor (OrcaSlicer). "
         "Analiza estas 5 orientaciones candidatas medidas con trimesh y ya asentadas en Z=0, y devuelve JSON estricto con:\n"
-        "- recommended_id: el id de la mejor orientación ('original', 'max_stability', 'side_profile', 'back_down' o 'tilted_45'). "
-        "NUNCA recomiendes una opción que tenga stability_warning, fits_bed=false o hero_face_elevation_deg < -8° (boca abajo) si existe una estable. "
-        "Si hero_face_detected=true (personaje/figura con rostro): penaliza orientaciones boca abajo (hero_face_elevation_deg < -8°, ej. Rx=+90°) "
-        "y también > 65° (cara casi paralela a la cama <25°, efecto escalera en frente/ojos); "
-        "prioriza ángulos inclinados 15°–60° o perfil lateral ('side_profile' / 'back_down' / 'tilted_45') donde los soportes quedan ocultos atrás.\n"
+        "- recommended_id: el id de la mejor orientación ('original', 'double_support', 'side_profile', 'back_down' o 'tilted_45'). "
+        "PRIORIDAD #1 EN TODAS LAS PIEZAS: la estética final tras retirar los soportes. "
+        "Minimiza `overhang_ratio_pct` (menor área con cicatrices de soporte), protege las caras estéticas/frontales "
+        "(NUNCA elijas fits_bed=false o hero_face_elevation_deg < -8° boca abajo si hay alternativa), "
+        "evita el efecto escalera en caras curvas casi horizontales (> 65°), y en impresoras de cama fija (Delta/CoreXY) "
+        "acepta bases estrechas (>= 15 mm²) porque se estabilizan limpiamente con Brim 8 mm.\n"
         "- explanations: objeto {id: frase_corta_max_150_chars} explicando en español qué mejora y dónde caerán los soportes.\n"
         f"Datos: {json.dumps(prompt_ctx, ensure_ascii=False)}"
     )
@@ -2784,9 +2785,9 @@ def evaluate_orientations_with_ai(
             cand_obj = opt_by_id[cand_rec]
             cand_elev = cand_obj.get("hero_face_elevation_deg")
             is_face_down = hero_face_detected and cand_elev is not None and float(cand_elev) < -8.0
-            has_stable_alt = any(
+            has_viable_alt = any(
                 bool(o["fits_bed"])
-                and not o.get("stability_warning")
+                and float(o.get("contact_area_mm2", 0.0)) >= 15.0
                 and not (
                     hero_face_detected
                     and o.get("hero_face_elevation_deg") is not None
@@ -2797,8 +2798,8 @@ def evaluate_orientations_with_ai(
             if (
                 not is_face_down
                 and bool(cand_obj["fits_bed"])
-                and not cand_obj.get("stability_warning")
-            ) or not has_stable_alt:
+                and float(cand_obj.get("contact_area_mm2", 0.0)) >= 15.0
+            ) or not has_viable_alt:
                 recommended_id = cand_rec
         raw_exp = raw_json.get("explanations")
         if isinstance(raw_exp, dict):

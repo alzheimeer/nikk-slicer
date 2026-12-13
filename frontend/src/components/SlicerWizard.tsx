@@ -875,6 +875,16 @@ export function SlicerWizard({
   const { t } = useI18n();
   const [supportScope, setSupportScope] = useState<'global' | 'per_part'>('global');
   const [adhesionScope, setAdhesionScope] = useState<'global' | 'per_part'>('global');
+  const [adhesionInfoModal, setAdhesionInfoModal] = useState<AdhesionType | null>(null);
+  const adhesionHoverTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (adhesionHoverTimerRef.current !== null) {
+        window.clearTimeout(adhesionHoverTimerRef.current);
+      }
+    };
+  }, []);
   const [isDragging, setIsDragging] = useState(false);
   const [pauseLayerInput, setPauseLayerInput] = useState('10');
   const [pauseNoteInput, setPauseNoteInput] = useState('');
@@ -2805,7 +2815,28 @@ export function SlicerWizard({
                   <button
                     key={mode}
                     type="button"
-                    onClick={() => onChangeAdhesionType(mode)}
+                    onClick={() => {
+                      if (adhesionHoverTimerRef.current !== null) {
+                        window.clearTimeout(adhesionHoverTimerRef.current);
+                        adhesionHoverTimerRef.current = null;
+                      }
+                      onChangeAdhesionType(mode);
+                    }}
+                    onMouseEnter={() => {
+                      if (adhesionHoverTimerRef.current !== null) {
+                        window.clearTimeout(adhesionHoverTimerRef.current);
+                      }
+                      adhesionHoverTimerRef.current = window.setTimeout(() => {
+                        setAdhesionInfoModal(mode);
+                        adhesionHoverTimerRef.current = null;
+                      }, 3000);
+                    }}
+                    onMouseLeave={() => {
+                      if (adhesionHoverTimerRef.current !== null) {
+                        window.clearTimeout(adhesionHoverTimerRef.current);
+                        adhesionHoverTimerRef.current = null;
+                      }
+                    }}
                     className={`rounded-lg border py-1 text-[11px] font-medium transition ${
                       active
                         ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
@@ -2817,6 +2848,84 @@ export function SlicerWizard({
                 );
               })}
             </div>
+            {adhesionInfoModal !== null && (
+              <div
+                className="fixed inset-0 z-[9995] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+                onClick={() => setAdhesionInfoModal(null)}
+              >
+                <div
+                  className="w-full max-w-md space-y-3 rounded-2xl border border-cyan-500/40 bg-slate-900 p-4 text-xs shadow-2xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-sm font-bold text-cyan-200">
+                      Adherencia en Cama: ¿Qué usar?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAdhesionInfoModal(null)}
+                      aria-label="Cerrar"
+                      className="rounded-lg px-2 py-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 text-[11px] leading-relaxed">
+                    <div
+                      className={`rounded-xl border p-2.5 ${
+                        adhesionInfoModal === 'none'
+                          ? 'border-cyan-500/60 bg-cyan-500/10'
+                          : 'border-slate-800 bg-slate-950/60'
+                      }`}
+                    >
+                      <p className="font-semibold text-slate-100">Sin Balsa</p>
+                      <p className="mt-0.5 text-slate-300">
+                        Imprime la pieza directo sobre la cama sin bordes extra. Ideal cuando la base plana es amplia y estable.
+                      </p>
+                    </div>
+
+                    <div
+                      className={`rounded-xl border p-2.5 ${
+                        adhesionInfoModal === 'brim'
+                          ? 'border-cyan-500/60 bg-cyan-500/10'
+                          : 'border-slate-800 bg-slate-950/60'
+                      }`}
+                    >
+                      <p className="font-semibold text-cyan-200">
+                        Brim ({Math.round(brimWidthMm)} mm)
+                      </p>
+                      <p className="mt-0.5 text-slate-300">
+                        Crea un ala plana alrededor del borde exterior de la primera capa (gap 0.12 mm) para evitar que la pieza se despegue o haga warping. No toca la cara inferior ni deja cicatrices, y se retira fácil con los dedos.
+                      </p>
+                    </div>
+
+                    <div
+                      className={`rounded-xl border p-2.5 ${
+                        adhesionInfoModal === 'raft'
+                          ? 'border-amber-500/60 bg-amber-500/10'
+                          : 'border-slate-800 bg-slate-950/60'
+                      }`}
+                    >
+                      <p className="font-semibold text-amber-200">Balsa (Raft 2)</p>
+                      <p className="mt-0.5 text-slate-300">
+                        Imprime una plataforma completa de 2 capas debajo de toda la pieza. Solo úsala en piezas muy altas con base diminuta o cama irregular, ya que deja textura marcada en la cara inferior (especialmente en PETG).
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setAdhesionInfoModal(null)}
+                      className="rounded-xl border border-cyan-500/50 bg-cyan-500/20 px-4 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/30"
+                    >
+                      Entendido
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {adhesionType === 'brim' && (
               <div>
                 <div className="mb-0.5 flex items-center justify-between text-[10px]">
