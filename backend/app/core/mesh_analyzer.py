@@ -2709,6 +2709,35 @@ def analyze_model_file(
                     material=material,
                 )
             else:
+                if (
+                    len(scene_objects_list) == 2
+                    and not is_multicolor
+                    and cls_info.get("category") == "PLANAR_OBJECT_OR_BOX"
+                ):
+                    # La caja combinada de 2 piezas separadas puede parecer plana; verificar piezas individuales
+                    indiv_cats: list[str] = []
+                    for so in scene_objects_list:
+                        so_stl = get_scene_object_stl_path(mesh_id, str(so.object_id))
+                        if so_stl is not None:
+                            try:
+                                so_m = load_raw_mesh(so_stl)
+                                so_clf = _classify_mesh_geometry(
+                                    so_m, [], is_3mf=False, is_multicolor=False,
+                                    model_path_stem=so.name or model_path.stem, scale_factor=1.0,
+                                )
+                                indiv_cats.append(str(so_clf.get("category") or "GENERAL"))
+                            except Exception:
+                                pass
+                    for pref_cat in ("CURVED_ORGANIC_SHELL", "CHARACTER_OR_FACE"):
+                        if pref_cat in indiv_cats:
+                            cls_info["category"] = pref_cat
+                            cls_info["detected_recipe"] = build_recipe_for_archetype(
+                                pref_cat,
+                                printer_id=printer.profile_id,
+                                reason=f"Piezas orgánicas independientes ({len(scene_objects_list)} objetos)",
+                                material=material,
+                            )
+                            break
                 raw_det = cls_info.get("detected_recipe")
                 if raw_det is not None:
                     analysis_res.detected_recipe = build_recipe_for_archetype(

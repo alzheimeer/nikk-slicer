@@ -1284,6 +1284,42 @@ def patch_profiles_for_job(
     process_data["default_acceleration"] = str(default_accel)
     process_data["outer_wall_acceleration"] = str(outer_accel)
 
+    # Limitar travel_jerk, travel_acceleration y sparse_infill_acceleration para evitar golpes Klipper a los soportes
+    eff_mat_clamp = "pla" if request.lithophane_mode else request.material
+    max_travel_jerk = 15 if (request.supports or eff_mat_clamp == "petg") else 25
+    try:
+        cur_tj = float(str(process_data.get("travel_jerk", "25") or "25"))
+    except ValueError:
+        cur_tj = 25.0
+    process_data["travel_jerk"] = str(int(min(cur_tj, max_travel_jerk)))
+
+    max_travel_acc = 4500 if eff_mat_clamp == "petg" else 5500
+    try:
+        cur_ta = float(str(process_data.get("travel_acceleration", "5000") or "5000"))
+    except ValueError:
+        cur_ta = 5000.0
+    process_data["travel_acceleration"] = str(int(min(cur_ta, max_travel_acc)))
+
+    max_infill_acc = 4500 if eff_mat_clamp == "petg" else 6000
+    try:
+        cur_ia = float(str(process_data.get("sparse_infill_acceleration", "6000") or "6000"))
+    except ValueError:
+        cur_ia = 6000.0
+    process_data["sparse_infill_acceleration"] = str(int(min(cur_ia, max_infill_acc)))
+
+    if (
+        request.supports
+        and "tree" in str(request.support_type).lower()
+        and (eff_mat_clamp == "petg" or len(request.scene_objects) > 1 or len(request.instances) > 1)
+    ):
+        process_data["tree_support_wall_count"] = "2"
+
+    if eff_mat_clamp == "petg" and profile_id not in ("creator5_pro", "flsun_sr"):
+        if isinstance(machine_data.get("retraction_speed"), list) and machine_data["retraction_speed"]:
+            machine_data["retraction_speed"] = ["32" for _ in machine_data["retraction_speed"]]
+        if isinstance(machine_data.get("deretraction_speed"), list) and machine_data["deretraction_speed"]:
+            machine_data["deretraction_speed"] = ["28" for _ in machine_data["deretraction_speed"]]
+
     eff_lw = float(process_data.get("line_width", f"{nozzle_d * 1.05:.2f}") or (nozzle_d * 1.05))
     speed_keys = (
         "outer_wall_speed",
