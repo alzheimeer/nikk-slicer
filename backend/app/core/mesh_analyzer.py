@@ -5064,21 +5064,31 @@ def evaluate_plate_orientation_candidates(
         base_res["flat_base_preserved_ids"] = flat_ids
         return base_res
 
-    # Construir per_object_rotations para cada opción: bases planas -> (0,0,0), orgánicas -> su rotación por opción
+    # Construir per_object_rotations para cada opción: bases planas -> (0,0,0),
+    # para la recomendada de placa cada pieza orgánica usa su propia mejor orientación individual
     opts_by_oid: dict[str, dict[str, dict[str, float]]] = {}
+    best_by_oid: dict[str, dict[str, float]] = {}
     for oid, _, o_res in organic_evals:
-        opts_by_oid[oid] = {
+        o_map = {
             str(opt["id"]): dict(opt["rotation"])
             for opt in o_res.get("options", [])
         }
+        opts_by_oid[oid] = o_map
+        rec_oid = str(o_res.get("recommended_id") or "")
+        if rec_oid in o_map:
+            best_by_oid[oid] = o_map[rec_oid]
 
+    primary_rec_id = str(primary_geom.get("recommended_id") or "")
     for opt in primary_geom.get("options", []):
         opt_id = str(opt["id"])
         per_map: dict[str, dict[str, float]] = {}
         for fid in flat_ids:
             per_map[fid] = {"rx": 0.0, "ry": 0.0, "rz": 0.0}
         for oid, o_opts in opts_by_oid.items():
-            per_map[oid] = o_opts.get(opt_id) or dict(opt["rotation"])
+            if opt_id == primary_rec_id and oid in best_by_oid:
+                per_map[oid] = dict(best_by_oid[oid])
+            else:
+                per_map[oid] = o_opts.get(opt_id) or dict(opt["rotation"])
         opt["per_object_rotations"] = per_map
         if flat_ids and opt_id != "original":
             opt["explanation"] = (

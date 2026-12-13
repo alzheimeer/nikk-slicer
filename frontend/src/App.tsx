@@ -1205,7 +1205,7 @@ export function App() {
           dimensions_mm: o.dimensions_mm,
         }));
         setSceneObjects(autoSceneObjs);
-        setSelectedObjectIds(autoSceneObjs[0]?.object_id ? [autoSceneObjs[0].object_id] : []);
+        setSelectedObjectIds(autoSceneObjs.map((o) => o.object_id));
       }
 
       // Al cargar un archivo .3mf nuevo, inicializar mapeo de partes y zonas de color hacia T0..T3
@@ -1999,8 +1999,9 @@ export function App() {
       }, 20000);
 
       try {
+        const isMultiPlate = sceneObjects.length > 1;
         const singleSelectedObj =
-          sceneObjects.length > 0 && selectedObjectIds.length === 1
+          !isMultiPlate && sceneObjects.length === 1 && selectedObjectIds.length === 1
             ? sceneObjects.find((o) => o.object_id === selectedObjectIds[0]) ?? null
             : null;
         const orientRes = await requestAIOrientations({
@@ -2009,8 +2010,8 @@ export function App() {
           meshId,
           file: meshId ? null : stlFile,
           scalePercent: singleSelectedObj?.scale_percent || transform.scalePercent || 100,
-          objectId: singleSelectedObj?.object_id ?? null,
-          sceneObjects: !singleSelectedObj && sceneObjects.length > 1 ? sceneObjects : undefined,
+          objectId: isMultiPlate ? null : (singleSelectedObj?.object_id ?? null),
+          sceneObjects: isMultiPlate ? sceneObjects : undefined,
           signal: controller.signal,
         });
         if (orientationsUserCancelledRef.current) return;
