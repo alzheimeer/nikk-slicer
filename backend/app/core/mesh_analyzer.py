@@ -2509,10 +2509,14 @@ def analyze_model_file(
                     for idx_r, (_, _, _, t_rows) in enumerate(raw_p_init):
                         if idx_r < len(extracted):
                             paint_map_init[extracted[idx_r][0].part_id] = [r[3] for r in t_rows]
-                else:
-                    grouped_res = _group_3mf_parts_by_build_assemblies(model_path, extracted)
-                    if grouped_res is not None:
-                        parts_for_scene, paint_map_init, palette_init = grouped_res
+                grouped_res = _group_3mf_parts_by_build_assemblies(
+                    model_path,
+                    extracted,
+                    paint_map=paint_map_init,
+                    palette=palette_init,
+                )
+                if grouped_res is not None:
+                    parts_for_scene, paint_map_init, palette_init = grouped_res
                 scene_objects_list = _export_scene_objects_to_cache(
                     mesh_id,
                     parts_for_scene,
@@ -5330,22 +5334,51 @@ def _extract_raw_3mf_parts_with_paint(
     return raw_parts, palette
 
 
+def _derive_group_display_name(
+    sub_slice: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]],
+    fallback_name: str,
+) -> str:
+    """Deriva un nombre legible para un grupo de sub-partes (ej. Zapato_Izq_Naranja + Zapato_Izq_Blanco -> Zapato_Izq)."""
+    names = [str(p.name or "").strip() for p, _ in sub_slice if str(p.name or "").strip()]
+    if not names:
+        return fallback_name
+    if len(names) == 1:
+        return names[0]
+    tokenized = [n.split("_") for n in names]
+    min_len = min(len(t) for t in tokenized)
+    common_tokens: list[str] = []
+    for i in range(min_len):
+        tok = tokenized[0][i]
+        if all(t[i] == tok for t in tokenized[1:]):
+            common_tokens.append(tok)
+        else:
+            break
+    if len(common_tokens) >= 2 or (len(common_tokens) == 1 and len(common_tokens[0]) >= 3):
+        return "_".join(common_tokens)
+    # Si no comparten prefijo (ej. ojo_blanco_izq / pupila_negra_izq), usar la malla principal (más triángulos)
+    primary = max(sub_slice, key=lambda item: len(item[1].faces))
+    return str(primary[0].name or "").strip() or fallback_name
+
+
 def _group_3mf_parts_by_build_assemblies(
     threemf_path: Path,
     extracted: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]],
+    paint_map: dict[str, list[str | None]] | None = None,
+    palette: list[str] | None = None,
 ) -> tuple[
     list[tuple[MultimaterialPartInfo, trimesh.Trimesh]],
     dict[str, list[str | None]],
     list[str],
 ] | None:
-    """Agrupa sub-partes de un `.3mf` por cada ensamblaje `<item>` de `<build>` cuando hay 2 o más ensamblajes.
+    """Agrupa sub-partes de un `.3mf` por `<item>` de `<build>` o por proximidad espacial AABB.
 
-    Ejemplo: `10_zapatos.3mf` tiene 2 ítems (`Zapato_Izq` y `Zapato_Der`), cada uno compuesto por
-    2 sub-objetos de distinto color (`Naranja` + `Blanco`). Al agruparlos, el usuario recibe 2 zapatos
-    unidos con sus colores intactos en `.paint.json` en lugar de 4 piezas sueltas.
+    Ejemplo: `10_zapatos.3mf` tiene 1 ensamblaje `<item>` con 4 sub-objetos (`Zapato_Izq_Naranja`,
+    `Zapato_Izq_Blanco`, `Zapato_Der_Naranja`, `Zapato_Der_Blanco`). Al agrupar por proximidad espacial,
+    el usuario recibe 2 zapatos unidos con sus colores intactos en `.paint.json` en lugar de 4 piezas sueltas.
     """
     if len(extracted) < 2:
         return None
+    base_paint = paint_map or {}
     try:
         with zipfile.ZipFile(threemf_path, "r") as zf:
             names = zf.namelist()
@@ -5355,8 +5388,8 @@ def _group_3mf_parts_by_build_assemblies(
                 return None
             root_xml = ET.fromstring(zf.read(root_path))
 
-            palette: list[str] = []
-            if "metadata/project_settings.config" in names_lower:
+            resolved_pal: list[str] = list(palette or [])
+            if not resolved_pal and "metadata/project_settings.config" in names_lower:
                 try:
                     proj = json.loads(
                         zf.read(names_lower["metadata/project_settings.config"]).decode("utf-8", errors="ignore")
@@ -5364,7 +5397,7 @@ def _group_3mf_parts_by_build_assemblies(
                     for col in proj.get("filament_colour", []):
                         hx = _normalize_hex(str(col))
                         if hx:
-                            palette.append(hx)
+                            resolved_pal.append(hx)
                 except Exception:
                     pass
 
@@ -5393,9 +5426,6 @@ def _group_3mf_parts_by_build_assemblies(
                     if _strip_ns(it.tag) == "item" and it.attrib.get("objectid"):
                         build_items.append(it.attrib["objectid"])
 
-        if len(build_items) < 2:
-            return None
-
         def _collect_leaf_ids(oid: str, acc: list[str]) -> None:
             o = objs_by_id.get(oid)
             if o is None:
@@ -5410,65 +5440,119 @@ def _group_3mf_parts_by_build_assemblies(
                         if cid:
                             _collect_leaf_ids(cid, acc)
 
-        item_groups: list[tuple[str, str, list[str]]] = []
-        has_multi_comp_assembly = False
-        for idx_b, b_oid in enumerate(build_items, start=1):
-            leaves: list[str] = []
-            _collect_leaf_ids(b_oid, leaves)
-            if len(leaves) >= 2:
-                has_multi_comp_assembly = True
-            o_el = objs_by_id.get(b_oid)
-            b_name = (
-                obj_names.get(b_oid)
-                or (o_el.attrib.get("name") if o_el is not None else None)
-                or f"Ensamblaje_{idx_b}"
-            )
-            item_groups.append((b_oid, b_name, leaves))
-
-        if not has_multi_comp_assembly:
-            return None
-
-        total_leaves = sum(len(g[2]) for g in item_groups)
-        if total_leaves != len(extracted):
-            return None
-
-        grouped_parts: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]] = []
-        paint_by_id: dict[str, list[str | None]] = {}
-        resolved_pal: list[str] = list(palette)
-        cursor = 0
-        for idx_g, (b_oid, b_name, leaves) in enumerate(item_groups, start=1):
-            sub_slice = extracted[cursor : cursor + len(leaves)]
-            cursor += len(leaves)
-            if not sub_slice:
-                continue
+        def _combine_group(
+            sub_slice: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]],
+            new_pid: str,
+            group_name: str,
+        ) -> tuple[MultimaterialPartInfo, trimesh.Trimesh, list[str | None] | None]:
+            nonlocal resolved_pal
             if len(sub_slice) == 1:
                 p_info, p_mesh = sub_slice[0]
-                new_pid = f"asm_{b_oid}_{idx_g}"
-                grouped_parts.append(
-                    (
-                        p_info.model_copy(update={"part_id": new_pid, "name": b_name or p_info.name}),
-                        p_mesh,
-                    )
+                return (
+                    p_info.model_copy(update={"part_id": new_pid, "name": group_name or p_info.name}),
+                    p_mesh,
+                    base_paint.get(p_info.part_id),
                 )
-            else:
-                united_info, united_mesh, united_paint, res_pal = _combine_parts_into_single_mesh(
-                    sub_slice,
-                    {},
-                    resolved_pal,
-                    b_name,
-                )
-                new_pid = f"asm_{b_oid}_{idx_g}"
-                grouped_parts.append(
-                    (united_info.model_copy(update={"part_id": new_pid}), united_mesh)
-                )
-                if united_paint and any(united_paint):
-                    paint_by_id[new_pid] = united_paint
-                if res_pal:
-                    resolved_pal = res_pal
+            united_info, united_mesh, united_paint, res_pal = _combine_parts_into_single_mesh(
+                sub_slice,
+                base_paint,
+                resolved_pal,
+                group_name,
+            )
+            if res_pal:
+                resolved_pal = res_pal
+            return (
+                united_info.model_copy(update={"part_id": new_pid}),
+                united_mesh,
+                united_paint,
+            )
 
-        if len(grouped_parts) < 2:
-            return None
-        return grouped_parts, paint_by_id, resolved_pal
+        # 1) Si hay >= 2 ítems en <build> y al menos uno es ensamblaje multi-componente, agrupar por <item>
+        if len(build_items) >= 2:
+            item_groups: list[tuple[str, str, list[str]]] = []
+            has_multi_comp_assembly = False
+            for idx_b, b_oid in enumerate(build_items, start=1):
+                leaves: list[str] = []
+                _collect_leaf_ids(b_oid, leaves)
+                if len(leaves) >= 2:
+                    has_multi_comp_assembly = True
+                o_el = objs_by_id.get(b_oid)
+                b_name = (
+                    obj_names.get(b_oid)
+                    or (o_el.attrib.get("name") if o_el is not None else None)
+                    or f"Ensamblaje_{idx_b}"
+                )
+                item_groups.append((b_oid, b_name, leaves))
+
+            total_leaves = sum(len(g[2]) for g in item_groups)
+            if has_multi_comp_assembly and total_leaves == len(extracted):
+                grouped_parts: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]] = []
+                paint_by_id: dict[str, list[str | None]] = {}
+                cursor = 0
+                for idx_g, (b_oid, b_name, leaves) in enumerate(item_groups, start=1):
+                    sub_slice = extracted[cursor : cursor + len(leaves)]
+                    cursor += len(leaves)
+                    if not sub_slice:
+                        continue
+                    new_pid = f"asm_{b_oid}_{idx_g}"
+                    g_info, g_mesh, g_paint = _combine_group(sub_slice, new_pid, b_name)
+                    grouped_parts.append((g_info, g_mesh))
+                    if g_paint and any(g_paint):
+                        paint_by_id[new_pid] = g_paint
+                if len(grouped_parts) >= 2:
+                    return grouped_parts, paint_by_id, resolved_pal
+
+        # 2) Fallback: un único <item> en <build> con múltiples sub-partes (ej. 10_zapatos.3mf, 03_ojos_izq_der.3mf).
+        # Agrupar sub-partes cuyos bounding boxes se solapan o tocan (tolerancia 0.5 mm).
+        n_parts = len(extracted)
+        bounds_list = [m.bounds for _, m in extracted]
+        tol = 0.5
+        adj: list[list[int]] = [[] for _ in range(n_parts)]
+        for i in range(n_parts):
+            b1 = bounds_list[i]
+            for j in range(i + 1, n_parts):
+                b2 = bounds_list[j]
+                if (
+                    b1[0][0] <= b2[1][0] + tol and b1[1][0] + tol >= b2[0][0]
+                    and b1[0][1] <= b2[1][1] + tol and b1[1][1] + tol >= b2[0][1]
+                    and b1[0][2] <= b2[1][2] + tol and b1[1][2] + tol >= b2[0][2]
+                ):
+                    adj[i].append(j)
+                    adj[j].append(i)
+
+        seen = [False] * n_parts
+        spatial_groups: list[list[int]] = []
+        for i in range(n_parts):
+            if seen[i]:
+                continue
+            stack = [i]
+            seen[i] = True
+            comp: list[int] = []
+            while stack:
+                u = stack.pop()
+                comp.append(u)
+                for v in adj[u]:
+                    if not seen[v]:
+                        seen[v] = True
+                        stack.append(v)
+            comp.sort()
+            spatial_groups.append(comp)
+
+        if len(spatial_groups) < n_parts:
+            grouped_parts = []
+            paint_by_id = {}
+            for idx_g, idxs in enumerate(spatial_groups, start=1):
+                sub_slice = [extracted[k] for k in idxs]
+                g_name = _derive_group_display_name(sub_slice, f"Objeto_{idx_g}")
+                new_pid = f"asm_grp_{idx_g}"
+                g_info, g_mesh, g_paint = _combine_group(sub_slice, new_pid, g_name)
+                grouped_parts.append((g_info, g_mesh))
+                if g_paint and any(g_paint):
+                    paint_by_id[new_pid] = g_paint
+            if grouped_parts:
+                return grouped_parts, paint_by_id, resolved_pal
+
+        return None
     except Exception:
         return None
 
@@ -5879,6 +5963,19 @@ def _load_united_entries_from_file(
         return entries
 
     parts, paint_map, palette = _load_meshes_from_file(file_path, orig_name)
+    if ext == ".3mf" and len(parts) > 1:
+        grouped_res = _group_3mf_parts_by_build_assemblies(
+            file_path,
+            parts,
+            paint_map=paint_map,
+            palette=palette,
+        )
+        if grouped_res is not None:
+            g_parts, g_paint, g_pal = grouped_res
+            return [
+                (p_info, p_mesh, g_paint.get(p_info.part_id), g_pal)
+                for p_info, p_mesh in g_parts
+            ]
     return [_combine_parts_into_single_mesh(parts, paint_map, palette, orig_name)]
 
 
@@ -5970,7 +6067,8 @@ def import_models_to_plate(
             stl_bytes = exported if isinstance(exported, (bytes, bytearray)) else str(exported).encode("utf-8")
             stl_path.write_bytes(bytes(stl_bytes))
 
-            if united_paint and any(united_paint):
+            has_paint = bool(united_paint and any(united_paint))
+            if has_paint:
                 paint_path = obj_dir / f"{obj_id}.paint.json"
                 paint_path.write_text(
                     json.dumps({"paint_colors": united_paint, "palette": palette}, separators=(",", ":")),
@@ -5989,6 +6087,7 @@ def import_models_to_plate(
                     rotation=[0.0, 0.0, 0.0],
                     scale=[100.0, 100.0, 100.0],
                     dimensions_mm=[round(float(ext[0]), 2), round(float(ext[1]), 2), round(float(ext[2]), 2)],
+                    has_paint_colors=has_paint,
                 )
             )
 
