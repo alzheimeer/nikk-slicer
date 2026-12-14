@@ -4026,7 +4026,7 @@ def build_recipe_for_archetype(
             label="Pieza mecánica / Encastre",
             description=(
                 f"[{m_label}] Pared precisa, arcos G2/G3, comp. agujeros +{mc['xy_hole_compensation']:.2f} mm, "
-                f"pared {mc['outer_wall_speed']} mm/s."
+                f"pared {mc['outer_wall_speed']} mm/s y árbol solo en cama (protege encastres)."
             ),
             params={
                 "precise_outer_wall": True,
@@ -4034,6 +4034,9 @@ def build_recipe_for_archetype(
                 "xy_hole_compensation": mc["xy_hole_compensation"],
                 "outer_wall_speed": mc["outer_wall_speed"],
                 "outer_wall_acceleration": mc["outer_wall_acceleration"],
+                "support_type": "tree(auto)",
+                "support_style": "organic",
+                "support_on_build_plate_only": True,
             },
             confidence=confidence,
             reason=reason or "Pieza técnica, cilíndrica o de encastre dimensional.",
