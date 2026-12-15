@@ -533,7 +533,7 @@ def _apply_anti_stringing_and_tower_positioning(
                         f_data["slow_down_for_layer_cooling"] = ["1"]
                         f_data["slow_down_layer_time"] = ["8"]
                         f_data["slow_down_min_speed"] = ["15"]
-                        f_data["filament_minimal_purge_on_wipe_tower"] = ["10"]
+                        f_data["filament_minimal_purge_on_wipe_tower"] = ["8" if str(process_data.get("enable_prime_tower", "0")) == "1" else "10"]
                     else:
                         raw_t = f_data.get("nozzle_temperature")
                         if isinstance(raw_t, list) and raw_t:
@@ -547,7 +547,7 @@ def _apply_anti_stringing_and_tower_positioning(
                         f_data["z_hop"] = ["0.4"]
                     changed_fil = True
                 elif is_independent_multi and str(process_data.get("enable_prime_tower", "0")) == "1":
-                    f_data["filament_minimal_purge_on_wipe_tower"] = ["8"]
+                    f_data["filament_minimal_purge_on_wipe_tower"] = ["6"]
                     changed_fil = True
                 if changed_fil:
                     _save_json(f_path, f_data)
@@ -988,8 +988,13 @@ def patch_profiles_for_job(
         process_data["flush_into_objects"] = "0"
         if use_tower:
             is_petg_mat = any(m == "petg" for m in active_slot_mats) or request.material == "petg"
+            # En 4 cabezales independientes no hay mezcla en el mismo nozzle: evitar bloque gigante type1 (93mm)
+            machine_data["wipe_tower_type"] = "type2"
+            process_data["flush_volumes_matrix"] = ["0"] * 64
+            process_data["flush_volumes_vector"] = ["0"] * 8
+            process_data["flush_multiplier"] = "0"
             process_data["prime_tower_width"] = "12"
-            process_data["prime_volume"] = "10" if is_petg_mat else "8"
+            process_data["prime_volume"] = "8" if is_petg_mat else "6"
             process_data["prime_tower_brim_width"] = "-1"
             process_data["wipe_tower_wall_type"] = "rectangle"
             process_data["prime_tower_infill_gap"] = "165%"

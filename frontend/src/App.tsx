@@ -1936,6 +1936,9 @@ export function App() {
       if (typeof params.enable_support === 'boolean') {
         setSupports(params.enable_support);
       }
+      if (typeof params.enable_prime_tower === 'boolean') {
+        setPrimeTowerEnabled(params.enable_prime_tower);
+      }
       if (params.support_type === 'tree(auto)' || params.support_type === 'normal(auto)') {
         setSupportType(params.support_type);
       }
