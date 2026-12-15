@@ -1718,17 +1718,111 @@ function SingleInstancePreview({
     }
   };
 
+  const threeMfPaintGeo = useMemo(() => {
+    if (stlBaseResult || !threeMfBaseResult) return null;
+    threeMfBaseResult.updateMatrixWorld(true);
+    const invRoot = threeMfBaseResult.matrixWorld.clone().invert();
+    const posChunks: Float32Array[] = [];
+    const normChunks: Float32Array[] = [];
+    let totalVerts = 0;
+    let triOffset = 0;
+    const relMat = new THREE.Matrix4();
+    const vTmp = new THREE.Vector3();
+    const nTmp = new THREE.Vector3();
+    const normMat = new THREE.Matrix3();
+
+    threeMfBaseResult.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!m.isMesh || !m.geometry?.attributes?.position) return;
+      const g = m.geometry;
+      const triCount = getGeometryTriangleCount(g);
+      m.userData.__triOffset = triOffset;
+      triOffset += triCount;
+      if (triCount <= 0) return;
+
+      m.updateMatrixWorld(true);
+      relMat.multiplyMatrices(invRoot, m.matrixWorld);
+      normMat.getNormalMatrix(relMat);
+
+      const posAttr = g.attributes.position;
+      const normAttr = g.attributes.normal;
+      const idxAttr = g.index;
+      const vCount = triCount * 3;
+      const pArr = new Float32Array(vCount * 3);
+      const nArr = new Float32Array(vCount * 3);
+
+      for (let i = 0; i < vCount; i++) {
+        const vi = idxAttr ? idxAttr.getX(i) : i;
+        vTmp.fromBufferAttribute(posAttr, vi).applyMatrix4(relMat);
+        pArr[i * 3] = vTmp.x;
+        pArr[i * 3 + 1] = vTmp.y;
+        pArr[i * 3 + 2] = vTmp.z;
+        if (normAttr) {
+          nTmp.fromBufferAttribute(normAttr, vi).applyMatrix3(normMat).normalize();
+          nArr[i * 3] = nTmp.x;
+          nArr[i * 3 + 1] = nTmp.y;
+          nArr[i * 3 + 2] = nTmp.z;
+        }
+      }
+      posChunks.push(pArr);
+      normChunks.push(nArr);
+      totalVerts += vCount;
+    });
+
+    if (totalVerts === 0) return null;
+    const mergedPos = new Float32Array(totalVerts * 3);
+    const mergedNorm = new Float32Array(totalVerts * 3);
+    let offset = 0;
+    for (let k = 0; k < posChunks.length; k++) {
+      mergedPos.set(posChunks[k], offset);
+      mergedNorm.set(normChunks[k], offset);
+      offset += posChunks[k].length;
+    }
+    const mergedGeo = new THREE.BufferGeometry();
+    mergedGeo.setAttribute('position', new THREE.BufferAttribute(mergedPos, 3));
+    mergedGeo.setAttribute('normal', new THREE.BufferAttribute(mergedNorm, 3));
+    if (!mergedNorm.some((v) => v !== 0)) {
+      mergedGeo.computeVertexNormals();
+    }
+    mergedGeo.computeBoundingBox();
+    mergedGeo.computeBoundingSphere();
+    return mergedGeo;
+  }, [stlBaseResult, threeMfBaseResult]);
+
+  useEffect(() => () => threeMfPaintGeo?.dispose(), [threeMfPaintGeo]);
+
+  const paintTargetGeo = stlBaseResult?.geo ?? threeMfPaintGeo;
+
+  const resolvePaintTarget = (hitMesh: THREE.Mesh, rawFaceIdx?: number | null) => {
+    if (stlBaseResult) {
+      return { targetMesh: hitMesh, targetFaceIdx: rawFaceIdx ?? undefined };
+    }
+    if (!threeMfBaseResult || !paintTargetGeo) return null;
+    threeMfBaseResult.updateMatrixWorld(true);
+    const proxy = new THREE.Mesh(paintTargetGeo);
+    proxy.matrixAutoUpdate = false;
+    proxy.matrixWorld.copy(threeMfBaseResult.matrixWorld);
+    const triOff = (hitMesh.userData?.__triOffset as number | undefined) ?? 0;
+    return {
+      targetMesh: proxy,
+      targetFaceIdx: rawFaceIdx != null ? rawFaceIdx + triOff : undefined,
+    };
+  };
+
   const applySinglePaintAtEvent = (
     e: ThreeEvent<PointerEvent>,
     isMove: boolean,
   ) => {
-    if (!supportPaintConfig?.active || !stlBaseResult || !groupRef.current) return;
+    if (!supportPaintConfig?.active || !paintTargetGeo || !groupRef.current) return;
     if (!supportPaintConfig.isTarget) {
       if (!isMove) onSelectInstance();
       return;
     }
     const hitMesh = e.object as THREE.Mesh | undefined;
     if (!hitMesh || !hitMesh.geometry) return;
+    const resolved = resolvePaintTarget(hitMesh, e.faceIndex);
+    if (!resolved) return;
+    const { targetMesh, targetFaceIdx } = resolved;
     hitMesh.updateMatrixWorld(true);
     const worldNormal = e.face
       ? e.face.normal.clone().transformDirection(hitMesh.matrixWorld).normalize()
@@ -1750,19 +1844,19 @@ function SingleInstancePreview({
         : supportPaintConfig.action;
     const curMap = latestInstMapRef.current;
     let nextMap: SupportPaintMap | null = null;
-    if (supportPaintConfig.tool === 'planar' && e.faceIndex != null) {
+    if (supportPaintConfig.tool === 'planar' && targetFaceIdx != null) {
       nextMap = paintPlanarOnMesh(
-        hitMesh,
-        e.faceIndex,
+        targetMesh,
+        targetFaceIdx,
         supportPaintConfig.planeOffsetMm ?? 0.5,
         supportPaintConfig.planarConnected ?? false,
         effAction,
         curMap,
       );
-    } else if (supportPaintConfig.tool === 'smart_fill' && e.faceIndex != null) {
+    } else if (supportPaintConfig.tool === 'smart_fill' && targetFaceIdx != null) {
       nextMap = smartFillOnGeometry(
-        stlBaseResult.geo,
-        e.faceIndex,
+        paintTargetGeo,
+        targetFaceIdx,
         supportPaintConfig.smartFillAngle,
         effAction,
         supportPaintConfig.overhangsOnly,
@@ -1771,14 +1865,14 @@ function SingleInstancePreview({
       );
     } else {
       nextMap = paintSphereWorldOnMesh(
-        hitMesh,
+        targetMesh,
         e.point,
         supportPaintConfig.radiusMm,
         effAction,
         supportPaintConfig.overhangsOnly,
         supportPaintConfig.overhangThresholdDeg,
         curMap,
-        e.faceIndex,
+        targetFaceIdx,
       );
     }
     if (nextMap) {
@@ -1791,13 +1885,16 @@ function SingleInstancePreview({
     e: ThreeEvent<PointerEvent>,
     isMove: boolean,
   ) => {
-    if (!colorPaintConfig?.active || !stlBaseResult || !groupRef.current) return;
+    if (!colorPaintConfig?.active || !paintTargetGeo || !groupRef.current) return;
     if (!colorPaintConfig.isTarget) {
       if (!isMove) onSelectInstance();
       return;
     }
     const hitMesh = e.object as THREE.Mesh | undefined;
     if (!hitMesh || !hitMesh.geometry) return;
+    const resolved = resolvePaintTarget(hitMesh, e.faceIndex);
+    if (!resolved) return;
+    const { targetMesh, targetFaceIdx } = resolved;
     hitMesh.updateMatrixWorld(true);
     const worldNormal = e.face
       ? e.face.normal.clone().transformDirection(hitMesh.matrixWorld).normalize()
@@ -1815,27 +1912,27 @@ function SingleInstancePreview({
     const effExt = e.shiftKey || e.button === 2 || (e.buttons & 2) !== 0 ? 0 : colorPaintConfig.extruder;
     const curMap = latestInstColorMapRef.current;
     let nextMap: ColorPaintMap | null = null;
-    if (colorPaintConfig.tool === 'smart_fill' && e.faceIndex != null) {
+    if (colorPaintConfig.tool === 'smart_fill' && targetFaceIdx != null) {
       nextMap = paintColorSmartFillOnGeometry(
-        stlBaseResult.geo,
-        e.faceIndex,
+        paintTargetGeo,
+        targetFaceIdx,
         colorPaintConfig.smartFillAngle,
         effExt,
         curMap,
       );
     } else if (colorPaintConfig.tool === 'height_range') {
       nextMap = paintColorHeightRangeOnMesh(
-        hitMesh,
+        targetMesh,
         e.point,
         colorPaintConfig.heightBandMm,
         effExt,
         curMap,
       );
-    } else if (colorPaintConfig.tool === 'triangle' && e.faceIndex != null) {
-      nextMap = paintColorTriangleOnGeometry(stlBaseResult.geo, e.faceIndex, effExt, curMap);
+    } else if (colorPaintConfig.tool === 'triangle' && targetFaceIdx != null) {
+      nextMap = paintColorTriangleOnGeometry(paintTargetGeo, targetFaceIdx, effExt, curMap);
     } else {
       nextMap = paintColorSphereWorldOnMesh(
-        hitMesh,
+        targetMesh,
         e.point,
         colorPaintConfig.radiusMm,
         effExt,
@@ -1849,26 +1946,26 @@ function SingleInstancePreview({
   };
 
   const singleColorOverlayGeo = useMemo(() => {
-    if (!stlBaseResult || ghostMode) return null;
+    if (!paintTargetGeo || ghostMode) return null;
     const cMap = inst.color_paint_map ?? {};
     if (Object.keys(cMap).length === 0) return null;
     return buildColorPaintOverlayGeometry(
-      stlBaseResult.geo,
+      paintTargetGeo,
       cMap,
       (extruderColors && extruderColors.length > 0 ? extruderColors : colorPaintConfig?.extruderColors) ?? [],
     );
-  }, [stlBaseResult, ghostMode, inst.color_paint_map, colorPaintConfig?.extruderColors, extruderColors]);
+  }, [paintTargetGeo, ghostMode, inst.color_paint_map, colorPaintConfig?.extruderColors, extruderColors]);
 
   useEffect(() => () => singleColorOverlayGeo?.dispose(), [singleColorOverlayGeo]);
 
   useEffect(() => {
-    if (stlBaseResult?.geo && colorPaintConfig?.isTarget) {
-      colorPaintConfig.onReportTriCount?.(getGeometryTriangleCount(stlBaseResult.geo));
+    if (paintTargetGeo && colorPaintConfig?.isTarget) {
+      colorPaintConfig.onReportTriCount?.(getGeometryTriangleCount(paintTargetGeo));
     }
-  }, [stlBaseResult, colorPaintConfig?.isTarget]);
+  }, [paintTargetGeo, colorPaintConfig?.isTarget]);
 
   const singleSupportOverlayGeo = useMemo(() => {
-    if (!stlBaseResult || ghostMode) return null;
+    if (!paintTargetGeo || ghostMode) return null;
     const pMap = inst.support_paint_map ?? {};
     const showOverhangs = Boolean(
       supportPaintConfig?.active &&
@@ -1877,13 +1974,13 @@ function SingleInstancePreview({
     );
     if (Object.keys(pMap).length === 0 && !showOverhangs) return null;
     return buildSupportPaintOverlayGeometry(
-      stlBaseResult.geo,
+      paintTargetGeo,
       pMap,
       showOverhangs,
       supportPaintConfig?.overhangThresholdDeg ?? 40,
     );
   }, [
-    stlBaseResult,
+    paintTargetGeo,
     ghostMode,
     inst.support_paint_map,
     supportPaintConfig?.active,
@@ -1895,10 +1992,10 @@ function SingleInstancePreview({
   useEffect(() => () => singleSupportOverlayGeo?.dispose(), [singleSupportOverlayGeo]);
 
   useEffect(() => {
-    if (stlBaseResult?.geo && supportPaintConfig?.isTarget) {
-      supportPaintConfig.onReportTriCount?.(getGeometryTriangleCount(stlBaseResult.geo));
+    if (paintTargetGeo && supportPaintConfig?.isTarget) {
+      supportPaintConfig.onReportTriCount?.(getGeometryTriangleCount(paintTargetGeo));
     }
-  }, [stlBaseResult, supportPaintConfig?.isTarget]);
+  }, [paintTargetGeo, supportPaintConfig?.isTarget]);
 
   const commitGizmo = () => {
     onDraggingChange(false);
@@ -1938,29 +2035,88 @@ function SingleInstancePreview({
     }
   };
 
+  const overlaysContent = (
+    <>
+      {singleColorOverlayGeo && (
+        <mesh geometry={singleColorOverlayGeo} scale={gpuScale} renderOrder={9} raycast={() => null}>
+          <meshStandardMaterial
+            vertexColors
+            roughness={0.35}
+            metalness={0.08}
+            side={THREE.DoubleSide}
+            polygonOffset
+            polygonOffsetFactor={-1}
+            polygonOffsetUnits={-1}
+          />
+        </mesh>
+      )}
+      {singleSupportOverlayGeo && (
+        <mesh geometry={singleSupportOverlayGeo} scale={gpuScale} renderOrder={10} raycast={() => null}>
+          <meshBasicMaterial
+            vertexColors
+            transparent
+            opacity={0.85}
+            side={THREE.DoubleSide}
+            polygonOffset
+            polygonOffsetFactor={-1}
+            polygonOffsetUnits={-1}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+    </>
+  );
+
   const innerContent = threeMfBaseResult ? (
-    <primitive
-      object={threeMfBaseResult}
-      scale={gpuScale}
-      onClick={handleClick}
-      onPointerDown={(e: ThreeEvent<PointerEvent>) => {
-        if (
-          !ghostMode &&
-          isSelected &&
-          e.button === 0 &&
-          !supportPaintConfig?.active &&
-          !colorPaintConfig?.active &&
-          activeCadTool !== 'cut' &&
-          activeCadTool !== 'measure' &&
-          activeCadTool !== 'lay_on_face' &&
-          onStartDirectDrag
-        ) {
-          e.stopPropagation();
-          onStartDirectDrag(e);
-        }
-      }}
-      onPointerMove={handlePointerMove}
-    />
+    <>
+      <primitive
+        object={threeMfBaseResult}
+        scale={gpuScale}
+        onClick={handleClick}
+        onPointerDown={(e: ThreeEvent<PointerEvent>) => {
+          if (supportPaintConfig?.active) {
+            e.stopPropagation();
+            applySinglePaintAtEvent(e, false);
+            return;
+          }
+          if (colorPaintConfig?.active) {
+            e.stopPropagation();
+            applySingleColorPaintAtEvent(e, false);
+            return;
+          }
+          if (
+            !ghostMode &&
+            isSelected &&
+            e.button === 0 &&
+            activeCadTool !== 'cut' &&
+            activeCadTool !== 'measure' &&
+            activeCadTool !== 'lay_on_face' &&
+            onStartDirectDrag
+          ) {
+            e.stopPropagation();
+            onStartDirectDrag(e);
+          }
+        }}
+        onPointerMove={handlePointerMove}
+        onPointerOut={() => {
+          if (supportPaintConfig?.active) {
+            supportPaintConfig.onHoverCursor(null);
+            supportPaintConfig.onHoverMeshChange?.(false);
+          }
+          if (colorPaintConfig?.active) {
+            colorPaintConfig.onHoverCursor(null);
+            colorPaintConfig.onHoverMeshChange?.(false);
+          }
+        }}
+        onContextMenu={(e: ThreeEvent<MouseEvent>) => {
+          if (supportPaintConfig?.active || colorPaintConfig?.active) {
+            e.stopPropagation();
+            e.nativeEvent.preventDefault();
+          }
+        }}
+      />
+      {overlaysContent}
+    </>
   ) : stlBaseResult ? (
     <>
       <mesh
@@ -2029,33 +2185,7 @@ function SingleInstancePreview({
           />
         )}
       </mesh>
-      {singleColorOverlayGeo && (
-        <mesh geometry={singleColorOverlayGeo} scale={gpuScale} renderOrder={9} raycast={() => null}>
-          <meshStandardMaterial
-            vertexColors
-            roughness={0.35}
-            metalness={0.08}
-            side={THREE.DoubleSide}
-            polygonOffset
-            polygonOffsetFactor={-1}
-            polygonOffsetUnits={-1}
-          />
-        </mesh>
-      )}
-      {singleSupportOverlayGeo && (
-        <mesh geometry={singleSupportOverlayGeo} scale={gpuScale} renderOrder={10} raycast={() => null}>
-          <meshBasicMaterial
-            vertexColors
-            transparent
-            opacity={0.85}
-            side={THREE.DoubleSide}
-            polygonOffset
-            polygonOffsetFactor={-1}
-            polygonOffsetUnits={-1}
-            depthWrite={false}
-          />
-        </mesh>
-      )}
+      {overlaysContent}
     </>
   ) : null;
 
