@@ -1818,8 +1818,8 @@ def _build_contextual_fixed_options(
             out.append(
                 AISubOption(
                     id="qo_high_contrast_purge",
-                    label="Torre Compacta Anti-Pelos (4 Cabezales)",
-                    description="Torre type2 compacta (12 mm, flush=0) + ooze_prevention y precalentamiento para evitar pelos sin desperdicio.",
+                    label="Torre de Cebado Anti-Pelos (4 Cabezales)",
+                    description="Mantiene torre type1 nativa + ooze_prevention y precalentamiento para estabilizar presión sin sub-extrusión.",
                     preset_id="estandar",
                     layer_height=eff_lh,
                     calibrated_speed_mms=min(base_spd, 55) if is_small_detail else base_spd,

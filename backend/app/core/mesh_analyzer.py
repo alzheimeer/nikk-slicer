@@ -2773,35 +2773,6 @@ def analyze_model_file(
             material=material,
         )
 
-    # En impresoras de 4 cabezales independientes, si el modelo es multicolor con color dominante o detalle acotado en Z,
-    # optimizar la torre de purga en cualquier arquetipo (torre compacta anti-pelos sin sacrificar calidad)
-    if (
-        is_multicolor
-        and printer.profile_id == "creator5_pro"
-        and analysis_res.detected_recipe is not None
-    ):
-        pct_vals = list(extruder_triangle_percentages.values()) if extruder_triangle_percentages else []
-        has_dominant_pct = bool(pct_vals) and max(pct_vals) >= 70.0
-        total_h_mm = float(analysis_res.dimensions_mm.z or 0.0)
-        z_spans = [
-            float(dc.z_max_mm - dc.z_min_mm)
-            for dc in (detected_colors_list or [])
-            if dc.z_min_mm is not None and dc.z_max_mm is not None
-        ]
-        has_bounded_detail_z = (
-            total_h_mm > 1.0
-            and len(z_spans) >= 2
-            and min(z_spans) <= total_h_mm * 0.72
-        )
-        if has_dominant_pct or has_bounded_detail_z:
-            analysis_res.detected_recipe.params["enable_prime_tower"] = True
-            analysis_res.detected_recipe.params["prime_tower_mode"] = "ultra_save"
-            desc = analysis_res.detected_recipe.description or ""
-            if "torre compacta" not in desc.lower():
-                analysis_res.detected_recipe.description = (
-                    desc.rstrip(".") + " + torre compacta anti-pelos."
-                )
-
     return analysis_res
 
 
