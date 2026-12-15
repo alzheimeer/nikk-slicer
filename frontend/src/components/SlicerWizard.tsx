@@ -4627,7 +4627,9 @@ export function SlicerWizard({
                               className={`rounded-lg border transition ${
                                 isSelectedPreview
                                   ? 'border-emerald-400/80 bg-emerald-500/15 ring-1 ring-emerald-400/40'
-                                  : 'border-slate-800 bg-slate-900/90 hover:border-cyan-500/50 hover:bg-cyan-500/10'
+                                  : opt.is_recommended
+                                    ? 'border-cyan-500/45 bg-cyan-950/20 hover:border-cyan-400/70 hover:bg-cyan-500/10'
+                                    : 'border-slate-800 bg-slate-900/90 hover:border-cyan-500/50 hover:bg-cyan-500/10'
                               }`}
                             >
                               <button
@@ -4644,9 +4646,14 @@ export function SlicerWizard({
                                 className="flex w-full flex-col items-start px-2.5 py-1.5 text-left disabled:opacity-45"
                               >
                                 <div className="flex w-full items-center justify-between gap-1">
-                                  <span className="text-[10px] font-semibold text-slate-100">
+                                  <span className="flex items-center gap-1 text-[10px] font-semibold text-slate-100">
                                     {isSelectedPreview ? '✓ ' : ''}
                                     {opt.label}
+                                    {opt.is_recommended && (
+                                      <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[8px] font-bold text-emerald-300">
+                                        ★ Rec
+                                      </span>
+                                    )}
                                   </span>
                                   <span className="shrink-0 font-mono text-[9px] font-semibold text-amber-200">
                                     {opt.estimated_time_str}

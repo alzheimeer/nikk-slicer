@@ -1672,12 +1672,18 @@ def _build_contextual_fixed_options(
     rot_y: float = 0.0,
     rot_z: float = 0.0,
     best_euler: tuple[float, float, float] | None = None,
+    dimensions_mm: DimensionsMM | None = None,
 ) -> list[AISubOption]:
     mat_c = get_material_constraints(material, nozzle_diameter)
     prt_c = get_printer_constraints(printer_id, material, nozzle_diameter)
     mat = str(mat_c["material"])
     q_max = float(prt_c["q_max_mm3_s"])
     eff_prio = priority if priority in ("quality", "speed", "balanced", "character_faces") else "balanced"
+    is_independent_multi = resolve_profile_id(printer_id) == "creator5_pro"
+    dx = float(dimensions_mm.x) if dimensions_mm else 60.0
+    dy = float(dimensions_mm.y) if dimensions_mm else 60.0
+    dz = float(dimensions_mm.z) if dimensions_mm else 60.0
+    is_small_detail = max(dx, dy, dz) <= 35.0 or (dx * dy * dz / 1000.0) <= 12.0
     sup_cal = get_material_support_profile(
         mat,
         priority=eff_prio,
@@ -1808,41 +1814,71 @@ def _build_contextual_fixed_options(
             )
         )
     if is_multicolor or (color_list and len(color_list) > 1):
-        out.append(
-            AISubOption(
-                id="qo_high_contrast_purge",
-                label="Purga Reforzada Oscuro → Claro (1.20×)",
-                description="Escala 1.20× flush_volumes_matrix en transiciones oscuro→claro (descarga externa), manteniendo flush_into_infill=false y torre compacta ≤25 mm.",
-                preset_id="estandar",
-                layer_height=eff_lh,
-                calibrated_speed_mms=base_spd,
-                calibrated_temp_c=base_temp,
-                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.06)))),
-                estimated_time_seconds=max(120, int(round(base_seconds * 1.06))),
-                quality_overrides=["high_contrast_purge"],
+        if is_independent_multi:
+            out.append(
+                AISubOption(
+                    id="qo_high_contrast_purge",
+                    label="Torre Compacta Anti-Pelos (4 Cabezales)",
+                    description="Torre type2 compacta (12 mm, flush=0) + ooze_prevention y precalentamiento para evitar pelos sin desperdicio.",
+                    preset_id="estandar",
+                    layer_height=eff_lh,
+                    calibrated_speed_mms=min(base_spd, 55) if is_small_detail else base_spd,
+                    calibrated_temp_c=min(base_temp, 245) if (mat == "petg" and is_small_detail) else base_temp,
+                    estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.02)))),
+                    estimated_time_seconds=max(120, int(round(base_seconds * 1.02))),
+                    quality_overrides=["high_contrast_purge"],
+                    support_type="tree(auto)",
+                    support_style="organic",
+                )
             )
-        )
+        else:
+            out.append(
+                AISubOption(
+                    id="qo_high_contrast_purge",
+                    label="Purga Reforzada Oscuro → Claro (1.20×)",
+                    description="Escala 1.20× flush_volumes_matrix en transiciones oscuro→claro (descarga externa), manteniendo flush_into_infill=false y torre compacta ≤25 mm.",
+                    preset_id="estandar",
+                    layer_height=eff_lh,
+                    calibrated_speed_mms=base_spd,
+                    calibrated_temp_c=base_temp,
+                    estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.06)))),
+                    estimated_time_seconds=max(120, int(round(base_seconds * 1.06))),
+                    quality_overrides=["high_contrast_purge"],
+                )
+            )
     if category != "lithophane_flat" and (hero_face_detected or has_supports or is_multicolor):
+        polish_desc = (
+            "Combina Capa Adaptativa + Soportes Anti-Cicatriz + Torre Compacta Anti-Pelos (4 cabezales)."
+            if is_independent_multi
+            else "Combina Capa Adaptativa + Soportes Anti-Cicatriz + Purga Reforzada 1.20× en descarga externa."
+        )
         out.append(
             AISubOption(
                 id="qo_full_character_polish",
                 label="Acabado Profesional Completo (Todo en 1)",
-                description="Combina Capa Adaptativa + Soportes Anti-Cicatriz + Purga Reforzada 1.20× en descarga externa.",
+                description=polish_desc,
                 preset_id="estandar",
                 layer_height=eff_lh,
-                calibrated_speed_mms=base_spd,
-                calibrated_temp_c=base_temp,
-                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.20)))),
-                estimated_time_seconds=max(120, int(round(base_seconds * 1.20))),
+                calibrated_speed_mms=min(base_spd, 55) if is_small_detail else base_spd,
+                calibrated_temp_c=min(base_temp, 245) if (mat == "petg" and is_small_detail) else base_temp,
+                estimated_time_str=_format_est_time(max(120, int(round(base_seconds * 1.16)))),
+                estimated_time_seconds=max(120, int(round(base_seconds * 1.16))),
                 quality_overrides=["full_character_polish"],
+                support_type="tree(auto)",
+                support_style="organic",
             )
         )
 
     for pid, lbl, desc, lh, mult, spd_fac in specs:
         sec = max(120, int(round(base_seconds * mult)))
+        eff_spd_fac = min(spd_fac, 0.68) if (is_small_detail and eff_prio != "speed") else spd_fac
         spd, temp = _calibrated_speed_and_temp_for_layer(
-            printer_id, mat, nozzle_diameter, lh, high_speed=high_speed, speed_factor=spd_fac
+            printer_id, mat, nozzle_diameter, lh, high_speed=high_speed, speed_factor=eff_spd_fac
         )
+        if is_small_detail and eff_prio != "speed":
+            spd = min(spd, 55)
+            if mat == "petg":
+                temp = min(temp, 245)
         opt_sup_type = "tree(auto)"
         opt_sup_style = "organic"
         if eff_prio == "speed" or pid in ("turbo_shielded", "anti_support_fast", "safe_fast"):
@@ -1911,6 +1947,9 @@ def _build_contextual_fixed_options(
         if eff_prio == "character_faces":
             rank = 0 if pid_low in ("char_premium", "char_ultra", "char_smooth", "anti_scar_supports") or "adaptive_layers" in item.quality_overrides or "full_character_polish" in item.quality_overrides else 1
             return (rank, item.layer_height)
+        if is_small_detail:
+            rank = 0 if pid_low in ("char_premium", "char_ultra", "anti_scar_supports") or "adaptive_layers" in item.quality_overrides or item.layer_height <= 0.16 else 1
+            return (rank, item.layer_height)
         rank = 0 if pid_low in ("balanced", "char_smooth", "structural", "anti_scar_supports") or 0.15 <= item.layer_height <= 0.22 else 1
         return (rank, abs(item.layer_height - 0.18))
 
@@ -1921,6 +1960,25 @@ def _build_contextual_fixed_options(
         for item in out
     ]
     out.sort(key=_priority_score)
+
+    # Marcar múltiples opciones recomendadas (hasta 3) adaptadas al modelo y prioridad
+    max_rec = 2 if eff_prio == "speed" else 3
+    rec_count = 0
+    seen_rec_keys: set[str] = set()
+    for idx_o, item in enumerate(out):
+        if rec_count >= max_rec:
+            break
+        key = f"{item.preset_id}:{item.layer_height:.2f}"
+        if key in seen_rec_keys:
+            continue
+        # En piezas pequeñas no recomendar > 0.16 mm salvo prioridad velocidad
+        if is_small_detail and eff_prio != "speed" and item.layer_height > 0.16 + 1e-6:
+            continue
+        seen_rec_keys.add(key)
+        out[idx_o] = item.model_copy(update={"is_recommended": True})
+        rec_count += 1
+    if rec_count == 0 and out:
+        out[0] = out[0].model_copy(update={"is_recommended": True})
     return out
 
 
@@ -2095,9 +2153,9 @@ def analyze_model_for_ai(
     if eff_prio == "speed":
         all_resolutions.sort(key=lambda g: (g.estimated_time_seconds, -g.layer_height))
         if all_resolutions:
-            fastest_lh = all_resolutions[0].layer_height
+            fast_ths = {round(g.layer_height, 2) for g in all_resolutions[:2]}
             all_resolutions = [
-                g.model_copy(update={"is_recommended": abs(g.layer_height - fastest_lh) < 1e-4})
+                g.model_copy(update={"is_recommended": round(g.layer_height, 2) in fast_ths})
                 for g in all_resolutions
             ]
     filtered_resolutions = [g for g in all_resolutions if round(g.layer_height, 2) in allowed_set]
@@ -2119,6 +2177,7 @@ def analyze_model_for_ai(
         rot_y=req.rot_y,
         rot_z=req.rot_z,
         best_euler=best_euler,
+        dimensions_mm=req.dimensions_mm,
     )
 
     min_h = min(allowed_by_cat[category])

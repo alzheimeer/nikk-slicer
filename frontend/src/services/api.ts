@@ -1591,6 +1591,7 @@ export interface AISubOption {
   fan_speed?: number | null;
   recommended_rotation?: number[] | null;
   changed_params?: string[];
+  is_recommended?: boolean;
 }
 
 export interface AILayerResolutionGroup {

@@ -657,6 +657,7 @@ class AISubOption(BaseModel):
     fan_speed: int | None = None
     recommended_rotation: list[float] | None = None
     changed_params: list[str] = Field(default_factory=list)
+    is_recommended: bool = False
 
 
 class AILayerResolutionGroup(BaseModel):
