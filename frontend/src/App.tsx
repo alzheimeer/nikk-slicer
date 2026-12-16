@@ -2907,7 +2907,10 @@ export function App() {
     }
   };
 
-  const handleAutoArrange = async (instances: ModelInstanceTransform[]) => {
+  const handleAutoArrange = async (
+    instances: ModelInstanceTransform[],
+    opts?: { spread?: boolean },
+  ) => {
     if (!meshId) return;
     setIsAutoArranging(true);
     setErrorMsg(null);
@@ -2919,6 +2922,7 @@ export function App() {
         mesh_id: meshId,
         instances,
         min_distance_mm: 6,
+        spread: Boolean(opts?.spread),
       });
       const act = res.instances[0];
       const nextTransform: ModelTransform = {

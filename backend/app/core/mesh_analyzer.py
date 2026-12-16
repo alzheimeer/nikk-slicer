@@ -2952,6 +2952,7 @@ def auto_arrange_instances(
     printer: PrinterConfig,
     instances: list[ModelInstanceTransform],
     min_distance_mm: float = 6.0,
+    spread: bool = False,
 ) -> AutoArrangeResponse:
     """Empaqueta N instancias sin colisiones sobre cama circular (Delta) o rectangular."""
     if not instances:
@@ -3028,55 +3029,79 @@ def auto_arrange_instances(
             )
         return (abs(ox) + hw <= half_bx) and (abs(oy) + hd <= half_by)
 
-    def overlaps(ox: float, oy: float, w: float, d: float, placed_list: list[tuple[float, float, float, float]]) -> bool:
-        for px, py, pw, pd in placed_list:
-            if (
-                abs(ox - px) < (w + pw) * 0.5 + min_distance_mm
-                and abs(oy - py) < (d + pd) * 0.5 + min_distance_mm
+    def _pack_with_gap(gap_mm: float) -> tuple[dict[int, tuple[float, float]], int]:
+        def overlaps(ox: float, oy: float, w: float, d: float, placed_list: list[tuple[float, float, float, float]]) -> bool:
+            for px, py, pw, pd in placed_list:
+                if (
+                    abs(ox - px) < (w + pw) * 0.5 + gap_mm
+                    and abs(oy - py) < (d + pd) * 0.5 + gap_mm
+                ):
+                    return True
+            return False
+
+        # Ordenar mayor a menor área para empaquetado óptimo tipo Arrange.cpp
+        ordered = sorted(footprints, key=lambda item: (item[1] * item[2], item[3]), reverse=True)
+        placed: list[tuple[float, float, float, float]] = []
+        p_map: dict[int, tuple[float, float]] = {}
+        ov_count = 0
+
+        for idx, w, d, h in ordered:
+            found: tuple[float, float] | None = None
+            for cx, cy in candidates:
+                if not inside_bed(cx, cy, w, d):
+                    continue
+                if not overlaps(cx, cy, w, d, placed):
+                    found = (cx, cy)
+                    break
+
+            if found is None:
+                ov_count += 1
+                # Colocar fuera en anillo auxiliar para visibilidad si excede la cama
+                angle = (len(placed) * 2.399963)
+                dist = (max_r if is_delta else max(half_bx, half_by)) + max(w, d) * 0.65
+                found = (round(math.cos(angle) * dist, 1), round(math.sin(angle) * dist, 1))
+
+            placed.append((found[0], found[1], w, d))
+            p_map[idx] = found
+
+        # Recentrar el conjunto completo si cabe holgadamente en la cama para simetría estética
+        if ov_count == 0 and placed:
+            all_min_x = min(px - pw * 0.5 for px, _, pw, _ in placed)
+            all_max_x = max(px + pw * 0.5 for px, _, pw, _ in placed)
+            all_min_y = min(py - pd * 0.5 for _, py, _, pd in placed)
+            all_max_y = max(py + pd * 0.5 for _, py, _, pd in placed)
+            shift_x = -(all_min_x + all_max_x) * 0.5
+            shift_y = -(all_min_y + all_max_y) * 0.5
+            if all(
+                inside_bed(p_map[i][0] + shift_x, p_map[i][1] + shift_y, w, d)
+                for i, w, d, _ in footprints
             ):
-                return True
-        return False
+                for i in p_map:
+                    ox, oy = p_map[i]
+                    p_map[i] = (round(ox + shift_x, 2), round(oy + shift_y, 2))
+        return p_map, ov_count
 
-    # Ordenar mayor a menor área para empaquetado óptimo tipo Arrange.cpp
-    ordered = sorted(footprints, key=lambda item: (item[1] * item[2], item[3]), reverse=True)
-    placed: list[tuple[float, float, float, float]] = []
-    placed_map: dict[int, tuple[float, float]] = {}
-    overflow_count = 0
-
-    for idx, w, d, h in ordered:
-        found: tuple[float, float] | None = None
-        for cx, cy in candidates:
-            if not inside_bed(cx, cy, w, d):
-                continue
-            if not overlaps(cx, cy, w, d, placed):
-                found = (cx, cy)
+    eff_gap_mm = float(min_distance_mm)
+    placed_map, overflow_count = _pack_with_gap(eff_gap_mm)
+    if spread and overflow_count == 0 and len(eff_instances) >= 2:
+        # Búsqueda binaria de la máxima holgura uniforme que mantenga todas las piezas dentro del plato
+        lo = eff_gap_mm
+        hi = min(110.0, max(bound_lim * 0.9, eff_gap_mm + 10.0))
+        best_gap = lo
+        best_map = placed_map
+        for _ in range(10):
+            mid = round((lo + hi) * 0.5, 1)
+            if mid <= lo + 0.3:
                 break
-
-        if found is None:
-            overflow_count += 1
-            # Colocar fuera en anillo auxiliar para visibilidad si excede la cama
-            angle = (len(placed) * 2.399963)
-            dist = (max_r if is_delta else max(half_bx, half_by)) + max(w, d) * 0.65
-            found = (round(math.cos(angle) * dist, 1), round(math.sin(angle) * dist, 1))
-
-        placed.append((found[0], found[1], w, d))
-        placed_map[idx] = found
-
-    # Recentrar el conjunto completo si cabe holgadamente en la cama para simetría estética
-    if overflow_count == 0 and placed:
-        all_min_x = min(px - pw * 0.5 for px, _, pw, _ in placed)
-        all_max_x = max(px + pw * 0.5 for px, _, pw, _ in placed)
-        all_min_y = min(py - pd * 0.5 for _, py, _, pd in placed)
-        all_max_y = max(py + pd * 0.5 for _, py, _, pd in placed)
-        shift_x = -(all_min_x + all_max_x) * 0.5
-        shift_y = -(all_min_y + all_max_y) * 0.5
-        if all(
-            inside_bed(placed_map[i][0] + shift_x, placed_map[i][1] + shift_y, w, d)
-            for i, w, d, _ in footprints
-        ):
-            for i in placed_map:
-                ox, oy = placed_map[i]
-                placed_map[i] = (round(ox + shift_x, 2), round(oy + shift_y, 2))
+            cand_map, cand_ov = _pack_with_gap(mid)
+            if cand_ov == 0:
+                best_gap = mid
+                best_map = cand_map
+                lo = mid
+            else:
+                hi = mid
+        eff_gap_mm = best_gap
+        placed_map = best_map
 
     for i, inst in enumerate(eff_instances):
         ox, oy = placed_map[i]
@@ -3086,8 +3111,9 @@ def auto_arrange_instances(
             inst.offset_z = 0.0
 
     analysis = analyze_model_file(model_path, printer, instances=eff_instances)
+    action_lbl = "Distribución amplia" if spread else "Auto-ordenamiento"
     msg = (
-        f"Auto-ordenamiento completado para {len(eff_instances)} piezas (holgura {min_distance_mm:.0f} mm)."
+        f"{action_lbl} completado para {len(eff_instances)} piezas (holgura {eff_gap_mm:.1f} mm)."
         if overflow_count == 0 and analysis.fits_in_volume
         else f"Auto-ordenamiento parcial: {overflow_count} pieza(s) exceden el área disponible (altura máx {max_z_bed:.0f} mm)."
     )

@@ -123,7 +123,7 @@ interface Viewport3DProps {
   selectedOrientationId?: string | null;
   onSelectOrientation?: (option: OrientationOption) => void;
   onCloseOrientations?: () => void;
-  onAutoArrange?: (instances: ModelInstanceTransform[]) => Promise<void> | void;
+  onAutoArrange?: (instances: ModelInstanceTransform[], opts?: { spread?: boolean }) => Promise<void> | void;
   isAutoArranging?: boolean;
   onFetchLayOnFaces?: () => Promise<LayOnFaceCandidate[]>;
   onCutMesh?: (params: {
@@ -1246,20 +1246,19 @@ export function arrangeSceneObjectsOnBed(
   allObjects: SceneObjectTransform[],
   targetIds: Set<string>,
   printer: PrinterInfo | null,
+  spread = false,
 ): SceneObjectTransform[] {
   const toArrange = allObjects.filter((o) => targetIds.has(o.object_id));
   if (toArrange.length === 0) return allObjects;
 
-  const spacing = 4;
   const isDelta = printer?.kinematics === 'delta';
+  const maxR = ((printer?.diameter_mm ?? 260) / 2) - 6;
   const maxWidth = isDelta
     ? Math.max(80, ((printer?.diameter_mm ?? 260) * 0.72))
     : Math.max(80, (printer?.bed_mm?.[0] ?? 256) - 16);
-
-  let curX = 0;
-  let curY = 0;
-  let rowMaxH = 0;
-  const placed: Array<{ id: string; px: number; py: number; w: number; h: number }> = [];
+  const maxDepth = isDelta
+    ? maxWidth
+    : Math.max(80, (printer?.bed_mm?.[1] ?? 256) - 16);
 
   const sorted = [...toArrange].sort((a, b) => {
     const ha = (a.dimensions_mm?.[1] || 40) * ((a.scale_y ?? a.scale_percent) / 100);
@@ -1267,32 +1266,74 @@ export function arrangeSceneObjectsOnBed(
     return hb - ha;
   });
 
-  for (const obj of sorted) {
-    const w = Math.max(8, (obj.dimensions_mm?.[0] || 40) * ((obj.scale_x ?? obj.scale_percent) / 100));
-    const h = Math.max(8, (obj.dimensions_mm?.[1] || 40) * ((obj.scale_y ?? obj.scale_percent) / 100));
-    if (curX > 0 && curX + w > maxWidth) {
-      curX = 0;
-      curY += rowMaxH + spacing;
-      rowMaxH = 0;
+  const packWithSpacing = (spacing: number) => {
+    let curX = 0;
+    let curY = 0;
+    let rowMaxH = 0;
+    const placed: Array<{ id: string; px: number; py: number; w: number; h: number }> = [];
+
+    for (const obj of sorted) {
+      const w = Math.max(8, (obj.dimensions_mm?.[0] || 40) * ((obj.scale_x ?? obj.scale_percent) / 100));
+      const h = Math.max(8, (obj.dimensions_mm?.[1] || 40) * ((obj.scale_y ?? obj.scale_percent) / 100));
+      if (curX > 0 && curX + w > maxWidth) {
+        curX = 0;
+        curY += rowMaxH + spacing;
+        rowMaxH = 0;
+      }
+      placed.push({ id: obj.object_id, px: curX + w / 2, py: curY + h / 2, w, h });
+      curX += w + spacing;
+      rowMaxH = Math.max(rowMaxH, h);
     }
-    placed.push({ id: obj.object_id, px: curX + w / 2, py: curY + h / 2, w, h });
-    curX += w + spacing;
-    rowMaxH = Math.max(rowMaxH, h);
+
+    const minX = Math.min(...placed.map((p) => p.px - p.w / 2));
+    const maxX = Math.max(...placed.map((p) => p.px + p.w / 2));
+    const minY = Math.min(...placed.map((p) => p.py - p.h / 2));
+    const maxY = Math.max(...placed.map((p) => p.py + p.h / 2));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+
+    const fits = placed.every((p) => {
+      const ox = p.px - cx;
+      const oy = p.py - cy;
+      const hw = p.w / 2;
+      const hh = p.h / 2;
+      if (isDelta) {
+        return (
+          Math.hypot(ox - hw, oy - hh) <= maxR &&
+          Math.hypot(ox + hw, oy - hh) <= maxR &&
+          Math.hypot(ox - hw, oy + hh) <= maxR &&
+          Math.hypot(ox + hw, oy + hh) <= maxR
+        );
+      }
+      return Math.abs(ox) + hw <= maxWidth / 2 + 4 && Math.abs(oy) + hh <= maxDepth / 2 + 4;
+    });
+
+    return { placed, cx, cy, fits };
+  };
+
+  let best = packWithSpacing(4);
+  if (spread && toArrange.length >= 2 && best.fits) {
+    let lo = 4;
+    let hi = Math.min(80, Math.max(20, maxWidth * 0.4));
+    for (let i = 0; i < 10; i++) {
+      const mid = Math.round(((lo + hi) / 2) * 10) / 10;
+      if (mid <= lo + 0.3) break;
+      const cand = packWithSpacing(mid);
+      if (cand.fits) {
+        best = cand;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
   }
 
-  const minX = Math.min(...placed.map((p) => p.px - p.w / 2));
-  const maxX = Math.max(...placed.map((p) => p.px + p.w / 2));
-  const minY = Math.min(...placed.map((p) => p.py - p.h / 2));
-  const maxY = Math.max(...placed.map((p) => p.py + p.h / 2));
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-
   const byId = new Map(
-    placed.map((p) => [
+    best.placed.map((p) => [
       p.id,
       {
-        offset_x: Math.round((p.px - cx) * 10) / 10,
-        offset_y: Math.round((p.py - cy) * 10) / 10,
+        offset_x: Math.round((p.px - best.cx) * 10) / 10,
+        offset_y: Math.round((p.py - best.cy) * 10) / 10,
       },
     ]),
   );
@@ -4440,54 +4481,78 @@ export function Viewport3D({
                 );
               })()}
 
-              {(onAutoArrange || sceneObjects.length > 1) && (
-                <button
-                  type="button"
-                  disabled={isAutoArranging}
-                  onClick={() => {
-                    if (sceneObjects.length > 1 && onChangeSceneObjects) {
-                      const activePlate =
-                        plates.find((p) => p.id === activePlateId) ?? plates[0];
-                      const [pcx, pcy] = activePlate?.center_offset ?? [0, 0];
-                      const onActivePlate = sceneObjects.filter(
-                        (o) => (o.plate_id || 'plate_1') === activePlateId,
-                      );
-                      const pool = onActivePlate.length > 0 ? onActivePlate : sceneObjects;
-                      const useSelection =
-                        selectedObjectIds.length >= 2 &&
-                        selectedObjectIds.length < pool.length;
-                      const targetSetIds = useSelection
-                        ? new Set(selectedObjectIds)
-                        : new Set(pool.map((o) => o.object_id));
-                      const arrangedLocal = arrangeSceneObjectsOnBed(pool, targetSetIds, printer);
-                      const arrangedMap = new Map(
-                        arrangedLocal.map((o) => [
-                          o.object_id,
-                          {
-                            ...o,
-                            offset_x: Math.round((o.offset_x + pcx) * 100) / 100,
-                            offset_y: Math.round((o.offset_y + pcy) * 100) / 100,
-                          },
-                        ]),
-                      );
-                      onChangeSceneObjects(
-                        sceneObjects.map((o) => arrangedMap.get(o.object_id) ?? o),
-                      );
-                    } else if (onAutoArrange) {
-                      void onAutoArrange(instances);
-                    }
-                  }}
-                  title="Auto-Ordenar piezas en la cama"
-                  className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:border-cyan-500/60 disabled:opacity-50"
-                >
-                  {isAutoArranging ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <LayoutGrid className="h-3.5 w-3.5" />
-                  )}
-                  <span>Ordenar</span>
-                </button>
-              )}
+              {(onAutoArrange || sceneObjects.length > 1) && (() => {
+                const triggerArrange = (spreadMode: boolean) => {
+                  if (sceneObjects.length > 1 && onChangeSceneObjects) {
+                    const activePlate =
+                      plates.find((p) => p.id === activePlateId) ?? plates[0];
+                    const [pcx, pcy] = activePlate?.center_offset ?? [0, 0];
+                    const onActivePlate = sceneObjects.filter(
+                      (o) => (o.plate_id || 'plate_1') === activePlateId,
+                    );
+                    const pool = onActivePlate.length > 0 ? onActivePlate : sceneObjects;
+                    const useSelection =
+                      selectedObjectIds.length >= 2 &&
+                      selectedObjectIds.length < pool.length;
+                    const targetSetIds = useSelection
+                      ? new Set(selectedObjectIds)
+                      : new Set(pool.map((o) => o.object_id));
+                    const arrangedLocal = arrangeSceneObjectsOnBed(
+                      pool,
+                      targetSetIds,
+                      printer,
+                      spreadMode,
+                    );
+                    const arrangedMap = new Map(
+                      arrangedLocal.map((o) => [
+                        o.object_id,
+                        {
+                          ...o,
+                          offset_x: Math.round((o.offset_x + pcx) * 100) / 100,
+                          offset_y: Math.round((o.offset_y + pcy) * 100) / 100,
+                        },
+                      ]),
+                    );
+                    onChangeSceneObjects(
+                      sceneObjects.map((o) => arrangedMap.get(o.object_id) ?? o),
+                    );
+                  } else if (onAutoArrange) {
+                    void onAutoArrange(instances, { spread: spreadMode });
+                  }
+                };
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isAutoArranging}
+                      onClick={() => triggerArrange(false)}
+                      title="Auto-Ordenar piezas en la cama (compacto)"
+                      className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:border-cyan-500/60 disabled:opacity-50"
+                    >
+                      {isAutoArranging ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <LayoutGrid className="h-3.5 w-3.5" />
+                      )}
+                      <span>Ordenar</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isAutoArranging}
+                      onClick={() => triggerArrange(true)}
+                      title="Distribuir piezas lo más alejadas posible en toda la cama para evitar colisiones"
+                      className="flex items-center gap-1 rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-2 py-1 text-[11px] font-medium text-emerald-200 hover:border-emerald-400/70 disabled:opacity-50"
+                    >
+                      {isAutoArranging ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>Distribuir</span>
+                    </button>
+                  </>
+                );
+              })()}
 
               {onExportSelection && (
                 <div className="relative">

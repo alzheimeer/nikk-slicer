@@ -1139,6 +1139,7 @@ export async function autoArrangeModels(payload: {
   mesh_id: string;
   instances: ModelInstanceTransform[];
   min_distance_mm?: number;
+  spread?: boolean;
 }): Promise<AutoArrangeResponse> {
   const res = await fetch(`${API_BASE_URL}/auto-arrange`, {
     method: 'POST',

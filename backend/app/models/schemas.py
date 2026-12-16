@@ -258,6 +258,7 @@ class AutoArrangeRequest(BaseModel):
     mesh_id: str
     instances: list[ModelInstanceTransform]
     min_distance_mm: float = Field(default=6.0, ge=1.0, le=50.0)
+    spread: bool = False
 
 
 class AutoArrangeResponse(BaseModel):

@@ -688,6 +688,7 @@ def auto_arrange_endpoint(req: AutoArrangeRequest) -> AutoArrangeResponse:
             printer=printer,
             instances=req.instances,
             min_distance_mm=req.min_distance_mm,
+            spread=req.spread,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
