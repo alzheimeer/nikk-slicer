@@ -32,6 +32,8 @@ import {
   Box,
   Calculator,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Columns3,
   Compass,
   CopyPlus,
@@ -2993,6 +2995,11 @@ export function Viewport3D({
   const [cutKeepMode, setCutKeepMode] = useState<'upper' | 'lower' | 'both'>('both');
   const [blockerRadius, setBlockerRadius] = useState<number>(8);
   const [exportMenuOpen, setExportMenuOpen] = useState<boolean>(false);
+  const [orientCarouselIdx, setOrientCarouselIdx] = useState<number>(0);
+
+  useEffect(() => {
+    setOrientCarouselIdx(0);
+  }, [orientationsData]);
   const [exportApplyTransforms, setExportApplyTransforms] = useState<boolean>(true);
   const [exportCenterOnBed, setExportCenterOnBed] = useState<boolean>(true);
   const [supportBrushTool, setSupportBrushTool] = useState<'sphere' | 'smart_fill' | 'planar'>('sphere');
@@ -7377,101 +7384,165 @@ export function Viewport3D({
                     {orientationsData.semantic_summary}
                   </span>
                 )}
+                {orientationsData.options.length > 4 && (
+                  <span className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[10px] font-mono text-slate-300">
+                    {Math.min(orientCarouselIdx + 1, orientationsData.options.length)}–
+                    {Math.min(orientCarouselIdx + 4, orientationsData.options.length)} / {orientationsData.options.length}
+                  </span>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={onCloseOrientations}
-                className="flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
-              >
-                Usar Orientación Seleccionada
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {orientationsData.options.length > 4 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setOrientCarouselIdx((prev) => Math.max(0, prev - 1))}
+                      disabled={orientCarouselIdx === 0}
+                      title="Opciones anteriores"
+                      className="rounded-lg border border-slate-700 bg-slate-950/90 p-1 text-slate-200 transition hover:border-emerald-400/60 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOrientCarouselIdx((prev) =>
+                          Math.min(Math.max(0, orientationsData.options.length - 4), prev + 1),
+                        )
+                      }
+                      disabled={orientCarouselIdx >= orientationsData.options.length - 4}
+                      title="Más opciones"
+                      className="rounded-lg border border-slate-700 bg-slate-950/90 p-1 text-slate-200 transition hover:border-emerald-400/60 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={onCloseOrientations}
+                  className="flex items-center gap-1 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                >
+                  Usar Orientación Seleccionada
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
-              {orientationsData.options.map((opt) => {
-                const isSelected = selectedOrientationId === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onSelectOrientation?.(opt)}
-                    className={`flex flex-col justify-between rounded-xl border p-2.5 text-left transition ${isSelected
-                      ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/50'
-                      : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
-                      }`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-start justify-between gap-1">
-                        <span className="text-[11px] font-semibold leading-tight text-slate-100">
-                          {opt.title}
-                        </span>
-                        <span
-                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-semibold ${opt.is_recommended
-                            ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
-                            : 'bg-slate-800 text-slate-300'
+            <div className="flex items-stretch gap-2">
+              {orientationsData.options.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() => setOrientCarouselIdx((prev) => Math.max(0, prev - 1))}
+                  disabled={orientCarouselIdx === 0}
+                  aria-label="Desplazar orientaciones a la izquierda"
+                  className="hidden sm:flex shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/85 px-1.5 text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              )}
+              <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {orientationsData.options
+                  .slice(orientCarouselIdx, orientCarouselIdx + 4)
+                  .map((opt) => {
+                  const isSelected = selectedOrientationId === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onSelectOrientation?.(opt)}
+                      className={`flex flex-col justify-between rounded-xl border p-2.5 text-left transition ${isSelected
+                        ? 'border-emerald-400 bg-emerald-500/15 ring-1 ring-emerald-400/50'
+                        : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
+                        }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-start justify-between gap-1">
+                          <span className="text-[11px] font-semibold leading-tight text-slate-100">
+                            {opt.title}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-semibold ${opt.is_recommended
+                              ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                              : 'bg-slate-800 text-slate-300'
+                              }`}
+                          >
+                            {opt.is_recommended ? (
+                              <span className="inline-flex items-center gap-0.5">
+                                <Sparkles className="h-2.5 w-2.5" />
+                                {opt.badge}
+                              </span>
+                            ) : (
+                              opt.badge
+                            )}
+                          </span>
+                        </div>
+                        <p className="line-clamp-2 text-[10px] leading-snug text-slate-400">
+                          {opt.explanation}
+                        </p>
+                        {opt.aesthetic_badge && (
+                          <p
+                            className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium ${
+                              opt.aesthetic_status === 'protected'
+                                ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200'
+                                : opt.aesthetic_status === 'exposed'
+                                  ? 'border-rose-500/40 bg-rose-500/12 text-rose-200'
+                                  : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                            }`}
+                          >
+                            {opt.aesthetic_badge}
+                          </p>
+                        )}
+                        {opt.stability_warning && (
+                          <p className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-medium text-amber-200">
+                            {opt.stability_warning}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="mt-2 space-y-1 border-t border-slate-800/80 pt-1.5 font-mono text-[10px]">
+                        <div className="flex items-center justify-between text-slate-300">
+                          <span>
+                            X/Y/Z: {opt.rotation.rx}°/{opt.rotation.ry}°/{opt.rotation.rz}°
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-slate-400">
+                          <span>Z: {opt.z_height_mm} mm</span>
+                          <span>
+                            {opt.overhang_ratio_pct === 0
+                              ? '0.0% · Sin Soportes'
+                              : `Voladizos: ${opt.overhang_ratio_pct}%`}
+                          </span>
+                        </div>
+                        <div
+                          className={`text-[10px] font-semibold ${opt.estimated_time_delta_pct.startsWith('-')
+                            ? 'text-emerald-300'
+                            : opt.estimated_time_delta_pct.startsWith('+')
+                              ? 'text-amber-300'
+                              : 'text-slate-400'
                             }`}
                         >
-                          {opt.is_recommended ? (
-                            <span className="inline-flex items-center gap-0.5">
-                              <Sparkles className="h-2.5 w-2.5" />
-                              {opt.badge}
-                            </span>
-                          ) : (
-                            opt.badge
-                          )}
-                        </span>
+                          {opt.estimated_time_delta_pct}
+                        </div>
                       </div>
-                      <p className="line-clamp-2 text-[10px] leading-snug text-slate-400">
-                        {opt.explanation}
-                      </p>
-                      {opt.aesthetic_badge && (
-                        <p
-                          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium ${
-                            opt.aesthetic_status === 'protected'
-                              ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200'
-                              : opt.aesthetic_status === 'exposed'
-                                ? 'border-rose-500/40 bg-rose-500/12 text-rose-200'
-                                : 'border-amber-500/35 bg-amber-500/10 text-amber-200'
-                          }`}
-                        >
-                          {opt.aesthetic_badge}
-                        </p>
-                      )}
-                      {opt.stability_warning && (
-                        <p className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-medium text-amber-200">
-                          {opt.stability_warning}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="mt-2 space-y-1 border-t border-slate-800/80 pt-1.5 font-mono text-[10px]">
-                      <div className="flex items-center justify-between text-slate-300">
-                        <span>
-                          X/Y/Z: {opt.rotation.rx}°/{opt.rotation.ry}°/{opt.rotation.rz}°
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-slate-400">
-                        <span>Z: {opt.z_height_mm} mm</span>
-                        <span>
-                          {opt.overhang_ratio_pct === 0
-                            ? '0.0% · Sin Soportes'
-                            : `Voladizos: ${opt.overhang_ratio_pct}%`}
-                        </span>
-                      </div>
-                      <div
-                        className={`text-[10px] font-semibold ${opt.estimated_time_delta_pct.startsWith('-')
-                          ? 'text-emerald-300'
-                          : opt.estimated_time_delta_pct.startsWith('+')
-                            ? 'text-amber-300'
-                            : 'text-slate-400'
-                          }`}
-                      >
-                        {opt.estimated_time_delta_pct}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
+              {orientationsData.options.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOrientCarouselIdx((prev) =>
+                      Math.min(Math.max(0, orientationsData.options.length - 4), prev + 1),
+                    )
+                  }
+                  disabled={orientCarouselIdx >= orientationsData.options.length - 4}
+                  aria-label="Desplazar orientaciones a la derecha"
+                  className="hidden sm:flex shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/85 px-1.5 text-slate-300 transition hover:border-emerald-500/50 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </div>
         )}

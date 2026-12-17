@@ -1124,10 +1124,11 @@ export function App() {
           material,
         });
       } catch (cachedErr) {
-        if (options.cachedMeshId && stlFile) {
+        const fallbackFile = options.file ?? stlFile;
+        if (options.cachedMeshId && fallbackFile) {
           res = await analyzeMesh({
             printerId,
-            file: stlFile,
+            file: fallbackFile,
             transform: nextTransform,
             sceneObjects: effSceneObjs.length > 0 ? effSceneObjs : undefined,
             activePlateId: effActivePlateId,
@@ -1148,7 +1149,12 @@ export function App() {
         setSupports(res.suggests_supports);
         setAdhesionType(res.suggests_raft ? 'raft' : 'none');
       }
-      if (options.file && res.detected_recipe && res.detected_recipe.archetype !== 'GENERAL') {
+      if (
+        !options.preserveUserSettings &&
+        options.file &&
+        res.detected_recipe &&
+        res.detected_recipe.archetype !== 'GENERAL'
+      ) {
         const curVals = buildCurrentProfileValuesForRecipe();
         const params = res.detected_recipe.params || {};
         const diffCount = Object.entries(params).filter(([k, v]) => {
@@ -1161,12 +1167,12 @@ export function App() {
         }
       }
 
-      if (options.file && res.plates && res.plates.length > 1) {
+      if (!options.preserveUserSettings && options.file && res.plates && res.plates.length > 1) {
         platesRef.current = res.plates;
         activePlateIdRef.current = res.plates[0].id;
         setPlates(res.plates);
         setActivePlateId(res.plates[0].id);
-      } else if (options.file) {
+      } else if (!options.preserveUserSettings && options.file) {
         const initPlates: PlateItem[] = [
           { id: 'plate_1', index: 1, name: 'Placa 01', center_offset: [0, 0], locked: false },
         ];
@@ -1177,6 +1183,7 @@ export function App() {
       }
 
       if (
+        !options.preserveUserSettings &&
         options.file &&
         !options.sceneObjectsOverride &&
         res.scene_objects &&
@@ -1210,7 +1217,7 @@ export function App() {
 
       // Al cargar un archivo .3mf nuevo, inicializar mapeo de partes y zonas de color hacia T0..T3
       // SIN sobrescribir los colores físicos reales configurados en los carretes T0..T3
-      if (options.file) {
+      if (!options.preserveUserSettings && options.file) {
         const nextMap: Record<string, number> = {};
         if (!res.is_multicolor && res.multimaterial_parts && res.multimaterial_parts.length > 0) {
           for (const p of res.multimaterial_parts) {
@@ -1964,6 +1971,9 @@ export function App() {
       }
       if (typeof params.outer_wall_speed === 'number') {
         setOuterWallSpeedOverride(params.outer_wall_speed);
+      }
+      if (typeof params.bed_temp === 'number') {
+        setBedTemp(params.bed_temp);
       }
       if (params.print_sequence === 'by_object' || params.print_sequence === 'by object') {
         setPrintSequence('by object');
@@ -3456,10 +3466,50 @@ export function App() {
       } else {
         setSlicedProfileSnapshot(null);
       }
-      const nextTransform =
+      const rawTransform =
         st.transform && typeof st.transform === 'object'
           ? (st.transform as ModelTransform)
           : DEFAULT_TRANSFORM;
+      const savedSceneObjs = Array.isArray(st.scene_objects)
+        ? (st.scene_objects as SceneObjectTransform[])
+        : [];
+      let nextTransform: ModelTransform = rawTransform;
+      if (
+        savedSceneObjs.length === 0 &&
+        (!rawTransform.instances || rawTransform.instances.length === 0) &&
+        Array.isArray(st.instances) &&
+        st.instances.length > 0
+      ) {
+        nextTransform = {
+          ...rawTransform,
+          instances: (st.instances as Array<Record<string, unknown>>).map((it, idx) => {
+            const pos = Array.isArray(it.position) ? (it.position as number[]) : [0, 0, 0];
+            const rot = Array.isArray(it.rotation) ? (it.rotation as number[]) : [0, 0, 0];
+            const scl = Array.isArray(it.scale) ? (it.scale as number[]) : [100, 100, 100];
+            return {
+              instance_id: typeof it.id === 'string' && it.id ? it.id : `inst_restored_${idx + 1}`,
+              offset_x: Number(pos[0] ?? rawTransform.offsetX ?? 0),
+              offset_y: Number(pos[1] ?? rawTransform.offsetY ?? 0),
+              offset_z: Number(pos[2] ?? rawTransform.offsetZ ?? 0),
+              rot_x: Number(rot[0] ?? rawTransform.rotX ?? 0),
+              rot_y: Number(rot[1] ?? rawTransform.rotY ?? 0),
+              rot_z: Number(rot[2] ?? rawTransform.rotZ ?? 0),
+              scale_percent: Number(scl[0] ?? rawTransform.scalePercent ?? 100),
+              scale_x: scl[0] != null ? Number(scl[0]) : null,
+              scale_y: scl[1] != null ? Number(scl[1]) : null,
+              scale_z: scl[2] != null ? Number(scl[2]) : null,
+              drop_to_bed:
+                typeof it.drop_to_bed === 'boolean'
+                  ? it.drop_to_bed
+                  : (rawTransform.dropToBed ?? true),
+              overrides: (it.overrides as ModelInstanceTransform['overrides']) ?? undefined,
+              support_paint_map:
+                (it.supportPaintMap as ModelInstanceTransform['support_paint_map']) ?? undefined,
+              support_paint_mode: (it.supportPaintMode as ModelInstanceTransform['support_paint_mode']) ?? undefined,
+            };
+          }),
+        };
+      }
       setTransform(nextTransform);
       if (typeof st.supports === 'boolean') setSupports(st.supports);
       if (typeof st.support_type === 'string') setSupportType(st.support_type as SupportType);
@@ -3473,11 +3523,19 @@ export function App() {
       if (Array.isArray(st.support_blockers)) {
         setSupportBlockers(st.support_blockers as SupportBlockerItem[]);
       }
+      const savedPlates =
+        Array.isArray(st.plates) && st.plates.length > 0 ? (st.plates as PlateItem[]) : platesRef.current;
       if (Array.isArray(st.plates) && st.plates.length > 0) {
-        setPlates(st.plates as PlateItem[]);
+        platesRef.current = savedPlates;
+        setPlates(savedPlates);
       }
+      const savedActivePlateId =
+        typeof st.active_plate_id === 'string' && st.active_plate_id
+          ? st.active_plate_id
+          : activePlateIdRef.current;
       if (typeof st.active_plate_id === 'string' && st.active_plate_id) {
-        setActivePlateId(st.active_plate_id);
+        activePlateIdRef.current = savedActivePlateId;
+        setActivePlateId(savedActivePlateId);
       }
       setActiveProjectId(proj.project_id);
       activeProjectIdRef.current = proj.project_id;
@@ -3507,14 +3565,30 @@ export function App() {
             await runAnalysis(
               (proj.printer_id as PrinterId) || selectedPrinterId,
               nextTransform,
-              { cachedMeshId: restoredMeshId, preserveUserSettings: true },
+              {
+                cachedMeshId: restoredMeshId,
+                file: loadedFile,
+                preserveUserSettings: true,
+                sceneObjectsOverride: savedSceneObjs,
+                platesOverride: savedPlates,
+                activePlateIdOverride: savedActivePlateId,
+              },
             );
           } else {
             await runAnalysis(
               (proj.printer_id as PrinterId) || selectedPrinterId,
               nextTransform,
-              { file: loadedFile, preserveUserSettings: true },
+              {
+                file: loadedFile,
+                preserveUserSettings: true,
+                sceneObjectsOverride: savedSceneObjs,
+                platesOverride: savedPlates,
+                activePlateIdOverride: savedActivePlateId,
+              },
             );
+          }
+          if (proj.gcode_text) {
+            setGcodeText(proj.gcode_text);
           }
 
           setProjectLoadState({
@@ -3522,49 +3596,48 @@ export function App() {
             progress: 85,
             subtitle: t.projectLoading.step3,
           });
-          const savedSceneObjs = Array.isArray(st.scene_objects)
-            ? (st.scene_objects as SceneObjectTransform[])
-            : [];
           if (savedSceneObjs.length > 0) {
             try {
-              const splitRes = await splitMeshObjects({
-                printerId: (proj.printer_id as PrinterId) || selectedPrinterId,
-                meshId: activeMid || undefined,
-                file: activeMid ? undefined : loadedFile,
-              });
-              const byId = new Map(savedSceneObjs.map((o) => [o.object_id, o]));
-              const restoredObjs: SceneObjectTransform[] = splitRes.scene_objects.map((fresh, idx) => {
-                const savedMatch = byId.get(fresh.object_id) ?? savedSceneObjs[idx];
-                if (savedMatch) {
-                  return {
-                    ...savedMatch,
-                    mesh_url: fresh.mesh_url,
-                  };
-                }
+              let splitRes;
+              try {
+                splitRes = await splitMeshObjects({
+                  printerId: (proj.printer_id as PrinterId) || selectedPrinterId,
+                  meshId: activeMid || undefined,
+                  file: activeMid ? undefined : loadedFile,
+                });
+              } catch {
+                splitRes = await splitMeshObjects({
+                  printerId: (proj.printer_id as PrinterId) || selectedPrinterId,
+                  file: loadedFile,
+                });
+              }
+              const freshById = new Map(splitRes.scene_objects.map((f) => [f.object_id, f]));
+              const freshByBaseName = new Map(
+                splitRes.scene_objects.map((f) => [
+                  f.name.replace(/\s*\(Copia\s*\d+\)$/i, '').trim(),
+                  f,
+                ]),
+              );
+              const restoredObjs: SceneObjectTransform[] = savedSceneObjs.map((saved) => {
+                const baseId = saved.object_id.includes('__clone_')
+                  ? saved.object_id.split('__clone_')[0]
+                  : saved.object_id;
+                const cleanName = saved.name.replace(/\s*\(Copia\s*\d+\)$/i, '').trim();
+                const freshMatch =
+                  freshById.get(saved.object_id) ??
+                  freshById.get(baseId) ??
+                  freshByBaseName.get(cleanName) ??
+                  splitRes.scene_objects[0];
                 return {
-                  object_id: fresh.object_id,
-                  name: fresh.name,
-                  extruder: fresh.extruder,
-                  color_hex: fresh.color_hex,
-                  mesh_url: fresh.mesh_url,
-                  offset_x: fresh.position?.[0] ?? 0,
-                  offset_y: fresh.position?.[1] ?? 0,
-                  offset_z: fresh.position?.[2] ?? 0,
-                  rot_x: fresh.rotation?.[0] ?? 0,
-                  rot_y: fresh.rotation?.[1] ?? 0,
-                  rot_z: fresh.rotation?.[2] ?? 0,
-                  scale_percent: fresh.scale?.[0] ?? 100,
-                  scale_x: null,
-                  scale_y: null,
-                  scale_z: null,
-                  drop_to_bed: true,
-                  dimensions_mm: fresh.dimensions_mm ?? [0, 0, 0],
+                  ...saved,
+                  mesh_url: freshMatch?.mesh_url ?? saved.mesh_url,
                 };
               });
               setSceneObjects(restoredObjs);
               setMeshId(splitRes.mesh_id);
+              const validIds = new Set(restoredObjs.map((o) => o.object_id));
               const savedSel = Array.isArray(st.selected_object_ids)
-                ? (st.selected_object_ids as string[])
+                ? (st.selected_object_ids as string[]).filter((id) => validIds.has(id))
                 : [];
               setSelectedObjectIds(
                 savedSel.length > 0
@@ -4266,6 +4339,35 @@ export function App() {
       setFuzzySkinPointDistance(opt.fuzzy_skin_point_distance);
       setAiStrategyLabel(opt.strategy_label);
       setAiQualityOverrides(qualityOverrides);
+      const matchedCtx = optionId
+        ? aiAnalysisResult?.contextual_options?.find((c) => c.id === optionId)
+        : undefined;
+      if (matchedCtx) {
+        const extraOv: Record<string, unknown> = {};
+        if (typeof matchedCtx.wall_loops === 'number') extraOv.wall_loops = matchedCtx.wall_loops;
+        if (typeof matchedCtx.bottom_shell_layers === 'number') {
+          extraOv.bottom_shell_layers = matchedCtx.bottom_shell_layers;
+        }
+        if (typeof matchedCtx.inner_wall_speed === 'number') {
+          extraOv.inner_wall_speed = matchedCtx.inner_wall_speed;
+        }
+        if (typeof matchedCtx.sparse_infill_speed === 'number') {
+          extraOv.sparse_infill_speed = matchedCtx.sparse_infill_speed;
+        }
+        if (typeof matchedCtx.default_acceleration === 'number') {
+          extraOv.default_acceleration = matchedCtx.default_acceleration;
+        }
+        if (Object.keys(extraOv).length > 0) {
+          setRecipeOverrides((prev) => ({ ...prev, ...extraOv }));
+        }
+        if (typeof matchedCtx.bed_temp === 'number') {
+          setBedTemp(matchedCtx.bed_temp);
+        }
+        if (matchedCtx.brim_type === 'outer_only' && typeof matchedCtx.brim_width_mm === 'number') {
+          setAdhesionType('brim');
+          setBrimWidthMm(matchedCtx.brim_width_mm);
+        }
+      }
       syncDynamicCardFromAI(presetId, opt);
 
       // Actualizar vista previa 3D de soportes

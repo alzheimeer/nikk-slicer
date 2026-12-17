@@ -833,8 +833,10 @@ def patch_profiles_for_job(
             )
             slot_lo = slot_cfg.spool_min if slot_cfg.spool_min is not None else slot_temps["spool_min"]
             slot_hi = slot_cfg.spool_max if slot_cfg.spool_max is not None else slot_temps["spool_max"]
-            slot_print_temp = slot_cfg.nozzle_temp or slot_temps["nozzle_temp"]
-            slot_init_temp = slot_cfg.nozzle_temp_initial_layer or slot_temps["nozzle_temp_initial_layer"]
+            raw_print_t = slot_cfg.nozzle_temp or slot_temps["nozzle_temp"]
+            raw_init_t = slot_cfg.nozzle_temp_initial_layer or slot_temps["nozzle_temp_initial_layer"]
+            slot_print_temp = max(slot_lo, min(slot_hi, int(raw_print_t)))
+            slot_init_temp = max(slot_lo, min(slot_hi, int(raw_init_t)))
 
             slot_name = f"SlicerHub {slot_cfg.material.upper()} T{idx}"
             slot_data["name"] = slot_name
@@ -1355,8 +1357,10 @@ def patch_profiles_for_job(
             if temp_boost > 0:
                 cur_t = int(float(f_data.get("nozzle_temperature", [str(request.nozzle_temp)])[0]))
                 cur_init_t = int(float(f_data.get("nozzle_temperature_initial_layer", [str(cur_t)])[0]))
-                f_data["nozzle_temperature"] = [str(min(300, cur_t + temp_boost))]
-                f_data["nozzle_temperature_initial_layer"] = [str(min(300, cur_init_t + temp_boost))]
+                raw_hi = f_data.get("nozzle_temperature_range_high", ["300"])
+                spool_ceil = int(float(raw_hi[0])) if isinstance(raw_hi, list) and raw_hi else 300
+                f_data["nozzle_temperature"] = [str(min(spool_ceil, cur_t + temp_boost))]
+                f_data["nozzle_temperature_initial_layer"] = [str(min(spool_ceil, cur_init_t + temp_boost))]
             if eff_lh >= 0.24 and profile_id == "flsun_v400":
                 if filament_key == "petg_master":
                     f_data["fan_min_speed"] = ["15"]

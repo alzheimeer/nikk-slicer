@@ -659,6 +659,14 @@ class AISubOption(BaseModel):
     recommended_rotation: list[float] | None = None
     changed_params: list[str] = Field(default_factory=list)
     is_recommended: bool = False
+    wall_loops: int | None = None
+    bottom_shell_layers: int | None = None
+    inner_wall_speed: int | None = None
+    sparse_infill_speed: int | None = None
+    default_acceleration: int | None = None
+    brim_type: str | None = None
+    brim_width_mm: float | None = None
+    bed_temp: int | None = None
 
 
 class AILayerResolutionGroup(BaseModel):

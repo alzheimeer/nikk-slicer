@@ -2773,6 +2773,60 @@ def analyze_model_file(
             material=material,
         )
 
+    # Reglas preventivas según geometría real por pieza (contacto en cama, curvas delgadas y detalles finos)
+    if analysis_res.detected_recipe is not None:
+        parts_or_objs = max(
+            1,
+            len(scene_objects_list),
+            len(parts_info) if not is_multicolor else 1,
+        )
+        contact_per_part = float(analysis_res.base_contact_area_mm2 or 0.0) / parts_or_objs
+        max_dim = max(
+            float(analysis_res.dimensions_mm.x or 0.0),
+            float(analysis_res.dimensions_mm.y or 0.0),
+            float(analysis_res.dimensions_mm.z or 0.0),
+        )
+        vol_cm3 = (
+            float(analysis_res.dimensions_mm.x or 0.0)
+            * float(analysis_res.dimensions_mm.y or 0.0)
+            * float(analysis_res.dimensions_mm.z or 0.0)
+        ) / 1000.0
+        mat_low = (material or "").strip().lower()
+        is_petg = mat_low == "petg"
+        is_thin_curved_part = (
+            0.0 < contact_per_part < 60.0
+            and float(analysis_res.overhang_ratio or 0.0) >= 0.12
+        )
+        is_small_detail = (0.0 < max_dim <= 35.0) or (0.0 < vol_cm3 <= 12.0)
+
+        p = analysis_res.detected_recipe.params
+        if is_thin_curved_part:
+            if "layer_height" in p:
+                p["layer_height"] = min(float(p["layer_height"]), 0.16)
+            else:
+                p["layer_height"] = 0.16
+            p["wall_loops"] = max(int(p.get("wall_loops") or 0), 4)
+            p["bottom_shell_layers"] = max(int(p.get("bottom_shell_layers") or 0), 5)
+            p["brim_type"] = "outer_only"
+            p["brim_width"] = max(int(p.get("brim_width") or 0), 5)
+            p["support_type"] = "tree(auto)"
+            p["support_style"] = "organic"
+            p["support_on_build_plate_only"] = True
+            p["support_top_z_distance"] = 0.28 if is_petg else 0.20
+            p["outer_wall_speed"] = min(int(p.get("outer_wall_speed") or 80), 80)
+            p["inner_wall_speed"] = min(int(p.get("inner_wall_speed") or 120), 120)
+            p["sparse_infill_speed"] = min(int(p.get("sparse_infill_speed") or 130), 130)
+            p["default_acceleration"] = min(int(p.get("default_acceleration") or 5000), 5000)
+            if is_petg:
+                p["bed_temp"] = 72
+                analysis_res.warnings.append(
+                    f"Contacto bajo por pieza (~{contact_per_part:.0f} mm²) con voladizos: se recomienda Brim 5 mm, 4 paredes, 5 capas base, capa 0.16 mm y cama PETG ≤ 72 °C en PEI."
+                )
+        if is_small_detail:
+            p["outer_wall_speed"] = min(int(p.get("outer_wall_speed") or 50), 50)
+            p["small_perimeter_speed"] = 40
+            p["slow_down_layer_time"] = max(int(p.get("slow_down_layer_time") or 0), 10)
+
     return analysis_res
 
 
@@ -3823,7 +3877,7 @@ _ARCHETYPE_PRINTER_TUNING: dict[str, dict[str, Any]] = {
         "label": "FLSUN T1 Pro",
         "vase": {"outer_wall_speed": 100, "outer_wall_line_width": 0.65, "default_acceleration": 5000},
         "planar": {"outer_wall_speed": 200, "top_surface_speed": 140, "default_acceleration": 8000},
-        "character": {"outer_wall_speed": 140, "outer_wall_acceleration": 3500, "default_acceleration": 6500},
+        "character": {"outer_wall_speed": 95, "outer_wall_acceleration": 3000, "default_acceleration": 5000},
         "curved_shell": {"outer_wall_speed_pla": 100, "outer_wall_speed_petg": 70, "outer_wall_acceleration": 2500, "default_acceleration": 4500},
         "mechanical": {"outer_wall_speed": 140, "outer_wall_acceleration": 4000, "xy_hole_compensation": 0.12},
         "batch": {"travel_speed": 500},
@@ -4816,7 +4870,36 @@ def evaluate_orientation_candidates(
 
     orig_eval = _eval_r_mat(np.eye(3), (0.0, 0.0, 0.0))
     back_eval = _eval_r_mat(_rot_x_mat(-90.0), (-90.0, 0.0, 0.0))
-    tilt_eval = _eval_r_mat(_rot_x_mat(-45.0), (-45.0, 0.0, 0.0))
+
+    # Evaluar inclinaciones diagonales de 45° en ambos ejes (Rx ±45° y Ry ±45°)
+    tilt_candidates = [
+        ("rx-45", _eval_r_mat(_rot_x_mat(-45.0), (-45.0, 0.0, 0.0))),
+        ("rx+45", _eval_r_mat(_rot_x_mat(45.0), (45.0, 0.0, 0.0))),
+        ("ry-45", _eval_r_mat(_rot_y_mat(-45.0), (0.0, -45.0, 0.0))),
+        ("ry+45", _eval_r_mat(_rot_y_mat(45.0), (0.0, 45.0, 0.0))),
+    ]
+    def _tilt_key(pair: tuple[str, dict[str, Any]]) -> tuple[int, int, int, float, float, float]:
+        _, ev = pair
+        c_area = float(ev.get("contact_area_mm2", 0.0))
+        dz_v = float(ev.get("dz", 0.0))
+        unstable = 1 if (c_area < 12.0 or (dz_v > 55.0 and c_area < 20.0)) else 0
+        return (
+            0 if ev["fits_bed"] else 1,
+            1 if ev.get("aesthetic_status") == "exposed" else 0,
+            unstable,
+            float(ev.get("hero_face_penalty", 1.0)) * (float(ev["overhang_ratio_pct"]) + 2.5),
+            dz_v,
+            -c_area,
+        )
+
+    tilt_candidates_sorted = sorted(tilt_candidates, key=_tilt_key)
+    tilt_axis_tag, tilt_eval = tilt_candidates_sorted[0]
+    tilt_alt_eval: dict[str, Any] | None = None
+    for alt_tag, alt_ev in tilt_candidates_sorted[1:]:
+        # Incluir una segunda inclinación 45° en el eje perpendicular si cabe en cama y no expone cara estética
+        if (alt_tag[:2] != tilt_axis_tag[:2]) and alt_ev["fits_bed"] and alt_ev.get("aesthetic_status") != "exposed":
+            tilt_alt_eval = alt_ev
+            break
 
     # De Lado / Perfil (Cara Limpia): evalúa Ry = -90° y Ry = +90° y elige el que mejor protege el rostro
     side_neg = _eval_r_mat(_rot_y_mat(-90.0), (0.0, -90.0, 0.0))
@@ -4893,8 +4976,8 @@ def evaluate_orientation_candidates(
             return "Rostro de perfil · Sin escalones"
         if oid == "back_down":
             return "Espalda apoyada · Frente libre"
-        if oid == "tilted_45":
-            return "Talón en cama · Menos voladizo"
+        if oid in ("tilted_45", "tilted_45_alt"):
+            return f"Inclinado 45° · {oh:.1f}% voladizo"
         return "Requiere Soportes"
 
     is_vertical_figure = (
@@ -4955,15 +5038,37 @@ def evaluate_orientation_candidates(
         },
         {
             "id": "tilted_45",
-            "title": "Inclinado 45° Atrás (Talón en Cama)",
+            "title": (
+                f"Inclinado 45° ({'Ry=' + str(tilt_eval['ry']) + '°' if abs(tilt_eval['ry']) > 1.0 else 'Rx=' + str(tilt_eval['rx']) + '°'})"
+            ),
             "badge": _dynamic_badge("tilted_45", tilt_eval),
             "ev": tilt_eval,
             "is_orig": False,
             "explanation": (
-                f"Inclina 45° hacia atrás apoyando talón en Z=0 ({tilt_eval['overhang_ratio_pct']}% voladizos); los soportes caen en la espalda."
+                f"Inclina 45° ({'Ry=' + str(tilt_eval['ry']) + '°' if abs(tilt_eval['ry']) > 1.0 else 'Rx=' + str(tilt_eval['rx']) + '°'}) en Z=0 "
+                f"({tilt_eval['overhang_ratio_pct']}% voladizos, Z={tilt_eval['dz']} mm); reduce marcas de soporte."
             ),
         },
     ]
+    if tilt_alt_eval is not None:
+        alt_axis_lbl = (
+            f"Ry={tilt_alt_eval['ry']}°"
+            if abs(tilt_alt_eval["ry"]) > 1.0
+            else f"Rx={tilt_alt_eval['rx']}°"
+        )
+        raw_options.append(
+            {
+                "id": "tilted_45_alt",
+                "title": f"Inclinado 45° Alterno ({alt_axis_lbl})",
+                "badge": _dynamic_badge("tilted_45_alt", tilt_alt_eval),
+                "ev": tilt_alt_eval,
+                "is_orig": False,
+                "explanation": (
+                    f"Inclinación 45° en eje alterno ({alt_axis_lbl}) a Z=0: "
+                    f"{tilt_alt_eval['overhang_ratio_pct']}% voladizos, base {tilt_alt_eval['contact_area_mm2']} mm²."
+                ),
+            }
+        )
 
     is_fixed_bed_rank = printer.kinematics in ("delta", "corexy")
 
@@ -4972,13 +5077,21 @@ def evaluate_orientation_candidates(
         fits_pen = 0 if ev["fits_bed"] else 1
         exposed_pen = 1 if ev.get("aesthetic_status") == "exposed" else 0
         contact_area = float(ev.get("contact_area_mm2", 0.0))
-        extreme_instab_pen = 1 if contact_area < 12.0 else 0
+        dz_val = float(ev.get("dz", 0.0))
+        slenderness = dz_val / max(1.0, math.sqrt(max(contact_area, 1.0)))
+        extreme_instab_pen = (
+            1
+            if (contact_area < 12.0 or (dz_val > 45.0 and contact_area < 25.0) or slenderness > 14.0)
+            else 0
+        )
 
         if contact_area >= 120.0:
             stab_factor = 1.0
+        elif contact_area < 35.0 and dz_val > 35.0:
+            stab_factor = 1.45
         elif is_fixed_bed_rank:
             stab_factor = 1.08
-        elif float(ev.get("dz", 0.0)) > 70.0:
+        elif dz_val > 70.0:
             stab_factor = 1.45
         else:
             stab_factor = 1.20

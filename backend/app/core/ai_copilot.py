@@ -1673,6 +1673,8 @@ def _build_contextual_fixed_options(
     rot_z: float = 0.0,
     best_euler: tuple[float, float, float] | None = None,
     dimensions_mm: DimensionsMM | None = None,
+    base_contact_area_mm2: float = 0.0,
+    parts_count: int = 1,
 ) -> list[AISubOption]:
     mat_c = get_material_constraints(material, nozzle_diameter)
     prt_c = get_printer_constraints(printer_id, material, nozzle_diameter)
@@ -1684,6 +1686,11 @@ def _build_contextual_fixed_options(
     dy = float(dimensions_mm.y) if dimensions_mm else 60.0
     dz = float(dimensions_mm.z) if dimensions_mm else 60.0
     is_small_detail = max(dx, dy, dz) <= 35.0 or (dx * dy * dz / 1000.0) <= 12.0
+    contact_per_part = float(base_contact_area_mm2 or 0.0) / max(1, int(parts_count or 1))
+    is_thin_curved_part = (
+        0.0 < contact_per_part < 60.0
+        and float(overhang_ratio or 0.0) >= 0.12
+    )
     sup_cal = get_material_support_profile(
         mat,
         priority=eff_prio,
@@ -1879,6 +1886,11 @@ def _build_contextual_fixed_options(
             spd = min(spd, 55)
             if mat == "petg":
                 temp = min(temp, 245)
+        eff_lh_opt = min(lh, 0.16) if (is_thin_curved_part and eff_prio != "speed") else lh
+        if is_thin_curved_part and eff_prio != "speed":
+            spd = min(spd, 80)
+            if mat == "petg":
+                temp = min(temp, 240)
         opt_sup_type = "tree(auto)"
         opt_sup_style = "organic"
         if eff_prio == "speed" or pid in ("turbo_shielded", "anti_support_fast", "safe_fast"):
@@ -1888,14 +1900,17 @@ def _build_contextual_fixed_options(
             opt_sup_style = "snug"
         elif eff_prio == "balanced":
             opt_sup_style = "tree_hybrid"
+        if is_thin_curved_part and eff_prio != "speed":
+            opt_sup_type = "tree(auto)"
+            opt_sup_style = "organic"
         opt_rot = rot_list if (pid in ("anti_support_fast", "anti_support_angle") or (eff_prio in ("speed", "character_faces") and has_rot_candidate)) else None
         out.append(
             AISubOption(
-                id=f"ctx_{lh:.2f}__{pid}",
+                id=f"ctx_{eff_lh_opt:.2f}__{pid}",
                 label=lbl,
                 description=desc,
                 preset_id=pid,
-                layer_height=lh,
+                layer_height=eff_lh_opt,
                 calibrated_speed_mms=spd,
                 calibrated_temp_c=temp,
                 estimated_time_str=_format_est_time(sec),
@@ -1914,10 +1929,19 @@ def _build_contextual_fixed_options(
                 bridge_speed=int(sup_cal["bridge_speed"]),
                 fan_speed=int(sup_cal["fan_speed"]),
                 recommended_rotation=opt_rot,
+                wall_loops=4 if (is_thin_curved_part and eff_prio != "speed") else None,
+                bottom_shell_layers=5 if (is_thin_curved_part and eff_prio != "speed") else None,
+                inner_wall_speed=120 if (is_thin_curved_part and eff_prio != "speed") else None,
+                sparse_infill_speed=130 if (is_thin_curved_part and eff_prio != "speed") else None,
+                default_acceleration=5000 if (is_thin_curved_part and eff_prio != "speed") else None,
+                brim_type="outer_only" if (is_thin_curved_part and eff_prio != "speed") else None,
+                brim_width_mm=3.0 if (is_thin_curved_part and eff_prio != "speed") else None,
+                bed_temp=72 if (is_thin_curved_part and eff_prio != "speed" and mat == "petg") else None,
                 changed_params=[
-                    f"layer_height={lh:.2f}mm",
+                    f"layer_height={eff_lh_opt:.2f}mm",
                     f"support_style={opt_sup_style}",
                     f"support_top_z={sup_cal['top_z']:.2f}mm",
+                    *(["wall_loops=4", "bottom_layers=5"] if (is_thin_curved_part and eff_prio != "speed") else []),
                     *( [f"rot=({opt_rot[0]:.0f}°,{opt_rot[1]:.0f}°,{opt_rot[2]:.0f}°)"] if opt_rot else [] ),
                 ],
             )
@@ -2178,6 +2202,8 @@ def analyze_model_for_ai(
         rot_z=req.rot_z,
         best_euler=best_euler,
         dimensions_mm=req.dimensions_mm,
+        base_contact_area_mm2=req.base_contact_area_mm2,
+        parts_count=req.parts_count,
     )
 
     min_h = min(allowed_by_cat[category])
@@ -2823,13 +2849,13 @@ def evaluate_orientations_with_ai(
     }
     prompt = (
         "Eres un experto en impresión 3D FDM y laminado multicolor (OrcaSlicer). "
-        "Analiza estas 5 orientaciones candidatas medidas con trimesh y ya asentadas en Z=0, y devuelve JSON estricto con:\n"
-        "- recommended_id: el id de la mejor orientación ('original', 'double_support', 'side_profile', 'back_down' o 'tilted_45'). "
-        "PRIORIDAD #1 EN TODAS LAS PIEZAS: la estética final tras retirar los soportes. "
+        "Analiza estas orientaciones candidatas medidas con trimesh y ya asentadas en Z=0, y devuelve JSON estricto con:\n"
+        "- recommended_id: el id de la mejor orientación ('original', 'double_support', 'side_profile', 'back_down', 'tilted_45' o 'tilted_45_alt'). "
+        "PRIORIDAD #1 EN TODAS LAS PIEZAS: la estética final tras retirar los soportes, PERO siempre que sea imprimible sin volcarse. "
         "Minimiza `overhang_ratio_pct` (menor área con cicatrices de soporte), protege las caras estéticas/frontales "
         "(NUNCA elijas fits_bed=false o hero_face_elevation_deg < -8° boca abajo si hay alternativa), "
-        "evita el efecto escalera en caras curvas casi horizontales (> 65°), y en impresoras de cama fija (Delta/CoreXY) "
-        "acepta bases estrechas (>= 15 mm²) porque se estabilizan limpiamente con Brim 8 mm.\n"
+        "NUNCA elijas una postura alta (>45 mm en Z) con base diminuta (<25 mm²) que se vuelque al imprimir si existe una inclinación a 45° estable, "
+        "y en impresoras de cama fija (Delta/CoreXY) acepta bases estrechas (>= 15 mm²) si la altura es moderada (estabilizadas con Brim 8 mm).\n"
         "- explanations: objeto {id: frase_corta_max_150_chars} explicando en español qué mejora y dónde caerán los soportes.\n"
         f"Datos: {json.dumps(prompt_ctx, ensure_ascii=False)}"
     )
@@ -2843,10 +2869,14 @@ def evaluate_orientations_with_ai(
         if cand_rec in valid_ids:
             cand_obj = opt_by_id[cand_rec]
             cand_elev = cand_obj.get("hero_face_elevation_deg")
+            cand_area = float(cand_obj.get("contact_area_mm2", 0.0))
+            cand_dz = float(cand_obj.get("z_height_mm", 0.0))
             is_face_down = hero_face_detected and cand_elev is not None and float(cand_elev) < -8.0
+            is_tall_unstable = cand_dz > 45.0 and cand_area < 25.0
             has_viable_alt = any(
                 bool(o["fits_bed"])
                 and float(o.get("contact_area_mm2", 0.0)) >= 15.0
+                and not (float(o.get("z_height_mm", 0.0)) > 45.0 and float(o.get("contact_area_mm2", 0.0)) < 25.0)
                 and not (
                     hero_face_detected
                     and o.get("hero_face_elevation_deg") is not None
@@ -2856,8 +2886,9 @@ def evaluate_orientations_with_ai(
             )
             if (
                 not is_face_down
+                and not is_tall_unstable
                 and bool(cand_obj["fits_bed"])
-                and float(cand_obj.get("contact_area_mm2", 0.0)) >= 15.0
+                and cand_area >= 15.0
             ) or not has_viable_alt:
                 recommended_id = cand_rec
         raw_exp = raw_json.get("explanations")

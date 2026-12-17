@@ -1593,6 +1593,14 @@ export interface AISubOption {
   recommended_rotation?: number[] | null;
   changed_params?: string[];
   is_recommended?: boolean;
+  wall_loops?: number | null;
+  bottom_shell_layers?: number | null;
+  inner_wall_speed?: number | null;
+  sparse_infill_speed?: number | null;
+  default_acceleration?: number | null;
+  brim_type?: string | null;
+  brim_width_mm?: number | null;
+  bed_temp?: number | null;
 }
 
 export interface AILayerResolutionGroup {
