@@ -3485,6 +3485,17 @@ export function SlicerWizard({
                                   : o,
                               ),
                             );
+                            const matchedPart = analysis?.multimaterial_parts?.find(
+                              (p) =>
+                                p.part_id === selectedMonochromeObj.object_id ||
+                                p.name === selectedMonochromeObj.name.replace(/\s*\(Copia\s*\d+\)$/i, ''),
+                            );
+                            if (matchedPart) {
+                              onChangePartExtruderMap({
+                                ...partExtruderMap,
+                                [matchedPart.part_id]: nextExt,
+                              });
+                            }
                           }}
                           className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200"
                         >
@@ -3727,6 +3738,36 @@ export function SlicerWizard({
                                 }
                               }
                               onChangePartExtruderMap(nextMap);
+                              if (
+                                nextVal >= 1 &&
+                                nextVal <= 4 &&
+                                sceneObjects.length > 0 &&
+                                onChangeSceneObjects
+                              ) {
+                                const nextHex =
+                                  extrudersConfig[nextVal - 1]?.color_hex ||
+                                  part.color_hex ||
+                                  '#94A3B8';
+                                const basePartName = part.name.trim();
+                                let changed = false;
+                                const updatedObjs = sceneObjects.map((o) => {
+                                  const cleanObjName = o.name
+                                    .replace(/\s*\(Copia\s*\d+\)$/i, '')
+                                    .trim();
+                                  const matches =
+                                    o.object_id === part.part_id ||
+                                    o.object_id.startsWith(`${part.part_id}__clone_`) ||
+                                    cleanObjName === basePartName;
+                                  if (matches && (o.extruder !== nextVal || o.color_hex !== nextHex)) {
+                                    changed = true;
+                                    return { ...o, extruder: nextVal, color_hex: nextHex };
+                                  }
+                                  return o;
+                                });
+                                if (changed) {
+                                  onChangeSceneObjects(updatedObjs);
+                                }
+                              }
                             }}
                             className="shrink-0 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200"
                           >
