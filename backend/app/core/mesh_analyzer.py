@@ -5879,7 +5879,142 @@ def split_mesh_into_scene_objects(
     return _export_scene_objects_to_cache(mesh_id, parts_list_stl)
 
 
-SUPPORTED_IMPORT_EXTENSIONS = {".stl", ".3mf", ".obj", ".amf", ".step", ".stp", ".zip"}
+SUPPORTED_IMPORT_EXTENSIONS = {".stl", ".3mf", ".obj", ".amf", ".step", ".stp", ".glb", ".gltf", ".zip"}
+
+_GLB_MAX_FACES_BEFORE_DECIMATE = 400_000
+_GLB_DECIMATE_TARGET_FACES = 300_000
+
+
+def _load_glb_gltf_parts(
+    model_path: Path,
+    stem: str,
+) -> tuple[list[tuple[MultimaterialPartInfo, trimesh.Trimesh]], dict[str, list[str | None]], list[str]]:
+    """Carga un `.glb`/`.gltf` (referencia OrcaSlicer AssimpImport/TextureToColor): Y-up->Z-up, m->mm, decimación y textura->paint_color."""
+    loaded = trimesh.load(str(model_path), force="scene")
+    if isinstance(loaded, trimesh.Scene):
+        dumped = [
+            m for m in loaded.dump(concatenate=False)
+            if isinstance(m, trimesh.Trimesh) and len(m.faces) > 0 and len(m.vertices) > 0
+        ]
+    elif isinstance(loaded, trimesh.Trimesh) and len(loaded.faces) > 0:
+        dumped = [loaded]
+    else:
+        dumped = []
+
+    if not dumped:
+        raise ValueError(f"El archivo '{model_path.name}' no contiene mallas triangulares válidas.")
+
+    # Detectar escala en metros (estándar glTF) -> convertir a milímetros
+    all_mins = np.min([m.bounds[0] for m in dumped], axis=0)
+    all_maxs = np.max([m.bounds[1] for m in dumped], axis=0)
+    combined_max_extent = float(np.max(all_maxs - all_mins))
+    scale_factor = 1000.0 if (0.0 < combined_max_extent < 5.0) else 1.0
+
+    parts_out: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]] = []
+    paint_map: dict[str, list[str | None]] = {}
+    palette: list[str] = []
+
+    # Cuantizar textura/colores en una sola paleta compartida de hasta 4 colores si hay múltiples tonos
+    raw_part_data: list[tuple[str, trimesh.Trimesh, np.ndarray | None, list[str] | None]] = []
+    for idx, m in enumerate(dumped):
+        verts = np.asarray(m.vertices, dtype=np.float64)
+        # glTF usa +Y arriba y +Z al frente -> rotar +90° en X: (x, y, z) -> (x, -z, y)
+        verts_zup = np.column_stack([verts[:, 0], -verts[:, 2], verts[:, 1]]) * scale_factor
+        faces = np.asarray(m.faces, dtype=np.int64)
+
+        orig_vertex_labels: np.ndarray | None = None
+        local_pal: list[str] | None = None
+        try:
+            vis = m.visual
+            if hasattr(vis, "uv") and vis.uv is not None and hasattr(vis, "material"):
+                img = getattr(vis.material, "image", None)
+                if img is None:
+                    img = getattr(vis.material, "baseColorTexture", None)
+                if img is not None:
+                    from PIL import Image as _PILImage
+
+                    rgb_img = img.convert("RGB")
+                    q_img = rgb_img.quantize(
+                        colors=4,
+                        method=_PILImage.Quantize.MEDIANCUT,
+                        dither=_PILImage.Dither.NONE,
+                    )
+                    pal_raw = q_img.getpalette() or []
+                    n_pal = min(4, len(pal_raw) // 3)
+                    if n_pal >= 2:
+                        local_pal = [
+                            f"#{pal_raw[i * 3]:02X}{pal_raw[i * 3 + 1]:02X}{pal_raw[i * 3 + 2]:02X}"
+                            for i in range(n_pal)
+                        ]
+                        q_arr = np.asarray(q_img, dtype=np.int32)
+                        h_img, w_img = q_arr.shape[:2]
+                        uv = np.asarray(vis.uv, dtype=np.float64)
+                        u = np.mod(uv[:, 0], 1.0)
+                        v = 1.0 - np.mod(uv[:, 1], 1.0)
+                        px = np.clip((u * max(1, w_img - 1)).astype(np.int32), 0, w_img - 1)
+                        py = np.clip((v * max(1, h_img - 1)).astype(np.int32), 0, h_img - 1)
+                        orig_vertex_labels = q_arr[py, px]
+        except Exception:
+            orig_vertex_labels = None
+            local_pal = None
+
+        m_zup = trimesh.Trimesh(vertices=verts_zup, faces=faces, process=False)
+        if len(m_zup.faces) > _GLB_MAX_FACES_BEFORE_DECIMATE:
+            try:
+                m_dec = m_zup.simplify_quadric_decimation(face_count=_GLB_DECIMATE_TARGET_FACES)
+                if isinstance(m_dec, trimesh.Trimesh) and len(m_dec.faces) > 0:
+                    m_zup = m_dec
+            except Exception:
+                pass
+
+        face_labels: np.ndarray | None = None
+        if orig_vertex_labels is not None and local_pal:
+            try:
+                from scipy.spatial import cKDTree
+
+                tree = cKDTree(verts_zup)
+                centroids = m_zup.vertices[m_zup.faces].mean(axis=1)
+                _, nn_idx = tree.query(centroids, workers=-1)
+                face_labels = orig_vertex_labels[nn_idx]
+            except Exception:
+                face_labels = None
+
+        raw_part_data.append((f"glb_{idx + 1}", m_zup, face_labels, local_pal))
+
+    for idx, (pid_str, m_zup, face_labels, local_pal) in enumerate(raw_part_data):
+        part_name = f"{stem}_{idx + 1}" if len(raw_part_data) > 1 else stem
+        color_hex: str | None = None
+        if face_labels is not None and local_pal:
+            counts = np.bincount(face_labels, minlength=len(local_pal))
+            # Ordenar de más frecuente a menos frecuente para que Slot 1 sea el color principal
+            order = np.argsort(-counts)
+            remap = np.zeros(len(local_pal), dtype=np.int32)
+            ordered_pal: list[str] = []
+            for new_slot_0, old_idx in enumerate(order):
+                if counts[old_idx] <= 0 and len(ordered_pal) >= 1:
+                    continue
+                remap[old_idx] = len(ordered_pal) + 1
+                ordered_pal.append(local_pal[int(old_idx)])
+            if not palette and ordered_pal:
+                palette = ordered_pal[:4]
+            color_hex = ordered_pal[0] if ordered_pal else None
+            mapped_slots = remap[np.clip(face_labels, 0, len(local_pal) - 1)]
+            paint_map[pid_str] = [_PAINT_DIRECT_CODE.get(int(s), "4") for s in mapped_slots]
+
+        parts_out.append(
+            (
+                MultimaterialPartInfo(
+                    part_id=pid_str,
+                    name=part_name,
+                    extruder=1,
+                    color_hex=color_hex,
+                    triangle_count=int(len(m_zup.faces)),
+                ),
+                m_zup,
+            )
+        )
+
+    return parts_out, paint_map, palette
 
 
 def _load_meshes_from_file(
@@ -5960,6 +6095,9 @@ def _load_meshes_from_file(
             if len(m.faces) > 0
         ], paint_map, palette
 
+    if ext in (".glb", ".gltf"):
+        return _load_glb_gltf_parts(model_path, stem)
+
     if ext in (".step", ".stp"):
         try:
             loaded = trimesh.load(str(model_path), force="scene")
@@ -6010,6 +6148,105 @@ def _load_meshes_from_file(
             loaded,
         )
     ], paint_map, palette
+
+
+def convert_model_file_to_3mf(
+    src_path: Path,
+    dst_3mf_path: Path,
+    display_name: str | None = None,
+) -> Path:
+    """Convierte `.glb`, `.gltf`, `.obj`, `.step`, `.amf` o `.zip` a un `.3mf` válido en caché."""
+    parts, paint_map, palette = _load_meshes_from_file(src_path, display_name or src_path.name)
+    valid = [(pi, pm) for pi, pm in parts if len(pm.faces) > 0 and len(pm.vertices) > 0]
+    if not valid:
+        raise ValueError(f"No se encontraron mallas 3D válidas en '{src_path.name}'.")
+
+    xml_objects: list[str] = []
+    xml_items: list[str] = []
+    cfg_objects: list[str] = []
+
+    for oid_idx, (p_info, p_mesh) in enumerate(valid, start=1):
+        verts = np.asarray(p_mesh.vertices, dtype=np.float64)
+        faces = np.asarray(p_mesh.faces, dtype=np.int64)
+        p_paint = paint_map.get(p_info.part_id)
+        has_p_paint = bool(p_paint and len(p_paint) == len(faces))
+
+        v_lines = "\n".join(
+            f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />'
+            for v in verts
+        )
+        if has_p_paint and p_paint is not None:
+            t_lines = "\n".join(
+                f'          <triangle v1="{int(f[0])}" v2="{int(f[1])}" v3="{int(f[2])}"'
+                + (f' paint_color="{p_paint[fi]}"' if p_paint[fi] else "")
+                + " />"
+                for fi, f in enumerate(faces)
+            )
+        else:
+            t_lines = "\n".join(
+                f'          <triangle v1="{int(f[0])}" v2="{int(f[1])}" v3="{int(f[2])}" />'
+                for f in faces
+            )
+
+        safe_name = xml_escape(p_info.name or f"Pieza_{oid_idx}")
+        xml_objects.append(
+            f'    <object id="{oid_idx}" type="model" name="{safe_name}">\n'
+            f'      <mesh>\n        <vertices>\n{v_lines}\n        </vertices>\n'
+            f'        <triangles>\n{t_lines}\n        </triangles>\n      </mesh>\n    </object>'
+        )
+        xml_items.append(f'    <item objectid="{oid_idx}" printable="1" />')
+        ext_num = max(1, min(4, int(p_info.extruder or 1)))
+        cfg_objects.append(
+            f'  <object id="{oid_idx}">\n'
+            f'    <metadata key="name" value="{safe_name}"/>\n'
+            f'    <metadata key="extruder" value="{ext_num}"/>\n'
+            f'  </object>'
+        )
+
+    model_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" '
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">\n'
+        '  <metadata name="Application">NikkSlicer</metadata>\n'
+        '  <resources>\n'
+        + "\n".join(xml_objects)
+        + '\n  </resources>\n  <build>\n'
+        + "\n".join(xml_items)
+        + '\n  </build>\n</model>\n'
+    )
+    model_settings_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n'
+        + "\n".join(cfg_objects)
+        + "\n</config>\n"
+    )
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+        '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
+        '  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
+        '  <Default Extension="config" ContentType="text/plain"/>\n'
+        '</Types>\n'
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+        '  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n'
+        '</Relationships>\n'
+    )
+
+    dst_3mf_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dst_3mf_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types_xml)
+        zf.writestr("_rels/.rels", rels_xml)
+        zf.writestr("3D/3dmodel.model", model_xml)
+        zf.writestr("Metadata/model_settings.config", model_settings_xml)
+        if palette:
+            zf.writestr(
+                "Metadata/project_settings.config",
+                json.dumps({"filament_colour": palette[:4]}, indent=2),
+            )
+    return dst_3mf_path
 
 
 def _combine_parts_into_single_mesh(

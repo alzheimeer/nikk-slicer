@@ -2680,16 +2680,21 @@ export function App() {
 
   const handleImportFilesToPlate = async (files: File[]) => {
     const validFiles = files.filter((f) =>
-      /\.(stl|3mf|obj|amf|step|stp|zip)$/i.test(f.name),
+      /\.(stl|3mf|obj|amf|step|stp|glb|gltf|zip)$/i.test(f.name),
     );
     if (validFiles.length === 0) {
       setErrorMsg(
-        'Formato no compatible. Admite .3MF, .STL, .OBJ, .AMF, .STEP/.STP y .ZIP.',
+        'Formato no compatible. Admite .3MF, .STL, .GLB, .GLTF, .OBJ, .AMF, .STEP/.STP y .ZIP.',
       );
       return;
     }
 
-    if (!meshId && !stlFile && validFiles.length === 1 && /\.(stl|3mf)$/i.test(validFiles[0].name)) {
+    if (
+      !meshId &&
+      !stlFile &&
+      validFiles.length === 1 &&
+      /\.(stl|3mf|glb|gltf|obj|amf|step|stp)$/i.test(validFiles[0].name)
+    ) {
       setActiveTab('wizard');
       handleSelectStl(validFiles[0]);
       return;
@@ -5932,7 +5937,7 @@ export function App() {
           <p className="text-base font-bold text-white">
             {stlFile || meshId || sceneObjects.length > 0
               ? 'Soltar para agregar al plato actual'
-              : 'Suelta tu modelo (.3MF, .STL, .OBJ, .AMF, .STEP, .ZIP) para abrirlo'}
+              : 'Suelta tu modelo (.3MF, .STL, .GLB, .OBJ, .AMF, .STEP, .ZIP) para abrirlo'}
           </p>
           <p className="mt-1 text-xs text-cyan-200/80">
             {stlFile || meshId || sceneObjects.length > 0
@@ -5945,7 +5950,7 @@ export function App() {
         ref={importInputRef}
         type="file"
         multiple
-        accept=".3mf,.stl,.obj,.amf,.step,.stp,.zip"
+        accept=".3mf,.stl,.glb,.gltf,.obj,.amf,.step,.stp,.zip"
         className="hidden"
         onChange={(e) => {
           const picked = Array.from(e.target.files ?? []);

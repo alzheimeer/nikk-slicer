@@ -1707,8 +1707,7 @@ export function SlicerWizard({
     const dropped = e.dataTransfer.files?.[0];
     if (
       dropped &&
-      (dropped.name.toLowerCase().endsWith('.stl') ||
-        dropped.name.toLowerCase().endsWith('.3mf'))
+      /\.(stl|3mf|glb|gltf|obj|amf|step|stp|zip)$/i.test(dropped.name)
     ) {
       onSelectStl(dropped);
     }
@@ -1729,9 +1728,9 @@ export function SlicerWizard({
           startIn: lastModelFileHandleRef.current ?? 'downloads',
           types: [
             {
-              description: 'Modelos 3D (.stl, .3mf)',
+              description: 'Modelos 3D (.stl, .3mf, .glb, .obj, .step)',
               accept: {
-                'application/octet-stream': ['.stl', '.3mf'],
+                'application/octet-stream': ['.stl', '.3mf', '.glb', '.gltf', '.obj', '.amf', '.step', '.stp', '.zip'],
               },
             },
           ],
@@ -1946,7 +1945,7 @@ export function SlicerWizard({
           >
             <FileUp className="mb-1.5 h-5 w-5 text-cyan-400" />
             <span className="max-w-full truncate text-xs font-medium text-slate-200">
-              {stlFile ? stlFile.name : 'Arrastra tu .stl o .3mf multicolor aquí'}
+              {stlFile ? stlFile.name : 'Arrastra tu .stl, .3mf o .glb aquí'}
             </span>
             <span className="mt-0.5 text-[11px] text-slate-400">
               {stlFile
@@ -1957,7 +1956,7 @@ export function SlicerWizard({
           <input
             ref={modelFileInputRef}
             type="file"
-            accept=".stl,.3mf"
+            accept=".stl,.3mf,.glb,.gltf,.obj,.amf,.step,.stp,.zip"
             onChange={handleFileInput}
             className="hidden"
           />

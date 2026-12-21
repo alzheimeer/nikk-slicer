@@ -132,9 +132,11 @@ from app.core.print_telemetry_recorder import (
     telemetry_recorder_worker,
 )
 from app.core.mesh_analyzer import (
+    SUPPORTED_IMPORT_EXTENSIONS,
     analyze_model_file,
     analyze_plate_supports_geometry,
     assemble_scene_objects_for_slicer,
+    convert_model_file_to_3mf,
     export_instances_with_support_paint_3mf,
     export_selection_to_file,
     auto_arrange_instances,
@@ -271,26 +273,26 @@ try:
 
     _orig_mpp_init = _StarletteMultiPartParser.__init__
 
-    def _patched_mpp_init(self, headers, stream, *, max_files=1000, max_fields=1000, max_part_size=64 * 1024 * 1024):
+    def _patched_mpp_init(self, headers, stream, *, max_files=1000, max_fields=1000, max_part_size=256 * 1024 * 1024):
         return _orig_mpp_init(
             self,
             headers,
             stream,
             max_files=max_files,
             max_fields=max_fields,
-            max_part_size=max(max_part_size, 64 * 1024 * 1024),
+            max_part_size=max(max_part_size, 256 * 1024 * 1024),
         )
 
     _StarletteMultiPartParser.__init__ = _patched_mpp_init  # type: ignore[method-assign]
 
     _orig_req_form = _StarletteRequest.form
 
-    def _patched_req_form(self, *, max_files=1000, max_fields=1000, max_part_size=64 * 1024 * 1024):
+    def _patched_req_form(self, *, max_files=1000, max_fields=1000, max_part_size=256 * 1024 * 1024):
         return _orig_req_form(
             self,
             max_files=max_files,
             max_fields=max_fields,
-            max_part_size=max(max_part_size, 64 * 1024 * 1024),
+            max_part_size=max(max_part_size, 256 * 1024 * 1024),
         )
 
     _StarletteRequest.form = _patched_req_form  # type: ignore[method-assign]
@@ -425,9 +427,11 @@ def clear_last_session_endpoint() -> dict[str, str]:
 
 
 def _save_upload(upload: UploadFile, target_path: Path) -> None:
-    if not upload.filename or not upload.filename.lower().endswith((".stl", ".3mf")):
+    ext = Path(upload.filename or "").suffix.lower()
+    if not upload.filename or ext not in SUPPORTED_IMPORT_EXTENSIONS:
         raise HTTPException(
-            status_code=400, detail="Solo se admiten archivos .stl o .3mf."
+            status_code=400,
+            detail="Formato no admitido. Usa .stl, .3mf, .glb, .gltf, .obj, .amf, .step o .zip.",
         )
     target_path.parent.mkdir(parents=True, exist_ok=True)
     with target_path.open("wb") as fh:
@@ -438,18 +442,29 @@ def _resolve_cached_stl(
     file: UploadFile | None,
     mesh_id: str | None,
 ) -> tuple[str, Path]:
-    """Obtiene el STL/.3MF desde caché (`mesh_id`) o guarda el archivo recién subido."""
+    """Obtiene el STL/.3MF desde caché (`mesh_id`) o guarda/convierte el archivo recién subido."""
     if file is not None and file.filename:
-        lower = file.filename.lower()
-        if not lower.endswith((".stl", ".3mf")):
+        ext = Path(file.filename).suffix.lower()
+        if ext not in SUPPORTED_IMPORT_EXTENSIONS:
             raise HTTPException(
-                status_code=400, detail="Solo se admiten archivos .stl o .3mf."
+                status_code=400,
+                detail="Formato no admitido. Usa .stl, .3mf, .glb, .gltf, .obj, .amf, .step o .zip.",
             )
-        ext = ".3mf" if lower.endswith(".3mf") else ".stl"
         new_mesh_id = uuid.uuid4().hex[:12]
-        cached_path = MESH_CACHE_DIR / f"{new_mesh_id}{ext}"
-        _save_upload(file, cached_path)
-        return new_mesh_id, cached_path
+        if ext in (".stl", ".3mf"):
+            cached_path = MESH_CACHE_DIR / f"{new_mesh_id}{ext}"
+            _save_upload(file, cached_path)
+            return new_mesh_id, cached_path
+        tmp_raw = TEMP_DIR / f"upload_{new_mesh_id}{ext}"
+        cached_3mf = MESH_CACHE_DIR / f"{new_mesh_id}.3mf"
+        try:
+            _save_upload(file, tmp_raw)
+            convert_model_file_to_3mf(tmp_raw, cached_3mf, display_name=file.filename)
+            return new_mesh_id, cached_3mf
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            tmp_raw.unlink(missing_ok=True)
 
     if mesh_id:
         if not mesh_id.isalnum():
@@ -838,6 +853,21 @@ async def get_model_preview_stl_endpoint(mesh_id: str) -> FileResponse:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return FileResponse(path=preview_path, media_type="model/stl", filename=f"{mesh_id}_preview.stl")
+
+
+@app.get("/api/models/{mesh_id}/preview.3mf")
+async def get_model_preview_3mf_endpoint(mesh_id: str) -> FileResponse:
+    """Sirve el `.3mf` convertido en caché (con `paint_color`) para previsualizar `.glb`/`.gltf` multicolor."""
+    if not mesh_id.isalnum():
+        raise HTTPException(status_code=400, detail="mesh_id inválido.")
+    cached_3mf = MESH_CACHE_DIR / f"{mesh_id}.3mf"
+    if not cached_3mf.is_file():
+        raise HTTPException(status_code=404, detail="Archivo .3mf en caché no encontrado.")
+    return FileResponse(
+        path=cached_3mf,
+        media_type="model/3mf",
+        filename=f"{mesh_id}_preview.3mf",
+    )
 
 
 @app.get("/api/models/{mesh_id}/objects/{object_id}.stl")

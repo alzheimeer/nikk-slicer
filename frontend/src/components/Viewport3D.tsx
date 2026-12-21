@@ -2598,7 +2598,14 @@ function LayOnFaceMarkers({
   );
 }
 
-function MeasureOverlay({ points }: { points: THREE.Vector3[] }) {
+function MeasureOverlay({
+  points,
+  pointDiameterMm = 0.8,
+}: {
+  points: THREE.Vector3[];
+  pointDiameterMm?: number;
+}) {
+  const radius = Math.max(0.1, pointDiameterMm / 2);
   const lineObj = useMemo(() => {
     const g = new THREE.BufferGeometry();
     if (points.length === 2) {
@@ -2619,7 +2626,7 @@ function MeasureOverlay({ points }: { points: THREE.Vector3[] }) {
     <group>
       {points.map((pt, i) => (
         <mesh key={i} position={pt}>
-          <sphereGeometry args={[2.2, 16, 16]} />
+          <sphereGeometry args={[radius, 16, 16]} />
           <meshBasicMaterial color={i === 0 ? '#22d3ee' : '#f59e0b'} />
         </mesh>
       ))}
@@ -3031,6 +3038,7 @@ export function Viewport3D({
     return () => window.removeEventListener('pointerup', handleUp);
   }, [isPaintingSupport]);
   const [measurePoints, setMeasurePoints] = useState<THREE.Vector3[]>([]);
+  const [measurePointDiameterMm, setMeasurePointDiameterMm] = useState<number>(0.8);
 
   const [groupScalePct, setGroupScalePct] = useState<number>(100);
   const [marqueeRect, setMarqueeRect] = useState<{
@@ -3139,19 +3147,26 @@ export function Viewport3D({
     let cancelled = false;
     let parsedGeo: THREE.BufferGeometry | null = null;
     let parsedGroup: THREE.Group | null = null;
-    const is3mf = stlFile.name.toLowerCase().endsWith('.3mf');
+    const lowerName = stlFile.name.toLowerCase();
+    const is3mf = lowerName.endsWith('.3mf');
+    const isGlb = lowerName.endsWith('.glb') || lowerName.endsWith('.gltf');
+    const isNativeStl = lowerName.endsWith('.stl');
     const isHeavyFile = stlFile.size > 25 * 1024 * 1024;
+    const use3mfPreview = isGlb;
+    const needsBackendPreview = (!is3mf && !isNativeStl) || isHeavyFile;
     setIsParsingModel(true);
 
-    if (isHeavyFile && !meshId) {
+    if (needsBackendPreview && !meshId) {
       return () => {
         cancelled = true;
       };
     }
 
-    const bufferPromise = isHeavyFile && meshId
-      ? fetch(`${API_BASE_URL}/models/${encodeURIComponent(meshId)}/preview.stl`).then((r) => {
-        if (!r.ok) throw new Error(`Preview STL HTTP ${r.status}`);
+    const bufferPromise = needsBackendPreview && meshId
+      ? fetch(
+        `${API_BASE_URL}/models/${encodeURIComponent(meshId)}/${use3mfPreview ? 'preview.3mf' : 'preview.stl'}`,
+      ).then((r) => {
+        if (!r.ok) throw new Error(`Preview HTTP ${r.status}`);
         return r.arrayBuffer();
       })
       : stlFile.arrayBuffer();
@@ -3159,7 +3174,7 @@ export function Viewport3D({
     bufferPromise
       .then((buffer) => {
         if (cancelled) return;
-        if (is3mf && !isHeavyFile) {
+        if ((is3mf && !isHeavyFile) || (use3mfPreview && Boolean(meshId))) {
           const loader = new ThreeMFLoader();
           const grp = loader.parse(buffer);
           applyThreeMfTrianglePaintGroups(buffer, grp);
@@ -6053,6 +6068,25 @@ export function Viewport3D({
                 <p className="text-[10px] text-slate-400">
                   Haz clic en 2 puntos de la superficie del modelo ({measurePoints.length}/2).
                 </p>
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1">
+                  <span className="text-[10px] text-slate-400">Diámetro punto:</span>
+                  <div className="flex items-center gap-1">
+                    {[0.4, 0.8, 1.5, 3.0].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setMeasurePointDiameterMm(d)}
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition ${
+                          measurePointDiameterMm === d
+                            ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50'
+                            : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 {measureMetrics && (
                   <div className="space-y-1 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 font-mono text-[11px] text-amber-100">
                     <div className="flex justify-between font-bold text-amber-300">
@@ -7118,7 +7152,10 @@ export function Viewport3D({
 
         {/* Marcadores y línea cotada de Medición 3D */}
         {viewMode === 'stl' && stlFile && activeCadTool === 'measure' && measurePoints.length > 0 && (
-          <MeasureOverlay points={measurePoints} />
+          <MeasureOverlay
+            points={measurePoints}
+            pointDiameterMm={measurePointDiameterMm}
+          />
         )}
 
         {/* Previsualización 3D de Soportes IA antes de laminar */}
