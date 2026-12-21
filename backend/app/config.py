@@ -37,7 +37,11 @@ MATERIAL_TO_PROFILE: dict[str, str] = {
     "pla": "pla_master",
     "petg": "petg_master",
     "abs": "abs_master",
+    "asa": "abs_master",
     "tpu": "tpu_master",
+    "tpe": "tpu_master",
+    "pa": "abs_master",
+    "pc": "abs_master",
 }
 
 PRESET_TO_PROFILE: dict[str, str] = {
@@ -53,14 +57,22 @@ DEFAULT_SUPPORT_Z_BY_MATERIAL: dict[str, float] = {
     "pla": 0.20,
     "petg": 0.30,
     "abs": 0.24,
+    "asa": 0.24,
     "tpu": 0.28,
+    "tpe": 0.30,
+    "pa": 0.25,
+    "pc": 0.24,
 }
 
 DEFAULT_SUPPORT_XY_BY_MATERIAL: dict[str, float] = {
     "pla": 0.50,
     "petg": 0.60,
     "abs": 0.55,
+    "asa": 0.55,
     "tpu": 0.60,
+    "tpe": 0.65,
+    "pa": 0.55,
+    "pc": 0.55,
 }
 
 

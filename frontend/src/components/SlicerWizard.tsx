@@ -136,8 +136,23 @@ export const MATERIAL_DEFAULTS: Record<MaterialType, MaterialDefaults> = {
     defaultSupportXY: 0.55,
     hint: 'Carrete 240–270 °C · Cámara cerrada recomendada, Z = 0.24 mm · XY = 0.55 mm.',
   },
+  asa: {
+    label: 'ASA',
+    nozzleInitial: 262,
+    nozzle: 255,
+    bed: 100,
+    recMin: 245,
+    recMax: 275,
+    nozzleMin: 235,
+    nozzleMax: 285,
+    bedMin: 90,
+    bedMax: 115,
+    defaultSupportZ: 0.24,
+    defaultSupportXY: 0.55,
+    hint: 'Carrete 245–275 °C · Resistente UV/exterior, cámara cerrada recomendada.',
+  },
   tpu: {
-    label: 'TPU 95A',
+    label: 'TPU',
     nozzleInitial: 228,
     nozzle: 222,
     bed: 50,
@@ -149,9 +164,100 @@ export const MATERIAL_DEFAULTS: Record<MaterialType, MaterialDefaults> = {
     bedMax: 65,
     defaultSupportZ: 0.28,
     defaultSupportXY: 0.60,
-    hint: 'Carrete 210–235 °C · Caudal controlado, Z = 0.28 mm · XY = 0.60 mm.',
+    hint: 'Carrete 210–235 °C · Caudal controlado según dureza Shore (95A–70A).',
+  },
+  tpe: {
+    label: 'TPE',
+    nozzleInitial: 232,
+    nozzle: 225,
+    bed: 55,
+    recMin: 215,
+    recMax: 240,
+    nozzleMin: 205,
+    nozzleMax: 250,
+    bedMin: 35,
+    bedMax: 70,
+    defaultSupportZ: 0.30,
+    defaultSupportXY: 0.65,
+    hint: 'Carrete 215–240 °C · Elastómero suave (solo Direct Drive), retracción mínima.',
+  },
+  pa: {
+    label: 'PA (Nylon)',
+    nozzleInitial: 278,
+    nozzle: 270,
+    bed: 90,
+    recMin: 260,
+    recMax: 285,
+    nozzleMin: 250,
+    nozzleMax: 300,
+    bedMin: 75,
+    bedMax: 110,
+    defaultSupportZ: 0.25,
+    defaultSupportXY: 0.55,
+    hint: 'Carrete 260–285 °C · Requiere filamento seco + cámara cerrada + adherencia alta.',
+  },
+  pc: {
+    label: 'PC',
+    nozzleInitial: 285,
+    nozzle: 275,
+    bed: 105,
+    recMin: 265,
+    recMax: 295,
+    nozzleMin: 255,
+    nozzleMax: 305,
+    bedMin: 95,
+    bedMax: 120,
+    defaultSupportZ: 0.24,
+    defaultSupportXY: 0.55,
+    hint: 'Carrete 265–295 °C · Policarbonato de ingeniería, cámara cerrada obligatoria.',
   },
 };
+
+export interface FlexibleVariantInfo {
+  id: string;
+  label: string;
+  desc: string;
+  recMin: number;
+  recMax: number;
+  bed: number;
+  bowdenOk: boolean;
+  requiresEnclosed?: boolean;
+}
+
+export const FLEXIBLE_VARIANTS: Record<'tpu' | 'tpe', FlexibleVariantInfo[]> = {
+  tpu: [
+    { id: 'tpu_95a', label: 'TPU 95A', desc: 'Semirrígido · estándar', recMin: 210, recMax: 235, bed: 50, bowdenOk: true },
+    { id: 'tpu_90a', label: 'TPU 90A', desc: 'Flexible medio', recMin: 215, recMax: 238, bed: 50, bowdenOk: false },
+    { id: 'tpu_85a', label: 'TPU 85A', desc: 'Muy flexible (NinjaFlex)', recMin: 220, recMax: 240, bed: 50, bowdenOk: false },
+    { id: 'tpu_82a', label: 'TPU 82A', desc: 'Ultra flexible', recMin: 220, recMax: 242, bed: 50, bowdenOk: false },
+    { id: 'tpu_70a', label: 'TPU 70A', desc: 'Extremadamente blando', recMin: 225, recMax: 245, bed: 55, bowdenOk: false, requiresEnclosed: false },
+  ],
+  tpe: [
+    { id: 'tpe_85a', label: 'TPE 85A', desc: 'Elastómero suave', recMin: 215, recMax: 240, bed: 55, bowdenOk: false },
+    { id: 'tpe_80a', label: 'TPE 80A', desc: 'Elastómero blando', recMin: 220, recMax: 242, bed: 55, bowdenOk: false },
+    { id: 'tpe_70a', label: 'TPE 70A', desc: 'Elastómero ultra blando', recMin: 225, recMax: 245, bed: 60, bowdenOk: false },
+  ],
+};
+
+export const PRINTER_SUPPORTED_MATERIALS: Record<ProfileId, MaterialType[]> = {
+  flsun_t1_pro: ['pla', 'petg', 'abs', 'asa', 'tpu', 'tpe', 'pa', 'pc'],
+  creator5_pro: ['pla', 'petg', 'abs', 'asa', 'tpu', 'tpe', 'pa', 'pc'],
+  flsun_v400: ['pla', 'petg', 'abs', 'tpu', 'tpe'],
+  ender3_s1_pro: ['pla', 'petg', 'tpu', 'tpe'],
+  flsun_sr: ['pla', 'petg', 'tpu'],
+};
+
+export function getSupportedFlexibleVariants(
+  profileId: ProfileId,
+  mat: MaterialType,
+): FlexibleVariantInfo[] {
+  if (mat !== 'tpu' && mat !== 'tpe') return [];
+  const all = FLEXIBLE_VARIANTS[mat] || [];
+  if (profileId === 'flsun_sr') {
+    return all.filter((v) => v.bowdenOk);
+  }
+  return all;
+}
 
 export function computeDefaultSupportXY(
   material: MaterialType,
@@ -216,7 +322,11 @@ export const SLOT_FALLBACK_FLOW_STD: Record<ExtruderSlotConfig['material'], numb
   pla: 32,
   petg: 18,
   abs: 24,
+  asa: 22,
   tpu: 10,
+  tpe: 8,
+  pa: 18,
+  pc: 16,
   soporte: 24,
 };
 
@@ -224,7 +334,11 @@ export const SLOT_FALLBACK_FLOW_HS: Record<ExtruderSlotConfig['material'], numbe
   pla: 38,
   petg: 24,
   abs: 30,
+  asa: 26,
   tpu: 13,
+  tpe: 10,
+  pa: 22,
+  pc: 20,
   soporte: 30,
 };
 
@@ -491,6 +605,8 @@ interface SlicerWizardProps {
   isAnalyzing: boolean;
   material: MaterialType;
   onChangeMaterial: (m: MaterialType) => void;
+  materialVariant?: string;
+  onChangeMaterialVariant?: (v: string) => void;
   nozzleDiameter: NozzleDiameter;
   onChangeNozzleDiameter: (d: NozzleDiameter) => void;
   highSpeedFilament: boolean;
@@ -724,6 +840,8 @@ export function SlicerWizard({
   isAnalyzing,
   material,
   onChangeMaterial,
+  materialVariant,
+  onChangeMaterialVariant,
   nozzleDiameter,
   onChangeNozzleDiameter,
   highSpeedFilament,
@@ -2092,30 +2210,95 @@ export function SlicerWizard({
             )}
           </div>
 
-          {/* Selector Material (oculto en Creator 5 Pro salvo en Modo Litofanía, donde solo se muestra PLA) */}
+          {/* Selector Material filtrado por impresora + submenú de referencia para TPU / TPE */}
           {(selectedProfileId !== 'creator5_pro' || lithophaneMode) && (
             <>
-              <div className={`grid gap-1.5 ${lithophaneMode ? 'grid-cols-1' : 'grid-cols-4'}`}>
-                {(Object.keys(MATERIAL_DEFAULTS) as MaterialType[])
-                  .filter((mat) => !lithophaneMode || mat === 'pla')
-                  .map((mat) => {
-                  const active = material === mat;
-                  return (
-                    <button
-                      key={mat}
-                      type="button"
-                      onClick={() => onChangeMaterial(mat)}
-                      className={`rounded-lg border py-1.5 text-xs font-semibold transition ${
-                        active
-                          ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                          : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+              {(() => {
+                const supportedMats =
+                  PRINTER_SUPPORTED_MATERIALS[selectedProfileId] ??
+                  (['pla', 'petg', 'abs', 'tpu'] as MaterialType[]);
+                const visibleMats = supportedMats.filter(
+                  (mat) => !lithophaneMode || mat === 'pla',
+                );
+                const flexVariants = !lithophaneMode
+                  ? getSupportedFlexibleVariants(selectedProfileId, material)
+                  : [];
+                const activeVariant =
+                  flexVariants.find((v) => v.id === materialVariant) ?? flexVariants[0];
+                return (
+                  <div className="space-y-2">
+                    <div
+                      className={`grid gap-1.5 ${
+                        lithophaneMode
+                          ? 'grid-cols-1'
+                          : visibleMats.length <= 3
+                            ? 'grid-cols-3'
+                            : 'grid-cols-4'
                       }`}
                     >
-                      {lithophaneMode ? 'PLA (Recomendado para Litofanía a contraluz)' : MATERIAL_DEFAULTS[mat].label}
-                    </button>
-                  );
-                })}
-              </div>
+                      {visibleMats.map((mat) => {
+                        const active = material === mat;
+                        return (
+                          <button
+                            key={mat}
+                            type="button"
+                            onClick={() => onChangeMaterial(mat)}
+                            className={`rounded-lg border py-1.5 text-xs font-semibold transition ${
+                              active
+                                ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                                : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {lithophaneMode
+                              ? 'PLA (Recomendado para Litofanía a contraluz)'
+                              : MATERIAL_DEFAULTS[mat].label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {flexVariants.length > 0 && (
+                      <div className="rounded-lg border border-cyan-500/25 bg-slate-950/70 p-2">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-cyan-300">
+                            Referencia {material.toUpperCase()} ({flexVariants.length} soportadas)
+                          </span>
+                          {selectedProfileId === 'flsun_sr' && (
+                            <span className="text-[10px] text-amber-300">
+                              Bowden: solo 95A
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {flexVariants.map((v) => {
+                            const isSel = activeVariant?.id === v.id;
+                            return (
+                              <button
+                                key={v.id}
+                                type="button"
+                                onClick={() => onChangeMaterialVariant?.(v.id)}
+                                title={v.desc}
+                                className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                                  isSel
+                                    ? 'border-cyan-400 bg-cyan-500/25 text-cyan-100'
+                                    : 'border-slate-800 bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {v.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {activeVariant && (
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            {activeVariant.label}: {activeVariant.desc} · Carrete {activeVariant.recMin}–{activeVariant.recMax} °C · Cama {activeVariant.bed} °C
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               <p className="mt-1.5 text-[11px] text-slate-400">{matMeta.hint}</p>
             </>
           )}
@@ -3125,11 +3308,55 @@ export function SlicerWizard({
                             }}
                             className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200"
                           >
-                            <option value="pla">PLA</option>
-                            <option value="petg">PETG</option>
-                            <option value="abs">ABS</option>
-                            <option value="tpu">TPU</option>
+                            {(PRINTER_SUPPORTED_MATERIALS[selectedProfileId] ?? ['pla', 'petg', 'abs', 'tpu']).map((m) => (
+                              <option key={m} value={m}>
+                                {MATERIAL_DEFAULTS[m]?.label ?? m.toUpperCase()}
+                              </option>
+                            ))}
                           </select>
+
+                          {(slot.material === 'tpu' || slot.material === 'tpe') && (
+                            <select
+                              value={slot.material_variant || (slot.material === 'tpe' ? 'tpe_85a' : 'tpu_95a')}
+                              onChange={(e) => {
+                                const varId = e.target.value;
+                                const list = getSupportedFlexibleVariants(selectedProfileId, slot.material as MaterialType);
+                                const vInfo = list.find((v) => v.id === varId);
+                                const updatedBase: ExtruderSlotConfig = {
+                                  ...slot,
+                                  material_variant: varId,
+                                  spool_min: vInfo?.recMin ?? slot.spool_min,
+                                  spool_max: vInfo?.recMax ?? slot.spool_max,
+                                };
+                                const calc = computeSlotThermalConfig(
+                                  updatedBase,
+                                  selectedProfileId,
+                                  nozzleDiameter,
+                                  volumetricLimits,
+                                  highSpeedVolumetricLimits,
+                                );
+                                onChangeExtrudersConfig(
+                                  extrudersConfig.map((s) =>
+                                    s.extruder_index === slot.extruder_index
+                                      ? {
+                                          ...updatedBase,
+                                          nozzle_temp: calc.nozzleNormal,
+                                          nozzle_temp_initial_layer: calc.nozzleInitial,
+                                          max_volumetric_speed: calc.maxVolFlow,
+                                        }
+                                      : s,
+                                  ),
+                                );
+                              }}
+                              className="rounded border border-cyan-500/40 bg-slate-900 px-1 py-0.5 text-[10px] text-cyan-200"
+                            >
+                              {getSupportedFlexibleVariants(selectedProfileId, slot.material as MaterialType).map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.label.replace(/^(TPU|TPE)\s+/i, '')}
+                                </option>
+                              ))}
+                            </select>
+                          )}
 
                           <button
                             type="button"

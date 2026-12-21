@@ -17,7 +17,7 @@ export type ProfileId =
 
 export type PrinterId = string;
 
-export type MaterialType = 'pla' | 'petg' | 'abs' | 'tpu';
+export type MaterialType = 'pla' | 'petg' | 'abs' | 'asa' | 'tpu' | 'tpe' | 'pa' | 'pc';
 
 export type QualityPreset =
   | 'estandar'
@@ -379,7 +379,8 @@ export interface AnalyzeMeshParams {
 
 export interface ExtruderSlotConfig {
   extruder_index: number;
-  material: 'pla' | 'petg' | 'abs' | 'tpu' | 'soporte';
+  material: MaterialType | 'soporte';
+  material_variant?: string | null;
   color_hex: string;
   high_speed?: boolean;
   spool_min?: number;
@@ -401,6 +402,7 @@ export interface ZColorRange {
 export interface SlicePayload {
   printer_id: PrinterId;
   material: MaterialType;
+  material_variant?: string | null;
   nozzle_temp: number;
   nozzle_temp_initial_layer: number;
   bed_temp: number;
@@ -473,6 +475,7 @@ export interface SlicedProfileFilament {
   bed_temp: number;
   fan_min_speed: number;
   fan_max_speed: number;
+  close_fan_the_first_x_layers?: number;
   overhang_fan_speed: number;
   support_interface_fan_speed?: number;
   retraction_length: number;
@@ -501,6 +504,7 @@ export interface SlicedProfileSnapshot {
     seam_position: string;
     ironing_type: string;
     top_surface_pattern: string;
+    bottom_surface_pattern?: string;
     ensure_vertical_shell_thickness?: boolean;
     detect_overhang_wall?: boolean;
     precise_outer_wall?: boolean;
@@ -1855,6 +1859,9 @@ export async function sliceModel(
   const form = new FormData();
   form.append('printer_id', payload.printer_id);
   form.append('material', payload.material);
+  if (payload.material_variant) {
+    form.append('material_variant', payload.material_variant);
+  }
   form.append('nozzle_temp', String(payload.nozzle_temp));
   form.append(
     'nozzle_temp_initial_layer',

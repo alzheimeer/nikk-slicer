@@ -264,6 +264,39 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Permitir campos Form grandes (ej. scene_objects_json con mapas de pintura en mallas >900k triángulos)
+try:
+    from starlette.formparsers import MultiPartParser as _StarletteMultiPartParser
+    from starlette.requests import Request as _StarletteRequest
+
+    _orig_mpp_init = _StarletteMultiPartParser.__init__
+
+    def _patched_mpp_init(self, headers, stream, *, max_files=1000, max_fields=1000, max_part_size=64 * 1024 * 1024):
+        return _orig_mpp_init(
+            self,
+            headers,
+            stream,
+            max_files=max_files,
+            max_fields=max_fields,
+            max_part_size=max(max_part_size, 64 * 1024 * 1024),
+        )
+
+    _StarletteMultiPartParser.__init__ = _patched_mpp_init  # type: ignore[method-assign]
+
+    _orig_req_form = _StarletteRequest.form
+
+    def _patched_req_form(self, *, max_files=1000, max_fields=1000, max_part_size=64 * 1024 * 1024):
+        return _orig_req_form(
+            self,
+            max_files=max_files,
+            max_fields=max_fields,
+            max_part_size=max(max_part_size, 64 * 1024 * 1024),
+        )
+
+    _StarletteRequest.form = _patched_req_form  # type: ignore[method-assign]
+except Exception:
+    pass
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -2019,6 +2052,7 @@ def apply_pauses_endpoint(req: ApplyPausesRequest) -> ApplyPausesResponse:
 async def slice_endpoint(
     printer_id: PrinterId = Form(...),
     material: MaterialType = Form(...),
+    material_variant: str | None = Form(None),
     nozzle_temp: int = Form(...),
     nozzle_temp_initial_layer: int | None = Form(None),
     bed_temp: int = Form(...),
@@ -2201,6 +2235,7 @@ async def slice_endpoint(
         req = SliceRequest(
             printer_id=printer_id,
             material=eff_material,
+            material_variant=None if lithophane_mode else material_variant,
             nozzle_temp=nozzle_temp,
             nozzle_temp_initial_layer=nozzle_temp_initial_layer,
             bed_temp=bed_temp,

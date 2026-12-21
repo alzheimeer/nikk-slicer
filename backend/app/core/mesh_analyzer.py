@@ -2812,11 +2812,22 @@ def analyze_model_file(
             p["support_type"] = "tree(auto)"
             p["support_style"] = "organic"
             p["support_on_build_plate_only"] = True
-            p["support_top_z_distance"] = 0.28 if is_petg else 0.20
-            p["outer_wall_speed"] = min(int(p.get("outer_wall_speed") or 80), 80)
-            p["inner_wall_speed"] = min(int(p.get("inner_wall_speed") or 120), 120)
-            p["sparse_infill_speed"] = min(int(p.get("sparse_infill_speed") or 130), 130)
-            p["default_acceleration"] = min(int(p.get("default_acceleration") or 5000), 5000)
+            is_flex_mat = mat_l in ("tpu", "tpe")
+            p["support_top_z_distance"] = 0.34 if mat_l == "tpe" else (0.32 if mat_l == "tpu" else (0.28 if is_petg else 0.20))
+            if is_flex_mat:
+                p["support_interface_top_layers"] = 2
+                p["support_interface_spacing"] = 0.50
+                p["support_object_xy_distance"] = 0.80
+                p["outer_wall_speed"] = min(int(p.get("outer_wall_speed") or 40), 40)
+                p["inner_wall_speed"] = min(int(p.get("inner_wall_speed") or 45), 45)
+                p["sparse_infill_speed"] = min(int(p.get("sparse_infill_speed") or 50), 50)
+                p["default_acceleration"] = min(int(p.get("default_acceleration") or 2500), 2500)
+                p["bed_temp"] = 50
+            else:
+                p["outer_wall_speed"] = min(int(p.get("outer_wall_speed") or 80), 80)
+                p["inner_wall_speed"] = min(int(p.get("inner_wall_speed") or 120), 120)
+                p["sparse_infill_speed"] = min(int(p.get("sparse_infill_speed") or 130), 130)
+                p["default_acceleration"] = min(int(p.get("default_acceleration") or 5000), 5000)
             if is_petg:
                 p["bed_temp"] = 72
                 analysis_res.warnings.append(
@@ -4035,6 +4046,16 @@ def build_recipe_for_archetype(
             oh_fan, br_fan = 95, 100
             layer_time, min_spd = 12, 10
             sup_z, sup_xy, sup_if_layers, sup_if_sp = 0.28, 0.65, 3, 0.40
+        elif mat_low in ("tpu", "tpe"):
+            ow_speed = 35
+            min_lh = 0.16
+            max_lh = 0.24
+            oh1, oh2, oh3, oh4 = 25, 20, 15, 10
+            fan_min, fan_max = 80, 100
+            oh_fan, br_fan = 100, 100
+            layer_time, min_spd = 10, 10
+            sup_z = 0.34 if mat_low == "tpe" else 0.32
+            sup_xy, sup_if_layers, sup_if_sp = 0.80, 2, 0.50
         else:
             ow_speed = int(cs["outer_wall_speed_pla"])
             min_lh = 0.08 if mat_low == "pla" else 0.12
@@ -6480,6 +6501,24 @@ def merge_selected_scene_objects(
     )
 
 
+def _weld_vertices_preserve_faces(
+    verts: np.ndarray, faces: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fusiona vértices duplicados sin alterar el orden ni el índice de ninguna cara."""
+    if len(verts) == 0 or len(faces) == 0:
+        return verts, faces
+    try:
+        v_round = np.round(verts, 5)
+        _, uniq_idx, inv = np.unique(
+            v_round, axis=0, return_index=True, return_inverse=True
+        )
+        if len(uniq_idx) < len(verts):
+            return verts[uniq_idx], inv[faces]
+    except Exception:
+        pass
+    return verts, faces
+
+
 def _encode_custom_supports_attr(state: Any) -> str:
     """Codifica el estado de TriangleSelector (1=Enforcer -> '4', 2=Blocker -> '8')."""
     try:
@@ -6643,8 +6682,7 @@ def assemble_scene_objects_for_slicer(
                 if 0 <= ki < len(paint_list) and 1 <= vi <= 4:
                     paint_list[ki] = _PAINT_DIRECT_CODE[vi]
 
-        verts = transformed.vertices
-        faces = transformed.faces
+        verts, faces = _weld_vertices_preserve_faces(transformed.vertices, transformed.faces)
         v_lines = "\n".join(f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in verts)
 
         raw_sup_map = getattr(obj, "support_paint_map", None) or {}
@@ -6999,8 +7037,7 @@ def export_instances_with_support_paint_3mf(
         part_oid = next_oid
         next_oid += 1
 
-        verts = transformed.vertices
-        faces = transformed.faces
+        verts, faces = _weld_vertices_preserve_faces(transformed.vertices, transformed.faces)
         v_lines = "\n".join(f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in verts)
         t_rows = []
         for f_idx, f in enumerate(faces):

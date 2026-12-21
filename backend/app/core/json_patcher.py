@@ -939,6 +939,33 @@ def patch_profiles_for_job(
             .get(filament_key, {})
             .get(profile_id, printer.max_volumetric_flow_mm3_s)
         )
+        mat_var = str(getattr(request, "material_variant", None) or "").strip().lower()
+        if effective_material in ("tpu", "tpe"):
+            filament_data["filament_type"] = ["TPU"] if effective_material == "tpu" else ["TPE"]
+            filament_data["fan_min_speed"] = ["80"]
+            filament_data["fan_max_speed"] = ["100"]
+            if mat_var in ("", "tpu_95a"):
+                if not request.high_speed_filament:
+                    volumetric_limit = min(float(volumetric_limit), 4.5)
+                filament_data["filament_retraction_length"] = ["0.4"]
+            elif mat_var == "tpu_90a":
+                volumetric_limit = min(float(volumetric_limit), 4.5 if not request.high_speed_filament else 6.0)
+                filament_data["filament_retraction_length"] = ["0.4"]
+            elif mat_var in ("tpu_85a", "tpe_85a"):
+                volumetric_limit = min(float(volumetric_limit), 4.0)
+                filament_data["filament_retraction_length"] = ["0.4"]
+            elif mat_var in ("tpu_82a", "tpe_80a"):
+                volumetric_limit = min(float(volumetric_limit), 3.2)
+                filament_data["filament_retraction_length"] = ["0.2"]
+            elif mat_var in ("tpu_70a", "tpe_70a"):
+                volumetric_limit = min(float(volumetric_limit), 2.2)
+                filament_data["filament_retraction_length"] = ["0.0"]
+        elif effective_material in ("asa", "pa", "pc"):
+            filament_data["filament_type"] = [effective_material.upper()]
+            filament_data["fan_min_speed"] = ["10"]
+            filament_data["fan_max_speed"] = ["25"]
+            if effective_material == "pa":
+                volumetric_limit = min(float(volumetric_limit), 8.0)
         filament_data["filament_max_volumetric_speed"] = [str(volumetric_limit)]
         if request.flow_ratio_override is not None:
             filament_data["filament_flow_ratio"] = [f"{request.flow_ratio_override:.2f}"]
@@ -1068,13 +1095,13 @@ def patch_profiles_for_job(
             "1" if request.support_on_build_plate_only else "0"
         )
         mat_sup_low = str(getattr(request, "material", "pla") or "pla").strip().lower()
-        sup_bot_z = 0.25 if mat_sup_low in ("petg", "tpu") else (0.22 if mat_sup_low in ("abs", "asa") else 0.20)
+        sup_bot_z = 0.25 if mat_sup_low in ("petg", "tpu", "tpe") else (0.22 if mat_sup_low in ("abs", "asa", "pa", "pc") else 0.20)
         if profile_id == "creator5_pro" and request.support_z_distance is None and mat_sup_low == "petg":
             z_dist = 0.28
-        sup_top_layers = "2" if mat_sup_low == "tpu" else "3"
+        sup_top_layers = "2" if mat_sup_low in ("tpu", "tpe") else "3"
         sup_bot_layers = "2"
-        sup_spacing = "0.25" if mat_sup_low == "tpu" else ("0" if profile_id == "creator5_pro" else "0.15")
-        sup_angle = "42" if mat_sup_low == "petg" else ("50" if mat_sup_low == "tpu" else "45")
+        sup_spacing = "0.25" if mat_sup_low in ("tpu", "tpe") else ("0" if profile_id == "creator5_pro" else "0.15")
+        sup_angle = "42" if mat_sup_low == "petg" else ("30" if mat_sup_low in ("tpu", "tpe") else "45")
         sup_pattern = (
             "rectilinear"
             if profile_id == "creator5_pro"
@@ -1103,9 +1130,26 @@ def patch_profiles_for_job(
             process_data.setdefault("tree_support_branch_distance", "1")
             process_data.setdefault("tree_support_branch_density", "30%")
             process_data.setdefault("tree_support_branch_diameter", "2")
-            process_data.setdefault("tree_support_branch_diameter_angle", "5")
+            process_data.setdefault("tree_support_branch_diameter_angle", "2")
             process_data.setdefault("tree_support_branch_angle", "45" if profile_id == "creator5_pro" else "40")
             process_data.setdefault("tree_support_preferred_branch_angle", "25")
+            sup_style_low = str(getattr(request, "support_style", "") or "").strip().lower()
+            if mat_sup_low in ("tpu", "tpe") or sup_style_low in ("tree_slim", "organic"):
+                try:
+                    if float(process_data.get("tree_support_branch_diameter", 5)) > 2.0:
+                        process_data["tree_support_branch_diameter"] = "2"
+                except Exception:
+                    process_data["tree_support_branch_diameter"] = "2"
+                try:
+                    if float(process_data.get("tree_support_branch_diameter_angle", 5)) > 2.0:
+                        process_data["tree_support_branch_diameter_angle"] = "2"
+                except Exception:
+                    process_data["tree_support_branch_diameter_angle"] = "2"
+                try:
+                    if int(round(float(process_data.get("tree_support_wall_count", 1)))) > 1:
+                        process_data["tree_support_wall_count"] = "1"
+                except Exception:
+                    process_data["tree_support_wall_count"] = "1"
     else:
         process_data["enable_support"] = "0"
 
@@ -1407,6 +1451,58 @@ def patch_profiles_for_job(
     )
     _apply_ai_quality_overrides(process_data, machine_data, filament_jsons, request)
     _apply_profile_overrides(process_data, machine_data, filament_jsons, request)
+    if effective_material in ("tpu", "tpe") and not request.lithophane_mode:
+        # Garantizar límites físicos seguros en elastómeros aunque un preset IA o arquetipo intente sobrescribirlos
+        manual_ov = set(getattr(request, "manual_overrides", None) or [])
+        min_z_flex = 0.34 if effective_material == "tpe" else 0.32
+        if request.support_z_distance is None and "support_top_z_distance" not in manual_ov:
+            try:
+                cur_sz = float(process_data.get("support_top_z_distance", min_z_flex))
+                if cur_sz < min_z_flex:
+                    process_data["support_top_z_distance"] = _fmt(min_z_flex, 2)
+            except Exception:
+                process_data["support_top_z_distance"] = _fmt(min_z_flex, 2)
+        if "support_bottom_z_distance" not in manual_ov:
+            try:
+                if float(process_data.get("support_bottom_z_distance", 0.28)) < 0.28:
+                    process_data["support_bottom_z_distance"] = "0.28"
+            except Exception:
+                process_data["support_bottom_z_distance"] = "0.28"
+        if "support_interface_spacing" not in manual_ov:
+            try:
+                if float(process_data.get("support_interface_spacing", 0.50)) < 0.45:
+                    process_data["support_interface_spacing"] = "0.50"
+            except Exception:
+                process_data["support_interface_spacing"] = "0.50"
+        if "support_interface_top_layers" not in manual_ov:
+            try:
+                if int(round(float(process_data.get("support_interface_top_layers", 2)))) > 2:
+                    process_data["support_interface_top_layers"] = "2"
+            except Exception:
+                process_data["support_interface_top_layers"] = "2"
+        if request.support_xy_distance is None and "support_object_xy_distance" not in manual_ov:
+            try:
+                if float(process_data.get("support_object_xy_distance", 0.80)) < 0.75:
+                    process_data["support_object_xy_distance"] = "0.80"
+            except Exception:
+                process_data["support_object_xy_distance"] = "0.80"
+        flex_caps = {
+            "outer_wall_speed": 35 if effective_material == "tpe" else 45,
+            "inner_wall_speed": 45 if effective_material == "tpe" else 55,
+            "sparse_infill_speed": 50 if effective_material == "tpe" else 65,
+            "internal_solid_infill_speed": 45 if effective_material == "tpe" else 55,
+            "top_surface_speed": 35 if effective_material == "tpe" else 45,
+            "default_acceleration": 2500 if effective_material == "tpe" else 3000,
+            "outer_wall_acceleration": 1500,
+            "travel_speed": 180,
+        }
+        for fk, fcap in flex_caps.items():
+            if fk not in manual_ov:
+                try:
+                    if float(process_data.get(fk, fcap)) > fcap:
+                        process_data[fk] = str(fcap)
+                except Exception:
+                    process_data[fk] = str(fcap)
     # 5. Retroalimentación en bucle cerrado desde telemetría histórica (máquina + material)
     telemetry_badges: list[str] = []
     try:
@@ -1486,6 +1582,7 @@ def _apply_profile_overrides(
         "seam_position": ("seam_position", "str"),
         "ironing_type": ("ironing_type", "str"),
         "top_surface_pattern": ("top_surface_pattern", "str"),
+        "bottom_surface_pattern": ("bottom_surface_pattern", "str"),
         "wall_loops": ("wall_loops", "int"),
         "top_shell_layers": ("top_shell_layers", "int"),
         "bottom_shell_layers": ("bottom_shell_layers", "int"),
@@ -1679,6 +1776,7 @@ def _apply_profile_overrides(
                 "bed_temp": "hot_plate_temp",
                 "fan_min_speed": "fan_min_speed",
                 "fan_max_speed": "fan_max_speed",
+                "close_fan_the_first_x_layers": "close_fan_the_first_x_layers",
                 "overhang_fan_speed": "overhang_fan_speed",
                 "support_interface_fan_speed": "support_interface_fan_speed",
                 "retraction_length": "filament_retraction_length",
@@ -1692,11 +1790,15 @@ def _apply_profile_overrides(
             for src_k, dst_k in fil_map.items():
                 if src_k in item and item[src_k] is not None:
                     try:
-                        val_str = _fmt(float(item[src_k]), 2)
+                        val_str = (
+                            str(max(0, int(round(float(item[src_k])))))
+                            if dst_k == "close_fan_the_first_x_layers"
+                            else _fmt(float(item[src_k]), 2)
+                        )
                         if isinstance(fdata.get(dst_k), list):
                             fdata[dst_k] = [val_str]
                         else:
-                            fdata[dst_k] = [val_str] if dst_k in ("nozzle_temperature", "nozzle_temperature_initial_layer", "hot_plate_temp", "hot_plate_temp_initial_layer", "fan_min_speed", "fan_max_speed", "overhang_fan_speed", "filament_retraction_length", "filament_retraction_speed", "z_hop", "filament_flow_ratio", "filament_max_volumetric_speed", "filament_density") else val_str
+                            fdata[dst_k] = [val_str] if dst_k in ("nozzle_temperature", "nozzle_temperature_initial_layer", "hot_plate_temp", "hot_plate_temp_initial_layer", "fan_min_speed", "fan_max_speed", "close_fan_the_first_x_layers", "overhang_fan_speed", "filament_retraction_length", "filament_retraction_speed", "z_hop", "filament_flow_ratio", "filament_max_volumetric_speed", "filament_density") else val_str
                         changed = True
                     except Exception:
                         continue
@@ -1765,6 +1867,7 @@ def build_sliced_profile_snapshot(
                 "bed_temp": _as_float(fdata.get("hot_plate_temp") or fdata.get("textured_plate_temp"), 60.0),
                 "fan_min_speed": _as_float(fdata.get("fan_min_speed"), 35.0),
                 "fan_max_speed": _as_float(fdata.get("fan_max_speed"), 100.0),
+                "close_fan_the_first_x_layers": _as_int(fdata.get("close_fan_the_first_x_layers"), 1),
                 "overhang_fan_speed": _as_float(fdata.get("overhang_fan_speed"), 100.0),
                 "support_interface_fan_speed": _as_float(fdata.get("support_interface_fan_speed"), 100.0),
                 "retraction_length": _as_float(fdata.get("retraction_length") or mach.get("retraction_length"), 0.8),
@@ -1856,6 +1959,7 @@ def build_sliced_profile_snapshot(
             "seam_position": _as_str(proc.get("seam_position"), "aligned"),
             "ironing_type": _as_str(proc.get("ironing_type"), "no ironing"),
             "top_surface_pattern": _as_str(proc.get("top_surface_pattern"), "monotonicline"),
+            "bottom_surface_pattern": _as_str(proc.get("bottom_surface_pattern"), "monotonic"),
             "ensure_vertical_shell_thickness": _as_str(proc.get("ensure_vertical_shell_thickness"), "0") == "1",
             "detect_overhang_wall": _as_str(proc.get("detect_overhang_wall"), "1") == "1",
             "precise_outer_wall": _as_str(proc.get("precise_outer_wall"), "0") == "1",

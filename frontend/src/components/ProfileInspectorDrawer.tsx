@@ -76,6 +76,7 @@ const SECTION_FIELDS: FieldSpec[] = [
   { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'seam_position', type: 'select', options: ['aligned', 'nearest', 'back', 'random'] },
   { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'ironing_type', type: 'select', options: ['no ironing', 'topmost', 'top', 'all'] },
   { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'top_surface_pattern', type: 'select', options: ['monotonicline', 'monotonic', 'rectilinear', 'concentric'] },
+  { tab: 'quality', group: 'Calidad y Definición de Paredes', key: 'bottom_surface_pattern', type: 'select', options: ['monotonic', 'monotonicline', 'rectilinear', 'concentric'] },
   // Calidad Avanzada
   { tab: 'quality', group: 'Calidad Avanzada', key: 'ensure_vertical_shell_thickness', type: 'boolean' },
   { tab: 'quality', group: 'Calidad Avanzada', key: 'detect_overhang_wall', type: 'boolean' },
@@ -235,6 +236,7 @@ const FILAMENT_FIELDS: Array<{ key: keyof SlicedProfileFilament; step?: number; 
   { key: 'bed_temp', step: 1 },
   { key: 'fan_min_speed', step: 5 },
   { key: 'fan_max_speed', step: 5 },
+  { key: 'close_fan_the_first_x_layers', step: 1 },
   { key: 'overhang_fan_speed', step: 5 },
   { key: 'support_interface_fan_speed', step: 5 },
   { key: 'retraction_length', step: 0.1 },

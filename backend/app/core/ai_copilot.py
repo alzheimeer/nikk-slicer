@@ -1233,10 +1233,11 @@ def _calibrated_speed_and_temp_for_layer(
     speed_factor: float = 0.85,
 ) -> tuple[int, int]:
     """Devuelve `(outer_wall_speed_mms, nozzle_temp_c)` calibrados por Q_max y altura."""
-    mat = material if material in ("pla", "petg", "abs", "tpu") else "pla"
+    raw_mat = (material or "pla").strip().lower()
+    mat = "tpu" if raw_mat == "tpe" else ("abs" if raw_mat in ("asa", "pa", "pc") else (raw_mat if raw_mat in ("pla", "petg", "abs", "tpu") else "pla"))
     limits = get_machine_thermal_kinematic_limits(printer_id)
     temps = compute_optimal_temperatures(
-        printer_id, mat, high_speed=high_speed, nozzle_diameter=nozzle_diameter
+        printer_id, raw_mat if raw_mat in ("pla", "petg", "abs", "asa", "tpu", "tpe", "pa", "pc") else mat, high_speed=high_speed, nozzle_diameter=nozzle_diameter
     )
     outer_range = limits["outer_wall_speed_range"].get(mat, (55, 110))
     req_v = outer_range[1] if layer_height >= 0.24 else outer_range[0] + (outer_range[1] - outer_range[0]) * speed_factor
@@ -1250,6 +1251,10 @@ def _calibrated_speed_and_temp_for_layer(
         high_speed=high_speed,
     )
     spd = int(guard["clamped_speeds"]["outer_wall_speed"])
+    if raw_mat == "tpe":
+        spd = min(spd, 35)
+    elif raw_mat == "tpu":
+        spd = min(spd, 45)
     if layer_height <= 0.12:
         spd = max(35, min(spd, int(round(outer_range[0] * 0.85))))
     temp = min(300, int(temps["nozzle_temp"]) + int(guard.get("temp_boost_c") or 0))
@@ -1291,20 +1296,35 @@ def get_material_constraints(material: str, nozzle_diameter: float = 0.4) -> dic
             "support_top_z": 0.24,
             "support_xy": 0.60,
         }
-    if mat == "tpu":
+    if mat in ("tpu", "tpe"):
         min_lh = round(max(0.16, nz * 0.40), 2)
         return {
-            "material": "tpu",
+            "material": mat,
             "min_layer": min_lh,
             "max_layer": min(0.28, max_nz),
             "adaptive_min": max(0.16, min_lh),
             "adaptive_max": min(0.24, max_nz),
-            "temp_range": (220, 235),
-            "fan_general": 70,
-            "fan_bridge": 80,
-            "speed_cap": 45,
-            "support_top_z": 0.30,
-            "support_xy": 0.75,
+            "temp_range": (210, 225) if mat == "tpe" else (220, 235),
+            "fan_general": 85,
+            "fan_bridge": 100,
+            "speed_cap": 35 if mat == "tpe" else 45,
+            "support_top_z": 0.34 if mat == "tpe" else 0.32,
+            "support_xy": 0.80,
+        }
+    if mat in ("pa", "pc"):
+        min_lh = round(max(0.12, nz * 0.25), 2)
+        return {
+            "material": mat,
+            "min_layer": min_lh,
+            "max_layer": min(0.28, max_nz),
+            "adaptive_min": max(0.12, min_lh),
+            "adaptive_max": min(0.24, max_nz),
+            "temp_range": (265, 285),
+            "fan_general": 15,
+            "fan_bridge": 30,
+            "speed_cap": 75 if mat == "pa" else 90,
+            "support_top_z": 0.25,
+            "support_xy": 0.65,
         }
     min_lh = round(max(0.08, nz * 0.20), 2)
     return {
@@ -1331,7 +1351,11 @@ def get_printer_constraints(
     printer = get_printer_config(printer_id)
     limits = get_machine_thermal_kinematic_limits(printer_id)
     mat = (material or "pla").strip().lower()
-    if mat not in ("pla", "petg", "abs", "tpu"):
+    if mat == "tpe":
+        mat = "tpu"
+    elif mat in ("asa", "pa", "pc"):
+        mat = "abs"
+    elif mat not in ("pla", "petg", "abs", "tpu"):
         mat = "pla"
     q_max = float(limits["max_volumetric_speed"].get(mat, printer.max_volumetric_flow_mm3_s))
     kinematics = str(printer.kinematics or "cartesian").lower()
@@ -1589,20 +1613,38 @@ MATERIAL_SUPPORT_PROFILES: dict[str, dict[str, Any]] = {
     "tpu": {
         "top_z_quality": 0.32,
         "top_z_balanced": 0.32,
-        "top_z_speed": 0.32,
-        "top_z_min": 0.28,
-        "top_z_max": 0.35,
-        "bottom_z": 0.25,
+        "top_z_speed": 0.34,
+        "top_z_min": 0.30,
+        "top_z_max": 0.36,
+        "bottom_z": 0.28,
         "xy": 0.80,
         "xy_min": 0.70,
-        "xy_max": 0.85,
+        "xy_max": 0.90,
         "interface_top_layers": 2,
         "interface_bottom_layers": 2,
-        "interface_spacing_quality": 0.25,
-        "interface_spacing_balanced": 0.25,
-        "threshold_angle": 50,
+        "interface_spacing_quality": 0.45,
+        "interface_spacing_balanced": 0.50,
+        "threshold_angle": 30,
         "bridge_speed": 20,
-        "fan_speed": 70,
+        "fan_speed": 90,
+    },
+    "tpe": {
+        "top_z_quality": 0.34,
+        "top_z_balanced": 0.34,
+        "top_z_speed": 0.35,
+        "top_z_min": 0.30,
+        "top_z_max": 0.38,
+        "bottom_z": 0.28,
+        "xy": 0.80,
+        "xy_min": 0.70,
+        "xy_max": 0.90,
+        "interface_top_layers": 2,
+        "interface_bottom_layers": 2,
+        "interface_spacing_quality": 0.45,
+        "interface_spacing_balanced": 0.50,
+        "threshold_angle": 30,
+        "bridge_speed": 18,
+        "fan_speed": 90,
     },
 }
 
@@ -1614,7 +1656,7 @@ def get_material_support_profile(
 ) -> dict[str, Any]:
     """Devuelve la calibración completa de interfaz de soporte por material, prioridad y geometría."""
     mat = (material or "pla").strip().lower()
-    if mat == "asa":
+    if mat in ("asa", "pa", "pc"):
         mat = "abs"
     prof = MATERIAL_SUPPORT_PROFILES.get(mat, MATERIAL_SUPPORT_PROFILES["pla"])
     prio = (priority or "balanced").strip().lower()

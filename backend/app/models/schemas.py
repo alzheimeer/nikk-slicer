@@ -14,7 +14,7 @@ ProfileId = Literal[
     "ender3_s1_pro",
 ]
 PrinterId = str
-MaterialType = Literal["pla", "petg", "abs", "tpu"]
+MaterialType = Literal["pla", "petg", "abs", "asa", "tpu", "tpe", "pa", "pc"]
 QualityPreset = Literal[
     "estandar",
     "mecanico_resistente",
@@ -309,7 +309,8 @@ class ExtruderSlotConfig(BaseModel):
     """Configuración individual de un cabezal T0..T3 para multicabezal (Creator 5 Pro)."""
 
     extruder_index: int = Field(ge=0, le=3)
-    material: Literal["pla", "petg", "abs", "tpu", "soporte"] = "pla"
+    material: Literal["pla", "petg", "abs", "asa", "tpu", "tpe", "pa", "pc", "soporte"] = "pla"
+    material_variant: str | None = None
     color_hex: str = "#22d3ee"
     high_speed: bool = False
     spool_min: int | None = Field(default=None, ge=150, le=320)
@@ -345,6 +346,7 @@ class SliceRequest(BaseModel):
 
     printer_id: PrinterId
     material: MaterialType
+    material_variant: str | None = None
     nozzle_temp: int = Field(ge=160, le=320)
     nozzle_temp_initial_layer: int | None = Field(default=None, ge=160, le=320)
     bed_temp: int = Field(ge=0, le=125)

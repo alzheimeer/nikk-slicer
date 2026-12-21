@@ -177,12 +177,40 @@
       "default_normal": 255,
       "default_bed": 100
     },
+    "asa": {
+      "recommended_min": 245,
+      "recommended_max": 275,
+      "default_initial": 262,
+      "default_normal": 255,
+      "default_bed": 100
+    },
     "tpu": {
       "recommended_min": 210,
       "recommended_max": 235,
       "default_initial": 228,
       "default_normal": 222,
       "default_bed": 50
+    },
+    "tpe": {
+      "recommended_min": 215,
+      "recommended_max": 240,
+      "default_initial": 232,
+      "default_normal": 225,
+      "default_bed": 55
+    },
+    "pa": {
+      "recommended_min": 260,
+      "recommended_max": 285,
+      "default_initial": 278,
+      "default_normal": 270,
+      "default_bed": 90
+    },
+    "pc": {
+      "recommended_min": 265,
+      "recommended_max": 295,
+      "default_initial": 285,
+      "default_normal": 275,
+      "default_bed": 105
     }
   }
 }

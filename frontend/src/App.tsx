@@ -88,10 +88,12 @@ import { FarmDashboard } from './components/FarmDashboard';
 import { PrinterSettingsModal } from './components/PrinterSettingsModal';
 import {
   MATERIAL_DEFAULTS,
+  PRINTER_SUPPORTED_MATERIALS,
   SlicerWizard,
   computeAutoTemperatures,
   computeDefaultSupportXY,
   computeSlotThermalConfig,
+  getSupportedFlexibleVariants,
   negotiateMultiMaterialBedTemp,
 } from './components/SlicerWizard';
 import {
@@ -317,6 +319,7 @@ export function App() {
   const supportsAIAbortRef = useRef<AbortController | null>(null);
 
   const [material, setMaterial] = useState<MaterialType>(initMat);
+  const [materialVariant, setMaterialVariant] = useState<string>('tpu_95a');
   const [nozzleDiameter, setNozzleDiameter] = useState<NozzleDiameter>(initNozzle);
   const [highSpeedFilament, setHighSpeedFilament] = useState<boolean>(
     Boolean(initialPrefs.highSpeedFilament),
@@ -1894,6 +1897,7 @@ export function App() {
       outer_wall_speed: outerWallSpeedOverride ?? 150,
       only_one_wall_top: false,
       top_surface_pattern: 'monotonicline',
+      bottom_surface_pattern: 'monotonic',
       elefant_foot_compensation: 0.1,
       seam_position: 'aligned',
       slow_down_for_layer_cooling: true,
@@ -3050,14 +3054,68 @@ export function App() {
     }
   };
 
+  const handleChangeMaterialVariant = (nextVarId: string) => {
+    setMaterialVariant(nextVarId);
+    if (material === 'tpu' || material === 'tpe') {
+      const vList = getSupportedFlexibleVariants(activeProfileId, material);
+      const vInfo = vList.find((v) => v.id === nextVarId);
+      if (vInfo) {
+        setSpoolMinTemp(vInfo.recMin);
+        setSpoolMaxTemp(vInfo.recMax);
+        setBedTemp(vInfo.bed);
+        const calc = computeAutoTemperatures(
+          selectedPrinterId,
+          material,
+          vInfo.recMin,
+          vInfo.recMax,
+          highSpeedFilament,
+          nozzleDiameter,
+        );
+        setNozzleTempInitial(calc.nozzleInitial);
+        setNozzleTemp(calc.nozzleNormal);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const supported = PRINTER_SUPPORTED_MATERIALS[activeProfileId] ?? ['pla', 'petg', 'abs', 'tpu'];
+    if (!supported.includes(material)) {
+      const plaMeta = MATERIAL_DEFAULTS.pla;
+      setMaterial('pla');
+      setSpoolMinTemp(plaMeta.recMin);
+      setSpoolMaxTemp(plaMeta.recMax);
+      setSupportZDistance(plaMeta.defaultSupportZ);
+      setSupportXyDistance(computeDefaultSupportXY('pla', nozzleDiameter));
+    } else if (material === 'tpu' || material === 'tpe') {
+      const variants = getSupportedFlexibleVariants(activeProfileId, material);
+      if (variants.length > 0 && !variants.some((v) => v.id === materialVariant)) {
+        handleChangeMaterialVariant(variants[0].id);
+      }
+    }
+  }, [activeProfileId]);
+
   const handleChangeMaterial = (nextMat: MaterialType) => {
     if (lithophaneMode && nextMat !== 'pla') {
       return;
     }
     const meta = MATERIAL_DEFAULTS[nextMat];
     setMaterial(nextMat);
-    setSpoolMinTemp(meta.recMin);
-    setSpoolMaxTemp(meta.recMax);
+    if (nextMat === 'tpu' || nextMat === 'tpe') {
+      const variants = getSupportedFlexibleVariants(activeProfileId, nextMat);
+      const defVar = variants[0];
+      if (defVar) {
+        setMaterialVariant(defVar.id);
+        setSpoolMinTemp(defVar.recMin);
+        setSpoolMaxTemp(defVar.recMax);
+        setBedTemp(defVar.bed);
+      } else {
+        setSpoolMinTemp(meta.recMin);
+        setSpoolMaxTemp(meta.recMax);
+      }
+    } else {
+      setSpoolMinTemp(meta.recMin);
+      setSpoolMaxTemp(meta.recMax);
+    }
     setSupportZDistance(meta.defaultSupportZ);
     setSupportXyDistance(computeDefaultSupportXY(nextMat, nozzleDiameter));
     setAiReasoning(null);
@@ -3161,6 +3219,10 @@ export function App() {
     const res = await sliceModel({
       printer_id: selectedPrinterId,
       material: lithophaneMode ? 'pla' : material,
+      material_variant:
+        !lithophaneMode && (material === 'tpu' || material === 'tpe')
+          ? materialVariant
+          : null,
       nozzle_temp: safeNormal,
       nozzle_temp_initial_layer: safeInitial,
       bed_temp: overrides?.bedTempOverride !== undefined ? overrides.bedTempOverride : bedTemp,
@@ -3337,6 +3399,10 @@ export function App() {
         state: {
           printer_id: selectedPrinterId,
           material: lithophaneMode ? 'pla' : material,
+          material_variant:
+            !lithophaneMode && (material === 'tpu' || material === 'tpe')
+              ? materialVariant
+              : null,
           nozzle_diameter: nozzleDiameter,
           high_speed_filament: highSpeedFilament,
           lithophane_mode: lithophaneMode,
@@ -3436,6 +3502,9 @@ export function App() {
       }
       if (typeof proj.material === 'string') {
         setMaterial(proj.material as MaterialType);
+      }
+      if (typeof st.material_variant === 'string' && st.material_variant) {
+        setMaterialVariant(st.material_variant);
       }
       if (typeof st.nozzle_diameter === 'number') {
         setNozzleDiameter(st.nozzle_diameter as NozzleDiameter);
@@ -4329,7 +4398,13 @@ export function App() {
       setSupportXyDistance(opt.support_xy_distance);
       setAdhesionType(effAdh);
       setBrimWidthMm(opt.brim_width_mm);
-      if (opt.nozzle_temp) setNozzleTemp(opt.nozzle_temp);
+      if (opt.nozzle_temp) {
+        const clampedTemp =
+          spoolMaxTemp >= spoolMinTemp && spoolMinTemp > 0
+            ? Math.max(spoolMinTemp, Math.min(spoolMaxTemp, opt.nozzle_temp))
+            : opt.nozzle_temp;
+        setNozzleTemp(clampedTemp);
+      }
       setLayerHeightOverride(opt.layer_height);
       setOuterWallSpeedOverride(opt.outer_wall_speed ?? null);
       setFlowRatioOverride(opt.flow_ratio ?? null);
@@ -4593,7 +4668,13 @@ export function App() {
       setSupportXyDistance(opt.support_xy_distance);
       setAdhesionType(effAdh);
       setBrimWidthMm(opt.brim_width_mm);
-      if (opt.nozzle_temp) setNozzleTemp(opt.nozzle_temp);
+      if (opt.nozzle_temp) {
+        const clampedTemp =
+          spoolMaxTemp >= spoolMinTemp && spoolMinTemp > 0
+            ? Math.max(spoolMinTemp, Math.min(spoolMaxTemp, opt.nozzle_temp))
+            : opt.nozzle_temp;
+        setNozzleTemp(clampedTemp);
+      }
       setLayerHeightOverride(opt.layer_height);
       setOuterWallSpeedOverride(opt.outer_wall_speed ?? null);
       setFlowRatioOverride(opt.flow_ratio ?? null);
@@ -6118,6 +6199,8 @@ export function App() {
             isAnalyzing={isAnalyzing}
             material={material}
             onChangeMaterial={handleChangeMaterial}
+            materialVariant={materialVariant}
+            onChangeMaterialVariant={handleChangeMaterialVariant}
             nozzleDiameter={nozzleDiameter}
             onChangeNozzleDiameter={handleChangeNozzleDiameter}
             highSpeedFilament={highSpeedFilament}
