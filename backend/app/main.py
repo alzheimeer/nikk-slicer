@@ -147,6 +147,7 @@ from app.core.mesh_analyzer import (
     evaluate_plate_orientation_candidates,
     find_optimal_anti_support_orientation,
     get_scene_object_stl_path,
+    get_or_build_preview_3mf,
     get_or_build_preview_stl,
     import_models_to_plate,
     inject_support_blockers_into_3mf,
@@ -857,14 +858,13 @@ async def get_model_preview_stl_endpoint(mesh_id: str) -> FileResponse:
 
 @app.get("/api/models/{mesh_id}/preview.3mf")
 async def get_model_preview_3mf_endpoint(mesh_id: str) -> FileResponse:
-    """Sirve el `.3mf` convertido en caché (con `paint_color`) para previsualizar `.glb`/`.gltf` multicolor."""
-    if not mesh_id.isalnum():
-        raise HTTPException(status_code=400, detail="mesh_id inválido.")
-    cached_3mf = MESH_CACHE_DIR / f"{mesh_id}.3mf"
-    if not cached_3mf.is_file():
-        raise HTTPException(status_code=404, detail="Archivo .3mf en caché no encontrado.")
+    """Sirve un `.3mf` ligero (<=240k caras) preservando `paint_color` para previsualizar `.3mf`/`.glb` multicolor."""
+    try:
+        preview_3mf = await asyncio.to_thread(get_or_build_preview_3mf, mesh_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     return FileResponse(
-        path=cached_3mf,
+        path=preview_3mf,
         media_type="model/3mf",
         filename=f"{mesh_id}_preview.3mf",
     )

@@ -2741,6 +2741,8 @@ export function App() {
             scale_y: transform.scaleY ?? null,
             scale_z: transform.scaleZ ?? null,
             drop_to_bed: keepRelativeZ ? false : (transform.dropToBed ?? true),
+            has_paint_colors: Boolean(o.has_paint_colors),
+            paint_palette: o.paint_palette ?? [],
             dimensions_mm: [
               Math.round(((o.dimensions_mm?.[0] ?? 0) * sx) * 100) / 100,
               Math.round(((o.dimensions_mm?.[1] ?? 0) * sy) * 100) / 100,
@@ -2767,6 +2769,8 @@ export function App() {
         scale_y: null,
         scale_z: null,
         drop_to_bed: true,
+        has_paint_colors: Boolean(o.has_paint_colors),
+        paint_palette: o.paint_palette ?? [],
         dimensions_mm: o.dimensions_mm,
       }));
 

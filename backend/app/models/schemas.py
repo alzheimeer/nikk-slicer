@@ -149,6 +149,7 @@ class SceneObjectInfo(BaseModel):
     dimensions_mm: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     plate_id: str = "plate_1"
     has_paint_colors: bool = False
+    paint_palette: list[str] = Field(default_factory=list)
 
 
 class SplitObjectsResponse(BaseModel):
@@ -432,12 +433,14 @@ class SceneObjectTransform(BaseModel):
     scale_z: float | None = None
     drop_to_bed: bool = True
     has_paint_colors: bool = False
+    paint_palette: list[str] = Field(default_factory=list)
     plate_id: str = "plate_1"
     dimensions_mm: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
     overrides: ObjectPrintOverrides | None = None
     support_paint_map: dict[int, int] | None = None
     support_paint_mode: Literal["auto", "enforcers_only"] = "auto"
     color_paint_map: dict[int, int] | None = None
+    color_zone_map: dict[int, int] | None = None
 
 
 class LayerPauseItem(BaseModel):

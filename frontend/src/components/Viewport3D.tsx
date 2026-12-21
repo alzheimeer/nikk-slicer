@@ -736,7 +736,7 @@ function SceneObjectItemPreview({
   const multiMaterials = useMemo(() => {
     if (!hasPaintGroups) return null;
     return [0, 1, 2, 3].map((s) => {
-      const mappedSlot = partExtruderMap?.[`zone_${s}`] ?? s;
+      const mappedSlot = obj.color_zone_map?.[s] ?? partExtruderMap?.[`zone_${s}`] ?? s;
       const hex = ghostMode
         ? '#22c55e'
         : !fitsInVolume
@@ -750,7 +750,7 @@ function SceneObjectItemPreview({
         opacity: ghostMode ? 0.25 : 1,
       });
     });
-  }, [hasPaintGroups, ghostMode, fitsInVolume, extruderColors, partExtruderMap, paintedPalette]);
+  }, [hasPaintGroups, ghostMode, fitsInVolume, extruderColors, partExtruderMap, obj.color_zone_map, paintedPalette]);
 
   useEffect(() => {
     return () => {
@@ -3151,8 +3151,8 @@ export function Viewport3D({
     const is3mf = lowerName.endsWith('.3mf');
     const isGlb = lowerName.endsWith('.glb') || lowerName.endsWith('.gltf');
     const isNativeStl = lowerName.endsWith('.stl');
-    const isHeavyFile = stlFile.size > 25 * 1024 * 1024;
-    const use3mfPreview = isGlb;
+    const isHeavyFile = stlFile.size > (is3mf ? 12 : 25) * 1024 * 1024;
+    const use3mfPreview = isGlb || (is3mf && isHeavyFile);
     const needsBackendPreview = (!is3mf && !isNativeStl) || isHeavyFile;
     setIsParsingModel(true);
 
@@ -6253,6 +6253,92 @@ export function Viewport3D({
                         <option value="raft">Balsa (Raft 2)</option>
                       </select>
                     </label>
+                    {targetSceneObj && onChangeSceneObjects && (
+                      targetSceneObj.has_paint_colors || (targetSceneObj.paint_palette?.length ?? 0) > 0 ? (
+                        <div className="col-span-2 space-y-1 rounded-lg border border-purple-500/30 bg-purple-950/20 p-1.5">
+                          <span className="block text-[10px] font-semibold text-purple-200">
+                            Colores de esta pieza (T0–T3)
+                          </span>
+                          <div className="grid grid-cols-2 gap-1">
+                            {(targetSceneObj.paint_palette && targetSceneObj.paint_palette.length > 0
+                              ? targetSceneObj.paint_palette.slice(0, 4)
+                              : ['#F68D11', '#191919', '#DBDADA', '#EC120B']
+                            ).map((zoneHex, zIdx) => {
+                              const assignedSlot =
+                                targetSceneObj.color_zone_map?.[zIdx] ??
+                                partExtruderMap?.[`zone_${zIdx}`] ??
+                                zIdx;
+                              return (
+                                <label
+                                  key={zIdx}
+                                  className="flex items-center gap-1 rounded border border-slate-700/80 bg-slate-950/80 px-1 py-0.5"
+                                >
+                                  <span
+                                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/25"
+                                    style={{ backgroundColor: zoneHex || '#94a3b8' }}
+                                    title={`Color original zona ${zIdx + 1}: ${zoneHex}`}
+                                  />
+                                  <select
+                                    value={assignedSlot}
+                                    onChange={(e) => {
+                                      const nextSlot = Number(e.target.value);
+                                      const nextMap: Record<number, number> = {
+                                        ...(targetSceneObj.color_zone_map ?? {}),
+                                        [zIdx]: nextSlot,
+                                      };
+                                      onChangeSceneObjects(
+                                        sceneObjects.map((o) =>
+                                          o.object_id === targetSceneObj.object_id
+                                            ? { ...o, color_zone_map: nextMap }
+                                            : o,
+                                        ),
+                                      );
+                                    }}
+                                    className="w-full bg-transparent text-[10px] text-slate-100 focus:outline-none"
+                                  >
+                                    {[0, 1, 2, 3].map((slot) => (
+                                      <option key={slot} value={slot} className="bg-slate-950 text-slate-100">
+                                        {`T${slot} · ${extruderColors?.[slot] || `Slot ${slot + 1}`}`}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <label className="space-y-0.5">
+                          <span className="block text-[10px] text-slate-400">
+                            Cabezal de esta pieza
+                          </span>
+                          <select
+                            value={targetSceneObj.extruder || 1}
+                            onChange={(e) => {
+                              const nextExt = Number(e.target.value);
+                              onChangeSceneObjects(
+                                sceneObjects.map((o) =>
+                                  o.object_id === targetSceneObj.object_id
+                                    ? {
+                                        ...o,
+                                        extruder: nextExt,
+                                        color_hex: extruderColors?.[nextExt - 1] ?? o.color_hex,
+                                      }
+                                    : o,
+                                ),
+                              );
+                            }}
+                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-100 focus:border-cyan-500 focus:outline-none"
+                          >
+                            {[1, 2, 3, 4].map((extNum) => (
+                              <option key={extNum} value={extNum}>
+                                {`T${extNum - 1} · ${extruderColors?.[extNum - 1] || `Slot ${extNum}`}`}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )
+                    )}
                     {plates.length > 1 && onMoveObjectToPlate && (
                       <label className="space-y-0.5 col-span-2">
                         <span className="block text-[10px] text-slate-400">

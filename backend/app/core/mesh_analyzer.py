@@ -51,7 +51,7 @@ _RAW_MESH_CACHE: OrderedDict[tuple[str, int, int], trimesh.Trimesh] = OrderedDic
 _RAW_MESH_CACHE_MAX = 4
 _THREEMF_STREAM_CACHE: OrderedDict[tuple[str, int, int], dict[str, object]] = OrderedDict()
 _THREEMF_STREAM_CACHE_MAX = 3
-_HEAVY_3MF_XML_BYTES = 200 * 1024 * 1024
+_HEAVY_3MF_XML_BYTES = 32 * 1024 * 1024
 _HEAVY_STL_BYTES = 20 * 1024 * 1024
 
 
@@ -1163,6 +1163,102 @@ def get_or_build_preview_stl(mesh_id: str, max_faces: int = 180000) -> Path:
     preview_path.parent.mkdir(parents=True, exist_ok=True)
     preview_mesh.export(str(preview_path), file_type="stl")
     return preview_path
+
+
+def get_or_build_preview_3mf(mesh_id: str, max_faces: int = 240_000) -> Path:
+    """Genera y cachea un `.3mf` ligero (<=240k caras) preservando `paint_color` y paleta para el visor 3D."""
+    if not mesh_id.isalnum():
+        raise FileNotFoundError(f"mesh_id inválido: '{mesh_id}'.")
+    preview_path = MESH_CACHE_DIR / f"{mesh_id}_preview_v1.3mf"
+    if preview_path.is_file() and preview_path.stat().st_size > 256:
+        return preview_path
+
+    cached_3mf = MESH_CACHE_DIR / f"{mesh_id}.3mf"
+    if not cached_3mf.is_file():
+        raise FileNotFoundError(f"Archivo .3mf '{mesh_id}' no encontrado en caché.")
+
+    raw_parts, palette = _extract_raw_3mf_parts_with_paint(cached_3mf)
+    if not raw_parts:
+        return cached_3mf
+
+    total_faces = sum(len(r[3]) for r in raw_parts)
+    if total_faces <= max_faces and cached_3mf.stat().st_size <= 12 * 1024 * 1024:
+        return cached_3mf
+
+    extracted = extract_3mf_parts_and_meshes(cached_3mf)
+    part_ext_by_idx = {
+        i: max(1, min(4, int(p.extruder or 1)))
+        for i, (p, _) in enumerate(extracted)
+    }
+
+    decimated_parts: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]] = []
+    decimated_paint: dict[str, list[str | None]] = {}
+
+    for idx, (pid_str, pname, verts, tri_rows) in enumerate(raw_parts):
+        if len(tri_rows) == 0 or len(verts) == 0:
+            continue
+        faces = np.array([(r[0], r[1], r[2]) for r in tri_rows], dtype=np.int64)
+        paints = [r[3] for r in tri_rows]
+        part_budget = max(20_000, int(max_faces * len(faces) / max(1, total_faces)))
+
+        if len(faces) > part_budget:
+            v_arr = np.asarray(verts, dtype=np.float64)
+            b_min = v_arr.min(axis=0)
+            span = float(np.max(v_arr.max(axis=0) - b_min)) or 1.0
+            grid_res = max(160, min(260, int((part_budget ** 0.5) * 0.52)))
+            cell = span / float(grid_res)
+            q = np.floor((v_arr - b_min) / cell).astype(np.int64)
+            _, inv, counts = np.unique(q, axis=0, return_inverse=True, return_counts=True)
+            n_cells = len(counts)
+            new_verts = np.column_stack(
+                [
+                    np.bincount(inv, weights=v_arr[:, 0], minlength=n_cells) / counts,
+                    np.bincount(inv, weights=v_arr[:, 1], minlength=n_cells) / counts,
+                    np.bincount(inv, weights=v_arr[:, 2], minlength=n_cells) / counts,
+                ]
+            )
+            new_faces = inv[faces]
+            valid = (
+                (new_faces[:, 0] != new_faces[:, 1])
+                & (new_faces[:, 1] != new_faces[:, 2])
+                & (new_faces[:, 0] != new_faces[:, 2])
+            )
+            valid_indices = np.flatnonzero(valid)
+            new_faces = new_faces[valid]
+            if len(new_faces) > 0:
+                sorted_f = np.sort(new_faces, axis=1)
+                _, uniq_idx = np.unique(sorted_f, axis=0, return_index=True)
+                new_faces = new_faces[uniq_idx]
+                kept_orig_indices = valid_indices[uniq_idx]
+            else:
+                kept_orig_indices = np.empty(0, dtype=np.int64)
+            p_mesh = trimesh.Trimesh(vertices=new_verts, faces=new_faces, process=False)
+            p_paint = [paints[int(i)] for i in kept_orig_indices]
+        else:
+            p_mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+            p_paint = paints
+
+        if len(p_mesh.faces) == 0:
+            continue
+        p_id = f"prev_{idx + 1}"
+        decimated_parts.append(
+            (
+                MultimaterialPartInfo(
+                    part_id=p_id,
+                    name=pname or f"Pieza_{idx + 1}",
+                    extruder=part_ext_by_idx.get(idx, 1),
+                    triangle_count=int(len(p_mesh.faces)),
+                ),
+                p_mesh,
+            )
+        )
+        if any(p_paint):
+            decimated_paint[p_id] = p_paint
+
+    if not decimated_parts:
+        return cached_3mf
+
+    return _write_parts_to_3mf(decimated_parts, decimated_paint, palette, preview_path)
 
 
 def _resolve_scale_vec(
@@ -2812,8 +2908,8 @@ def analyze_model_file(
             p["support_type"] = "tree(auto)"
             p["support_style"] = "organic"
             p["support_on_build_plate_only"] = True
-            is_flex_mat = mat_l in ("tpu", "tpe")
-            p["support_top_z_distance"] = 0.34 if mat_l == "tpe" else (0.32 if mat_l == "tpu" else (0.28 if is_petg else 0.20))
+            is_flex_mat = mat_low in ("tpu", "tpe")
+            p["support_top_z_distance"] = 0.34 if mat_low == "tpe" else (0.32 if mat_low == "tpu" else (0.28 if is_petg else 0.20))
             if is_flex_mat:
                 p["support_interface_top_layers"] = 2
                 p["support_interface_spacing"] = 0.50
@@ -5788,6 +5884,7 @@ def _export_scene_objects_to_cache(
                 scale=[100.0, 100.0, 100.0],
                 dimensions_mm=[round(float(ext[0]), 2), round(float(ext[1]), 2), round(float(ext[2]), 2)],
                 has_paint_colors=wrote_paint,
+                paint_palette=(palette[:4] if wrote_paint and palette else []),
             )
         )
     return out
@@ -6150,16 +6247,13 @@ def _load_meshes_from_file(
     ], paint_map, palette
 
 
-def convert_model_file_to_3mf(
-    src_path: Path,
+def _write_parts_to_3mf(
+    valid: list[tuple[MultimaterialPartInfo, trimesh.Trimesh]],
+    paint_map: dict[str, list[str | None]],
+    palette: list[str],
     dst_3mf_path: Path,
-    display_name: str | None = None,
 ) -> Path:
-    """Convierte `.glb`, `.gltf`, `.obj`, `.step`, `.amf` o `.zip` a un `.3mf` válido en caché."""
-    parts, paint_map, palette = _load_meshes_from_file(src_path, display_name or src_path.name)
-    valid = [(pi, pm) for pi, pm in parts if len(pm.faces) > 0 and len(pm.vertices) > 0]
-    if not valid:
-        raise ValueError(f"No se encontraron mallas 3D válidas en '{src_path.name}'.")
+    """Escribe una lista de partes (con `paint_color` y `filament_colour`) a un `.3mf` válido."""
 
     xml_objects: list[str] = []
     xml_items: list[str] = []
@@ -6247,6 +6341,19 @@ def convert_model_file_to_3mf(
                 json.dumps({"filament_colour": palette[:4]}, indent=2),
             )
     return dst_3mf_path
+
+
+def convert_model_file_to_3mf(
+    src_path: Path,
+    dst_3mf_path: Path,
+    display_name: str | None = None,
+) -> Path:
+    """Convierte `.glb`, `.gltf`, `.obj`, `.step`, `.amf` o `.zip` a un `.3mf` válido en caché."""
+    parts, paint_map, palette = _load_meshes_from_file(src_path, display_name or src_path.name)
+    valid = [(pi, pm) for pi, pm in parts if len(pm.faces) > 0 and len(pm.vertices) > 0]
+    if not valid:
+        raise ValueError(f"No se encontraron mallas 3D válidas en '{src_path.name}'.")
+    return _write_parts_to_3mf(valid, paint_map, palette, dst_3mf_path)
 
 
 def _combine_parts_into_single_mesh(
@@ -6488,6 +6595,7 @@ def import_models_to_plate(
                     scale=[100.0, 100.0, 100.0],
                     dimensions_mm=[round(float(ext[0]), 2), round(float(ext[1]), 2), round(float(ext[2]), 2)],
                     has_paint_colors=has_paint,
+                    paint_palette=(palette[:4] if has_paint and palette else []),
                 )
             )
 
@@ -6894,8 +7002,16 @@ def assemble_scene_objects_for_slicer(
         )
 
         explicit_part_ext = override_map.get(obj.object_id)
+        obj_zone_map: dict[int, int] = dict(zone_map)
+        raw_obj_zmap = getattr(obj, "color_zone_map", None) or {}
+        for zk, zv in raw_obj_zmap.items():
+            try:
+                obj_zone_map[int(zk) + 1] = max(0, min(3, int(zv))) + 1
+            except (TypeError, ValueError):
+                pass
+
         paint_list: list[str | None] | None = None
-        if paint_path.is_file() and (explicit_part_ext is None or explicit_part_ext == 0 or bool(zone_map)):
+        if paint_path.is_file() and (explicit_part_ext is None or explicit_part_ext == 0 or bool(obj_zone_map)):
             try:
                 p_data = json.loads(paint_path.read_text(encoding="utf-8"))
                 raw_pcs = p_data.get("paint_colors")
@@ -6947,9 +7063,9 @@ def assemble_scene_objects_for_slicer(
             t_rows: list[str] = []
             for f_idx, f in enumerate(faces):
                 pc = paint_list[f_idx]
-                if pc and zone_map:
+                if pc and obj_zone_map:
                     ext = decode_paint_color_extruder(pc)
-                    mapped_ext = zone_map.get(ext, ext)
+                    mapped_ext = obj_zone_map.get(ext, ext)
                     if mapped_ext != ext:
                         pc = _PAINT_DIRECT_CODE.get(mapped_ext, pc)
                 sup_code = sup_paint_map.get(f_idx, "")
@@ -6967,7 +7083,7 @@ def assemble_scene_objects_for_slicer(
                 min(
                     4,
                     int(explicit_part_ext)
-                    if (explicit_part_ext and explicit_part_ext > 0 and not zone_map)
+                    if (explicit_part_ext and explicit_part_ext > 0 and not obj_zone_map)
                     else int(obj.extruder or 1),
                 ),
             )
