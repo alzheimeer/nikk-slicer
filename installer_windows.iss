@@ -1,6 +1,6 @@
 ; Instalador de Nikk Slicer para Windows (Inno Setup 6)
 #define MyAppName "Nikk Slicer"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.6.7"
 #define MyAppPublisher "Niklauss Mauricio Quintero Romero"
 #define MyAppURL "https://github.com/alzheimeer/nikk-slicer"
 #define MyAppExeName "Nikk Slicer.exe"

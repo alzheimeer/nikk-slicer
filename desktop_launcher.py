@@ -347,7 +347,7 @@ class _SplashScreen:
         },
     }
 
-    def __init__(self, version: str = "v1.0.0") -> None:
+    def __init__(self, version: str = "v1.6.7") -> None:
         self.version = version
         self.lang = _detect_splash_lang()
         self._msgs = self._MESSAGES.get(self.lang, self._MESSAGES["es"])
@@ -1355,7 +1355,7 @@ def _build_macos_splash_html(logo_path: Path | None, version: str, msgs: dict[st
 def _run_macos_with_splash(
     logger: logging.Logger,
     initial_project_id: str | None,
-    version: str = "v1.3.0",
+    version: str = "v1.6.7",
 ) -> int:
     """Muestra splash instantáneo nativo con pywebview en el hilo principal de macOS mientras arranca uvicorn."""
     _configure_macos_app_identity(logger)
@@ -1509,9 +1509,9 @@ def main() -> int:
             _queue_open_file(arg, logger)
 
     if IS_MACOS:
-        return _run_macos_with_splash(logger, initial_project_id=initial_project_id, version="v1.3.0")
+        return _run_macos_with_splash(logger, initial_project_id=initial_project_id, version="v1.6.7")
 
-    splash = _SplashScreen(version="v1.3.0")
+    splash = _SplashScreen(version="v1.6.7")
     splash.start()
     splash.set_progress(20, "loading_cfg")
 

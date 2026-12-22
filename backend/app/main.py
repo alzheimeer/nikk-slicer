@@ -262,7 +262,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Nikk Slicer API",
-    version="1.3.0",
+    version="1.6.7",
     description="API de laminado unificado, caché STL, IA y conectores de hardware para macOS (Nikk Slicer).",
     lifespan=lifespan,
 )
@@ -341,7 +341,7 @@ async def _unhandled_exception_journal_handler(request: Request, exc: Exception)
 @app.get("/api/health")
 def health_endpoint() -> dict[str, str]:
     """Comprobación rápida de disponibilidad para el lanzador de escritorio."""
-    return {"status": "ok", "app": "Nikk Slicer", "version": "1.3.0"}
+    return {"status": "ok", "app": "Nikk Slicer", "version": "1.6.7"}
 
 
 @app.get("/api/logs/errors")
