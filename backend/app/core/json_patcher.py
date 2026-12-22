@@ -302,15 +302,15 @@ def _apply_ai_quality_overrides(
         process_data["flush_multiplier"] = f"{max(cur_fm, 1.20):.2f}"
         if str(process_data.get("enable_prime_tower", "0")) == "1":
             try:
-                cur_pv = float(str(process_data.get("prime_volume", "10") or "10"))
+                cur_pv = float(str(process_data.get("prime_volume", "5") or "5"))
             except ValueError:
-                cur_pv = 10.0
-            process_data["prime_volume"] = _fmt(min(cur_pv, 12.0) if cur_pv > 12.0 else max(cur_pv, 8.0), 0)
+                cur_pv = 5.0
+            process_data["prime_volume"] = _fmt(min(max(cur_pv, 5.0), 8.0), 0)
             try:
-                cur_pw = float(str(process_data.get("prime_tower_width", "12") or "12"))
+                cur_pw = float(str(process_data.get("prime_tower_width", "20") or "20"))
             except ValueError:
-                cur_pw = 12.0
-            process_data["prime_tower_width"] = _fmt(min(cur_pw, 15.0) if cur_pw > 15.0 else max(cur_pw, 10.0), 1)
+                cur_pw = 20.0
+            process_data["prime_tower_width"] = _fmt(max(cur_pw, 20.0), 1)
 
 
 def _validate_and_normalize_process_data(process_data: dict[str, Any]) -> None:
@@ -600,42 +600,54 @@ def _apply_prime_tower_anti_detachment(
     if not (tower_active or (is_multimaterial and tower_active)):
         return
 
+    is_independent_multi = (
+        str(machine_data.get("single_extruder_multi_material", "0")).strip() == "0"
+        and str(machine_data.get("purge_in_prime_tower", "0")).strip() == "0"
+    )
+    if not is_independent_multi:
+        return
+
     max_z_mm = (
         float(model_dimensions_mm[2])
         if (model_dimensions_mm and len(model_dimensions_mm) >= 3)
         else 0.0
     )
 
+    has_oozy_mat = False
+    for f_path in filament_jsons:
+        try:
+            f_data = _load_json(f_path)
+            ft = str((f_data.get("filament_type") or [""])[0] if isinstance(f_data.get("filament_type"), list) else f_data.get("filament_type") or "").strip().lower()
+            if any(k in ft for k in ("petg", "tpu", "tpe", "abs", "asa", "pa", "nylon")):
+                has_oozy_mat = True
+                break
+        except Exception:
+            pass
+
     try:
         cur_brim_w = float(str(process_data.get("prime_tower_brim_width", "3.5")).strip() or "3.5")
     except ValueError:
         cur_brim_w = 3.5
-    try:
-        cur_tower_w = float(str(process_data.get("prime_tower_width", "24")).strip() or "24")
-    except ValueError:
-        cur_tower_w = 24.0
-    try:
-        cur_prime_vol = float(str(process_data.get("prime_volume", "20")).strip() or "20")
-    except ValueError:
-        cur_prime_vol = 20.0
 
+    target_prime_vol = "6" if has_oozy_mat else "5"
     if max_z_mm > 85.0:
         process_data["prime_tower_brim_width"] = _fmt(max(cur_brim_w, 5.0), 1)
-        process_data["prime_tower_width"] = "15.0"
-        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 8.0), 12.0), 0)
+        process_data["prime_tower_width"] = "20.0"
+        process_data["prime_volume"] = target_prime_vol
         process_data["wipe_tower_cone_angle"] = "3"
     else:
-        # Torre compacta óptima para 4 cabezales independientes (12 mm ancho, 8-10 mm³ volumen, Rectángulo, sin cono gigante)
-        process_data["prime_tower_width"] = "12.0"
+        # Torre compacta óptima para 4 cabezales independientes (20 mm ancho, 5-6 mm³ volumen, 110% gap, sin No sparse layers)
+        process_data["prime_tower_width"] = "20.0"
         process_data["prime_tower_brim_width"] = "-1"
-        process_data["prime_volume"] = _fmt(min(max(cur_prime_vol, 8.0), 10.0), 0)
+        process_data["prime_volume"] = target_prime_vol
         process_data["wipe_tower_cone_angle"] = "0"
+    process_data["wipe_tower_no_sparse_layers"] = "0"
     process_data["wipe_tower_rib_width"] = "0"
     process_data["prime_tower_rib_width"] = "0"
     process_data["wipe_tower_extra_rib_length"] = "0"
     process_data["wipe_tower_fillet_wall"] = "0"
     process_data["wipe_tower_wall_type"] = "rectangle"
-    process_data["prime_tower_infill_gap"] = "165%"
+    process_data["prime_tower_infill_gap"] = "110%"
     process_data["prime_tower_skip_points"] = "1"
     process_data["enable_prime_tower_interface"] = "0"
     process_data["prime_tower_enable_framework"] = "0"
@@ -1017,12 +1029,12 @@ def patch_profiles_for_job(
         process_data["flush_into_support"] = "1"
         process_data["flush_into_objects"] = "0"
         if use_tower:
-            is_petg_mat = any(m == "petg" for m in active_slot_mats) or request.material == "petg"
-            process_data["prime_tower_width"] = "12"
-            process_data["prime_volume"] = "10" if is_petg_mat else "8"
+            is_oozy_mat = any(m in ("petg", "tpu", "tpe", "abs", "asa", "pa") for m in active_slot_mats) or request.material in ("petg", "tpu", "tpe", "abs", "asa", "pa")
+            process_data["prime_tower_width"] = "20"
+            process_data["prime_volume"] = "6" if is_oozy_mat else "5"
             process_data["prime_tower_brim_width"] = "-1"
             process_data["wipe_tower_wall_type"] = "rectangle"
-            process_data["prime_tower_infill_gap"] = "165%"
+            process_data["prime_tower_infill_gap"] = "110%"
             process_data["prime_tower_skip_points"] = "1"
             process_data["enable_prime_tower_interface"] = "0"
             process_data["wipe_tower_cone_angle"] = "0"
