@@ -1500,6 +1500,36 @@ def transform_and_export_3mf_parts(
     return out_3mf, filament_ids
 
 
+def _decimate_mesh_preserve_paint(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    paints: list[str | None] | None,
+    target_faces: int = 450_000,
+) -> tuple[np.ndarray, np.ndarray, list[str | None] | None]:
+    """Simplifica mallas ultra-densas (>600k caras) con QEM preservando `paint_color` por centroide."""
+    if len(faces) <= max(target_faces, 600_000):
+        return verts, faces, paints
+    try:
+        m = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+        m_dec = m.simplify_quadric_decimation(face_count=target_faces)
+        if not isinstance(m_dec, trimesh.Trimesh) or len(m_dec.faces) == 0:
+            return verts, faces, paints
+        dec_verts = np.asarray(m_dec.vertices, dtype=np.float64)
+        dec_faces = np.asarray(m_dec.faces, dtype=np.int64)
+        if paints and len(paints) == len(faces):
+            from scipy.spatial import cKDTree
+
+            orig_c = (verts[faces[:, 0]] + verts[faces[:, 1]] + verts[faces[:, 2]]) / 3.0
+            dec_c = (dec_verts[dec_faces[:, 0]] + dec_verts[dec_faces[:, 1]] + dec_verts[dec_faces[:, 2]]) / 3.0
+            _, nn_idx = cKDTree(orig_c).query(dec_c, workers=-1)
+            dec_paints: list[str | None] | None = [paints[int(i)] for i in nn_idx]
+        else:
+            dec_paints = None
+        return dec_verts, dec_faces, dec_paints
+    except Exception:
+        return verts, faces, paints
+
+
 def prepare_painted_3mf_for_slicer(
     threemf_path: Path,
     out_dir: Path,
@@ -1530,103 +1560,28 @@ def prepare_painted_3mf_for_slicer(
                 except (ValueError, TypeError):
                     pass
 
+    extracted_raw, _pal = _extract_raw_3mf_parts_with_paint(threemf_path)
     raw_parts: list[tuple[str, np.ndarray, list[tuple[int, int, int, str | None]]]] = []
-
-    with zipfile.ZipFile(threemf_path, "r") as zf:
-        names = zf.namelist()
-        objects_by_key: dict[tuple[str, str], ET.Element] = {}
-        root_model_path: str | None = None
-        root_tree: ET.Element | None = None
-
-        for mf in [n for n in names if n.lower().endswith(".model")]:
-            norm_mf = _norm_zip_path(mf)
-            el_root = ET.fromstring(zf.read(mf))
-            if norm_mf.lower() == "3d/3dmodel.model" or root_model_path is None:
-                root_model_path = norm_mf
-                root_tree = el_root
-            for res_el in el_root:
-                if _strip_ns(res_el.tag) != "resources":
-                    continue
-                for child in res_el:
-                    if _strip_ns(child.tag) == "object" and child.attrib.get("id"):
-                        objects_by_key[(norm_mf, child.attrib["id"])] = child
-
-        if root_tree is None or root_model_path is None:
-            raise ValueError("Archivo .3mf sin 3D/3dmodel.model válido.")
-
-        def walk_raw(model_path: str, obj_id: str, cur_mat: np.ndarray) -> None:
-            obj_el = objects_by_key.get((model_path, obj_id))
-            if obj_el is None:
-                return
-            mesh_el: ET.Element | None = None
-            comps_el: ET.Element | None = None
-            for ch in obj_el:
-                tn = _strip_ns(ch.tag)
-                if tn == "mesh":
-                    mesh_el = ch
-                elif tn == "components":
-                    comps_el = ch
-
-            if mesh_el is not None:
-                verts_el: ET.Element | None = None
-                tris_el: ET.Element | None = None
-                for ch in mesh_el:
-                    tn = _strip_ns(ch.tag)
-                    if tn == "vertices":
-                        verts_el = ch
-                    elif tn == "triangles":
-                        tris_el = ch
-                if verts_el is not None and tris_el is not None:
-                    verts = np.array(
-                        [(float(v.attrib["x"]), float(v.attrib["y"]), float(v.attrib["z"])) for v in verts_el],
-                        dtype=np.float64,
-                    )
-                    if not np.allclose(cur_mat, np.eye(4)):
-                        verts = verts @ cur_mat[:3, :3].T + cur_mat[:3, 3]
-                    tri_rows: list[tuple[int, int, int, str | None]] = []
-                    for t in tris_el:
-                        pc = t.attrib.get("paint_color")
-                        if pc is None and "pid" in t.attrib and "p1" in t.attrib:
-                            try:
-                                ext = (int(t.attrib["p1"]) % 4) + 1
-                            except ValueError:
-                                ext = 1
-                            ext = zone_map.get(ext, ext)
-                            pc = _PAINT_DIRECT_CODE.get(ext, "4")
-                        elif pc is not None and zone_map:
-                            ext = decode_paint_color_extruder(pc)
-                            mapped_ext = zone_map.get(ext, ext)
-                            if mapped_ext != ext:
-                                pc = _PAINT_DIRECT_CODE.get(mapped_ext, pc)
-                        tri_rows.append(
-                            (int(t.attrib["v1"]), int(t.attrib["v2"]), int(t.attrib["v3"]), pc)
-                        )
-                    if len(verts) > 0 and tri_rows:
-                        pname = obj_el.attrib.get("name") or f"Object_{len(raw_parts) + 1}"
-                        raw_parts.append((pname, verts, tri_rows))
-
-            if comps_el is not None:
-                for comp in comps_el:
-                    c_id = comp.attrib.get("objectid")
-                    if not c_id:
-                        continue
-                    c_mat = _parse_3mf_transform(comp.attrib.get("transform"))
-                    p_attr = next(
-                        (v for k, v in comp.attrib.items() if k == "path" or k.endswith("}path")),
-                        None,
-                    )
-                    next_mp = _norm_zip_path(p_attr) if p_attr else model_path
-                    walk_raw(next_mp, c_id, cur_mat @ c_mat)
-
-        for child in root_tree:
-            if _strip_ns(child.tag) == "build":
-                for item in child:
-                    if _strip_ns(item.tag) == "item" and item.attrib.get("objectid"):
-                        walk_raw(
-                            root_model_path,
-                            item.attrib["objectid"],
-                            _parse_3mf_transform(item.attrib.get("transform")),
-                        )
+    for _pid_str, pname, verts, tri_rows in extracted_raw:
+        if len(verts) == 0 or not tri_rows:
+            continue
+        if zone_map:
+            remapped_rows: list[tuple[int, int, int, str | None]] = []
+            for v1, v2, v3, pc in tri_rows:
+                if pc is not None:
+                    ext = decode_paint_color_extruder(pc)
+                    mapped_ext = zone_map.get(ext, ext)
+                    if mapped_ext != ext:
+                        pc = _PAINT_DIRECT_CODE.get(mapped_ext, pc)
+                remapped_rows.append((v1, v2, v3, pc))
+            tri_rows = remapped_rows
+        if len(tri_rows) > 600_000:
+            orig_faces = np.array([(r[0], r[1], r[2]) for r in tri_rows], dtype=np.int64)
+            orig_paints = [r[3] for r in tri_rows]
+            verts, dec_faces, dec_paints = _decimate_mesh_preserve_paint(verts, orig_faces, orig_paints, 450_000)
+            p_arr = dec_paints or [None] * len(dec_faces)
+            tri_rows = [(int(f[0]), int(f[1]), int(f[2]), p_arr[i]) for i, f in enumerate(dec_faces)]
+        raw_parts.append((pname or f"Object_{len(raw_parts) + 1}", verts, tri_rows))
 
     if not raw_parts:
         raise ValueError("No se encontraron mallas pintadas válidas en el archivo .3mf.")

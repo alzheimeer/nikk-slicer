@@ -578,7 +578,7 @@ def run_slicer_cli(
     patched: PatchedProfileSet,
     request: SliceRequest | None = None,
     filament_ids: list[int] | None = None,
-    timeout_sec: int = 150,
+    timeout_sec: int = 240,
 ) -> SlicingResult:
     """Ejecuta el binario CLI en modo headless con escritura segura y reintento ante señal negativa."""
     out_dir = patched.job_dir / "output"
