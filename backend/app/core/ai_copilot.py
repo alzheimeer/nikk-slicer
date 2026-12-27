@@ -1256,7 +1256,8 @@ def _calibrated_speed_and_temp_for_layer(
     elif raw_mat == "tpu":
         spd = min(spd, 45)
     if layer_height <= 0.12:
-        spd = max(35, min(spd, int(round(outer_range[0] * 0.85))))
+        face_cap = 40 if raw_mat in ("petg", "tpu", "tpe") else 45
+        spd = max(35, min(spd, face_cap))
     temp = min(300, int(temps["nozzle_temp"]) + int(guard.get("temp_boost_c") or 0))
     return spd, temp
 
@@ -1557,11 +1558,11 @@ def _build_6_layer_resolutions(
 
 MATERIAL_SUPPORT_PROFILES: dict[str, dict[str, Any]] = {
     "petg": {
-        "top_z_quality": 0.26,
+        "top_z_quality": 0.28,
         "top_z_balanced": 0.28,
         "top_z_speed": 0.30,
-        "top_z_min": 0.26,
-        "top_z_max": 0.32,
+        "top_z_min": 0.28,
+        "top_z_max": 0.34,
         "bottom_z": 0.25,
         "xy": 0.70,
         "xy_min": 0.65,
@@ -2414,7 +2415,10 @@ def optimize_slice_with_ai(
     elif preset in ("premium_finish", "aesthetic_max", "char_premium", "char_ultra", "char_smooth", "anti_scar_supports"):
         if target_lh is None and preset != "anti_scar_supports":
             layer_height = 0.08 if preset == "char_ultra" else (0.16 if preset == "char_smooth" else 0.12)
-        outer_speed = max(35, min(outer_range[1], int(round(outer_range[0] * 0.85))))
+        if preset in ("char_ultra", "char_premium") or layer_height <= 0.12:
+            outer_speed = 40 if eff_mat in ("petg", "tpu", "tpe") else 45
+        else:
+            outer_speed = max(35, min(outer_range[1], int(round(outer_range[0] * 0.85))))
         z_dist = base_z
         if preset in ("char_premium", "anti_scar_supports"):
             supports_req = req.overhang_ratio >= 0.06

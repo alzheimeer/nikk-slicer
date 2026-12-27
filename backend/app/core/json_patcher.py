@@ -503,6 +503,50 @@ def _apply_anti_stringing_and_tower_positioning(
         process_data["avoid_crossing_perimeters"] = "1"
         if is_independent_multi:
             process_data.setdefault("wall_sequence", "inner-outer")
+        is_miniature_detail = False
+        if model_dimensions_mm and len(model_dimensions_mm) >= 3:
+            m_dim = max(float(model_dimensions_mm[0] or 0.0), float(model_dimensions_mm[1] or 0.0), float(model_dimensions_mm[2] or 0.0))
+            if 0.0 < m_dim <= 65.0:
+                is_miniature_detail = True
+        if str(getattr(request, "ai_preset", "") or "").strip().lower() in ("char_ultra", "char_premium"):
+            is_miniature_detail = True
+
+        if is_independent_multi and is_multicolor and is_miniature_detail:
+            try:
+                cur_ow = float(str(process_data.get("outer_wall_speed", "60")).rstrip("%") or 60)
+                ow_cap = 40 if any(
+                    any(k in str(_load_json(fp).get("filament_type", "")).lower() for k in ("petg", "tpu", "tpe"))
+                    for fp in filament_jsons
+                ) else 48
+                if cur_ow > ow_cap:
+                    process_data["outer_wall_speed"] = str(ow_cap)
+            except Exception:
+                pass
+            try:
+                cur_iw = float(str(process_data.get("inner_wall_speed", "110")).rstrip("%") or 110)
+                if cur_iw > 65:
+                    process_data["inner_wall_speed"] = "65"
+            except Exception:
+                pass
+            process_data["small_perimeter_speed"] = "35%"
+            process_data["wall_generator"] = "arachne"
+            process_data["min_wall_width"] = "55%"
+            process_data["min_feature_size"] = "18%"
+            process_data["detect_thin_wall"] = "1"
+            process_data["ensure_vertical_shell_thickness"] = "1"
+            try:
+                cur_wl = int(float(str(process_data.get("wall_loops", "3") or "3")))
+                if cur_wl < 4:
+                    process_data["wall_loops"] = "4"
+            except Exception:
+                process_data["wall_loops"] = "4"
+            try:
+                cur_inf = float(str(process_data.get("sparse_infill_density", "15%")).rstrip("%") or 15)
+                if cur_inf < 25:
+                    process_data["sparse_infill_density"] = "25%"
+            except Exception:
+                process_data["sparse_infill_density"] = "25%"
+
         has_petg = False
         for f_idx, f_path in enumerate(filament_jsons):
             try:
@@ -517,24 +561,38 @@ def _apply_anti_stringing_and_tower_positioning(
                     has_petg = True
                     if is_independent_multi:
                         # Valores exactos Flash Studio / Orca-Flashforge para Creator 5 Pro + PETG
+                        if is_miniature_detail and is_multicolor:
+                            # Anti-ooze térmico en rostros/miniaturas <= 65mm: Flash Studio ignora standby delta,
+                            # por lo que limitar boquillas PETG a <=236°C (o min_spool-2) evita goteo negro/café.
+                            try:
+                                cur_t = int(float((f_data.get("nozzle_temperature") or ["240"])[0]))
+                                cur_it = int(float((f_data.get("nozzle_temperature_initial_layer") or [str(cur_t)])[0]))
+                                sp_lo = int(float((f_data.get("nozzle_temperature_range_low") or ["220"])[0]))
+                                safe_ceil = max(sp_lo - 2, 236)
+                                if cur_t > safe_ceil:
+                                    f_data["nozzle_temperature"] = [str(safe_ceil)]
+                                if cur_it > safe_ceil + 4:
+                                    f_data["nozzle_temperature_initial_layer"] = [str(safe_ceil + 4)]
+                            except Exception:
+                                pass
                         f_data["retraction_length"] = ["0.8"]
-                        f_data["retract_length_toolchange"] = ["2"]
+                        f_data["retract_length_toolchange"] = ["1.8" if (is_miniature_detail and is_multicolor) else "2"]
                         f_data["retraction_speed"] = ["30"]
                         f_data["deretraction_speed"] = ["30"]
                         f_data["z_hop"] = ["0.4"]
                         f_data["z_hop_types"] = ["Auto Lift"]
                         f_data["wipe"] = ["1"]
-                        f_data["wipe_distance"] = ["2"]
+                        f_data["wipe_distance"] = ["2.0"]
                         f_data["retract_before_wipe"] = ["100%"]
                         f_data["retract_when_changing_layer"] = ["1"]
-                        f_data["fan_min_speed"] = ["40"]
-                        f_data["fan_max_speed"] = ["70"]
-                        f_data["overhang_fan_speed"] = ["90"]
+                        f_data["fan_min_speed"] = ["30" if (is_miniature_detail and is_multicolor) else "40"]
+                        f_data["fan_max_speed"] = ["45" if (is_miniature_detail and is_multicolor) else "70"]
+                        f_data["overhang_fan_speed"] = ["65" if (is_miniature_detail and is_multicolor) else "90"]
                         f_data["overhang_fan_threshold"] = ["10%"]
                         f_data["slow_down_for_layer_cooling"] = ["1"]
-                        f_data["slow_down_layer_time"] = ["8"]
-                        f_data["slow_down_min_speed"] = ["15"]
-                        f_data["filament_minimal_purge_on_wipe_tower"] = ["10"]
+                        f_data["slow_down_layer_time"] = ["10" if (is_miniature_detail and is_multicolor) else "8"]
+                        f_data["slow_down_min_speed"] = ["12" if (is_miniature_detail and is_multicolor) else "15"]
+                        f_data["filament_minimal_purge_on_wipe_tower"] = ["12" if (is_miniature_detail and is_multicolor) else "10"]
                     else:
                         raw_t = f_data.get("nozzle_temperature")
                         if isinstance(raw_t, list) and raw_t:
@@ -629,7 +687,8 @@ def _apply_prime_tower_anti_detachment(
     except ValueError:
         cur_brim_w = 3.5
 
-    target_prime_vol = "6" if has_oozy_mat else "5"
+    is_miniature_ooze = (0.0 < max_z_mm <= 65.0) and is_multimaterial and has_oozy_mat
+    target_prime_vol = "8" if is_miniature_ooze else ("6" if has_oozy_mat else "5")
     if max_z_mm > 85.0:
         process_data["prime_tower_brim_width"] = _fmt(max(cur_brim_w, 5.0), 1)
         process_data["prime_tower_width"] = "20.0"

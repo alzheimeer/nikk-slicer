@@ -2848,7 +2848,14 @@ def analyze_model_file(
             0.0 < contact_per_part < 60.0
             and float(analysis_res.overhang_ratio or 0.0) >= 0.12
         )
-        is_small_detail = (0.0 < max_dim <= 35.0) or (0.0 < vol_cm3 <= 12.0)
+        is_small_detail = (
+            (0.0 < max_dim <= 35.0)
+            or (0.0 < vol_cm3 <= 12.0)
+            or (
+                0.0 < max_dim <= 65.0
+                and analysis_res.detected_recipe.archetype == "CHARACTER_OR_FACE"
+            )
+        )
 
         p = analysis_res.detected_recipe.params
         if is_thin_curved_part:
@@ -2885,8 +2892,16 @@ def analyze_model_file(
                     f"Contacto bajo por pieza (~{contact_per_part:.0f} mm²) con voladizos: se recomienda Brim 5 mm, 4 paredes, 5 capas base, capa 0.16 mm y cama PETG ≤ 72 °C en PEI."
                 )
         if is_small_detail:
-            p["outer_wall_speed"] = min(int(p.get("outer_wall_speed") or 50), 50)
-            p["small_perimeter_speed"] = 40
+            detail_ow = 40 if mat_low in ("petg", "tpu", "tpe") else 48
+            p["outer_wall_speed"] = min(int(p.get("outer_wall_speed") or detail_ow), detail_ow)
+            p["inner_wall_speed"] = min(int(p.get("inner_wall_speed") or 65), 65)
+            p["small_perimeter_speed"] = 35
+            p["wall_generator"] = "arachne"
+            p["min_wall_width"] = 55
+            p["min_feature_size"] = 18
+            p["detect_thin_wall"] = True
+            p["ensure_vertical_shell_thickness"] = True
+            p["wall_loops"] = max(int(p.get("wall_loops") or 0), 4)
             p["slow_down_layer_time"] = max(int(p.get("slow_down_layer_time") or 0), 10)
 
     return analysis_res
@@ -3930,7 +3945,7 @@ _ARCHETYPE_PRINTER_TUNING: dict[str, dict[str, Any]] = {
         "label": "Creator 5 Pro",
         "vase": {"outer_wall_speed": 85, "outer_wall_line_width": 0.65, "default_acceleration": 4000},
         "planar": {"outer_wall_speed": 160, "top_surface_speed": 120, "default_acceleration": 6000},
-        "character": {"outer_wall_speed": 120, "outer_wall_acceleration": 3000, "default_acceleration": 5000},
+        "character": {"outer_wall_speed": 60, "outer_wall_acceleration": 1800, "default_acceleration": 3000},
         "curved_shell": {"outer_wall_speed_pla": 90, "outer_wall_speed_petg": 60, "outer_wall_acceleration": 2000, "default_acceleration": 4000},
         "mechanical": {"outer_wall_speed": 120, "outer_wall_acceleration": 3500, "xy_hole_compensation": 0.10},
         "batch": {"travel_speed": 500},
@@ -4065,20 +4080,34 @@ def build_recipe_for_archetype(
         )
     if arch == "CHARACTER_OR_FACE":
         ch = pt["character"]
+        mat_low = (material or "pla").strip().lower()
+        ch_ow = (
+            min(int(ch["outer_wall_speed"]), 35 if mat_low == "tpe" else 42)
+            if mat_low in ("petg", "tpu", "tpe")
+            else int(ch["outer_wall_speed"])
+        )
+        ch_accel = min(int(ch["outer_wall_acceleration"]), 1400) if mat_low in ("petg", "tpu", "tpe") else int(ch["outer_wall_acceleration"])
         return SuggestedRecipeInfo(
             archetype="CHARACTER_OR_FACE",
             label="Busto / Mascota / Figura",
             description=(
                 f"[{m_label}] Costura trasera oculta, árbol en cama, enfriamiento por capa, "
-                f"pared {ch['outer_wall_speed']} mm/s y acel. ext. {ch['outer_wall_acceleration']} mm/s²."
+                f"pared {ch_ow} mm/s y acel. ext. {ch_accel} mm/s²."
             ),
             params={
                 "seam_position": "back",
                 "support_type": "tree(auto)",
                 "support_on_build_plate_only": True,
                 "slow_down_for_layer_cooling": True,
-                "outer_wall_speed": ch["outer_wall_speed"],
-                "outer_wall_acceleration": ch["outer_wall_acceleration"],
+                "slow_down_layer_time": 10 if mat_low in ("petg", "tpu", "tpe") else 8,
+                "small_perimeter_speed": 35 if mat_low in ("petg", "tpu", "tpe") else 45,
+                "wall_generator": "arachne",
+                "min_wall_width": 55,
+                "min_feature_size": 18,
+                "detect_thin_wall": True,
+                "ensure_vertical_shell_thickness": True,
+                "outer_wall_speed": ch_ow,
+                "outer_wall_acceleration": ch_accel,
                 "default_acceleration": ch["default_acceleration"],
             },
             confidence=confidence,
