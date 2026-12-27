@@ -7089,7 +7089,7 @@ def assemble_scene_objects_for_slicer(
         )
 
         blocker_boxes = (
-            _build_clustered_blocker_boxes(verts, faces, blocked_indices)
+            _build_clustered_blocker_boxes(verts, faces, blocked_indices, pad_z_down_mm=0.5, pad_z_up_mm=1.2)
             if blocked_indices
             else []
         )
@@ -7309,6 +7309,61 @@ def assemble_scene_objects_for_slicer(
     return out_3mf
 
 
+def _remap_preview_paint_map_to_raw(
+    mesh_path: Path,
+    raw_mesh: trimesh.Trimesh,
+    raw_map: dict[Any, Any],
+) -> dict[int, int]:
+    """Si el usuario pintó sobre `_preview_v2.stl` (malla pesada >25MB), remapea índices al STL original por centroide 3D."""
+    if not raw_map:
+        return {}
+    clean_map: dict[int, int] = {}
+    for k, v in raw_map.items():
+        try:
+            ki = int(k)
+            vi = int(v)
+        except (TypeError, ValueError):
+            continue
+        if vi > 0:
+            clean_map[ki] = vi
+    if not clean_map:
+        return {}
+
+    preview_path = mesh_path.with_name(f"{mesh_path.stem}_preview_v2.stl")
+    if not preview_path.is_file():
+        return clean_map
+
+    try:
+        prev_mesh = load_raw_mesh(preview_path)
+    except Exception:
+        return clean_map
+
+    n_prev = len(prev_mesh.faces)
+    n_raw = len(raw_mesh.faces)
+    if n_prev <= 0 or n_raw <= n_prev or max(clean_map.keys()) >= n_prev:
+        return clean_map
+
+    try:
+        from scipy.spatial import cKDTree
+
+        pv = np.asarray(prev_mesh.vertices, dtype=np.float64)
+        pf = np.asarray(prev_mesh.faces, dtype=np.int64)
+        p_cent = (pv[pf[:, 0]] + pv[pf[:, 1]] + pv[pf[:, 2]]) / 3.0
+        p_labels = np.zeros(n_prev, dtype=np.int32)
+        for ki, vi in clean_map.items():
+            p_labels[ki] = vi
+
+        rv = np.asarray(raw_mesh.vertices, dtype=np.float64)
+        rf = np.asarray(raw_mesh.faces, dtype=np.int64)
+        r_cent = (rv[rf[:, 0]] + rv[rf[:, 1]] + rv[rf[:, 2]]) / 3.0
+        _, nn = cKDTree(p_cent).query(r_cent, workers=-1)
+        r_labels = p_labels[nn]
+        nz = np.flatnonzero(r_labels > 0)
+        return {int(i): int(r_labels[i]) for i in nz}
+    except Exception:
+        return clean_map
+
+
 def export_instances_with_support_paint_3mf(
     mesh_path: Path,
     job_dir: Path,
@@ -7340,7 +7395,9 @@ def export_instances_with_support_paint_3mf(
             drop_to_bed=inst.drop_to_bed,
             copy=True,
         )
-        raw_sup_map = getattr(inst, "support_paint_map", None) or {}
+        raw_sup_map = _remap_preview_paint_map_to_raw(
+            mesh_path, raw_mesh, getattr(inst, "support_paint_map", None) or {}
+        )
         sup_paint_map: dict[int, str] = {}
         blocked_indices: list[int] = []
         for k, v in raw_sup_map.items():
@@ -7356,7 +7413,9 @@ def export_instances_with_support_paint_3mf(
         if sup_paint_map:
             has_any_support_paint = True
 
-        raw_cmap = getattr(inst, "color_paint_map", None) or {}
+        raw_cmap = _remap_preview_paint_map_to_raw(
+            mesh_path, raw_mesh, getattr(inst, "color_paint_map", None) or {}
+        )
         color_paint_attr_map: dict[int, str] = {}
         if raw_cmap:
             base_code = _PAINT_DIRECT_CODE.get(1, "4")
@@ -7391,7 +7450,7 @@ def export_instances_with_support_paint_3mf(
         )
 
         blocker_boxes = (
-            _build_clustered_blocker_boxes(verts, faces, blocked_indices)
+            _build_clustered_blocker_boxes(verts, faces, blocked_indices, pad_z_down_mm=0.5, pad_z_up_mm=1.2)
             if blocked_indices
             else []
         )
