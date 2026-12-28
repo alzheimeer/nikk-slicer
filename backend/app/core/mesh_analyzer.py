@@ -6866,13 +6866,14 @@ def _build_clustered_blocker_boxes(
     faces: np.ndarray,
     blocked_indices: list[int],
     *,
+    forced_indices: list[int] | None = None,
     cell_mm: float = 10.0,
     pad_xy_mm: float = 1.6,
-    pad_z_down_mm: float = 2.5,
+    pad_z_down_mm: float = 0.5,
     pad_z_up_mm: float = 1.2,
     max_boxes: int = 8,
 ) -> list[trimesh.Trimesh]:
-    """Agrupa triángulos bloqueados en cajas volumétricas 3D `support_blocker` ajustadas."""
+    """Agrupa triángulos bloqueados en cajas volumétricas 3D `support_blocker` sin invadir zonas forzadas."""
     if not blocked_indices:
         return []
     valid_idx = np.array([i for i in blocked_indices if 0 <= i < len(faces)], dtype=np.int64)
@@ -6880,8 +6881,12 @@ def _build_clustered_blocker_boxes(
         return []
     tri_verts = verts[faces[valid_idx]]
     centroids = tri_verts.mean(axis=1)
-    tri_mins = tri_verts.min(axis=1)
-    tri_maxs = tri_verts.max(axis=1)
+
+    forced_centroids: np.ndarray | None = None
+    if forced_indices:
+        valid_f = np.array([i for i in forced_indices if 0 <= i < len(faces)], dtype=np.int64)
+        if len(valid_f) > 0:
+            forced_centroids = verts[faces[valid_f]].mean(axis=1)
 
     step = float(cell_mm)
     buckets: dict[tuple[int, int, int], list[np.ndarray]] = {}
@@ -6890,12 +6895,13 @@ def _build_clustered_blocker_boxes(
         keys = np.floor(centroids / step).astype(np.int64)
         for idx_k in range(len(valid_idx)):
             key = (int(keys[idx_k, 0]), int(keys[idx_k, 1]), int(keys[idx_k, 2]))
+            c_pt = centroids[idx_k]
             b_entry = buckets.get(key)
             if b_entry is None:
-                buckets[key] = [tri_mins[idx_k].copy(), tri_maxs[idx_k].copy()]
+                buckets[key] = [c_pt.copy(), c_pt.copy()]
             else:
-                b_entry[0] = np.minimum(b_entry[0], tri_mins[idx_k])
-                b_entry[1] = np.maximum(b_entry[1], tri_maxs[idx_k])
+                b_entry[0] = np.minimum(b_entry[0], c_pt)
+                b_entry[1] = np.maximum(b_entry[1], c_pt)
         if len(buckets) <= max_boxes:
             break
         step *= 1.8
@@ -6912,6 +6918,19 @@ def _build_clustered_blocker_boxes(
             float(bmax[1] + pad_xy_mm),
             max(lo[2] + 0.8, float(bmax[2] + pad_z_up_mm)),
         ]
+        if forced_centroids is not None:
+            in_xy = (
+                (forced_centroids[:, 0] >= lo[0])
+                & (forced_centroids[:, 0] <= hi[0])
+                & (forced_centroids[:, 1] >= lo[1])
+                & (forced_centroids[:, 1] <= hi[1])
+                & (forced_centroids[:, 2] < hi[2])
+            )
+            if np.any(in_xy):
+                max_fz = float(forced_centroids[in_xy, 2].max())
+                lo[2] = max(lo[2], max_fz + 1.5)
+                if lo[2] >= hi[2] - 0.5:
+                    continue
         boxes.append(trimesh.creation.box(bounds=[lo, hi]))
     return boxes
 
@@ -7089,7 +7108,14 @@ def assemble_scene_objects_for_slicer(
         )
 
         blocker_boxes = (
-            _build_clustered_blocker_boxes(verts, faces, blocked_indices, pad_z_down_mm=0.5, pad_z_up_mm=1.2)
+            _build_clustered_blocker_boxes(
+                verts,
+                faces,
+                blocked_indices,
+                forced_indices=[k for k, c in sup_paint_map.items() if c == "4"],
+                pad_z_down_mm=0.5,
+                pad_z_up_mm=1.2,
+            )
             if blocked_indices
             else []
         )
@@ -7450,7 +7476,14 @@ def export_instances_with_support_paint_3mf(
         )
 
         blocker_boxes = (
-            _build_clustered_blocker_boxes(verts, faces, blocked_indices, pad_z_down_mm=0.5, pad_z_up_mm=1.2)
+            _build_clustered_blocker_boxes(
+                verts,
+                faces,
+                blocked_indices,
+                forced_indices=[k for k, c in sup_paint_map.items() if c == "4"],
+                pad_z_down_mm=0.5,
+                pad_z_up_mm=1.2,
+            )
             if blocked_indices
             else []
         )
