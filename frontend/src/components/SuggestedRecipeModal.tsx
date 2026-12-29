@@ -60,6 +60,20 @@ const PARAM_LABELS: Record<string, string> = {
   support_interface_spacing: 'Espaciado Interfaz Soporte (mm)',
   support_object_xy_distance: 'Distancia XY Soporte (mm)',
   raft_layers: 'Capas de Balsa (Raft)',
+  nozzle_temp: 'Temperatura Boquilla (°C)',
+  nozzle_temp_initial_layer: 'Temp. Boquilla 1.ª Capa (°C)',
+  bed_temp: 'Temperatura Cama (°C)',
+  prime_tower_width: 'Ancho Torre de Purga (mm)',
+  prime_volume: 'Volumen de Purga (mm³)',
+  flush_into_infill: 'Purga en Relleno',
+  support_filament: 'Cabezal de Soportes (0 = Mismo)',
+  inner_wall_speed: 'Velocidad Pared Interna (mm/s)',
+  small_perimeter_speed: 'Velocidad Perímetros Pequeños (%)',
+  support_style: 'Estilo de Soporte',
+  min_wall_width: 'Ancho Mínimo Pared (%)',
+  min_feature_size: 'Tamaño Mínimo Detalle (%)',
+  detect_thin_wall: 'Detectar Paredes Delgadas',
+  ensure_vertical_shell_thickness: 'Asegurar Espesor Vertical',
 };
 
 function formatVal(val: unknown): string {

@@ -505,10 +505,15 @@ def _apply_anti_stringing_and_tower_positioning(
             process_data.setdefault("wall_sequence", "inner-outer")
         is_miniature_detail = False
         if model_dimensions_mm and len(model_dimensions_mm) >= 3:
-            m_dim = max(float(model_dimensions_mm[0] or 0.0), float(model_dimensions_mm[1] or 0.0), float(model_dimensions_mm[2] or 0.0))
-            if 0.0 < m_dim <= 65.0:
+            _dx = float(model_dimensions_mm[0] or 0.0)
+            _dy = float(model_dimensions_mm[1] or 0.0)
+            _dz = float(model_dimensions_mm[2] or 0.0)
+            m_dim = max(_dx, _dy, _dz)
+            if 0.0 < m_dim <= 65.0 or (0.0 < _dz <= 55.0 and max(_dx, _dy) <= 180.0):
                 is_miniature_detail = True
         if str(getattr(request, "ai_preset", "") or "").strip().lower() in ("char_ultra", "char_premium"):
+            is_miniature_detail = True
+        if str(getattr(request, "archetype", "") or "").strip().upper() == "MINIATURE_MULTICOLOR":
             is_miniature_detail = True
 
         if is_independent_multi and is_multicolor and is_miniature_detail:
@@ -563,18 +568,30 @@ def _apply_anti_stringing_and_tower_positioning(
                         # Valores exactos Flash Studio / Orca-Flashforge para Creator 5 Pro + PETG
                         if is_miniature_detail and is_multicolor:
                             # Anti-ooze térmico en rostros/miniaturas <= 65mm: Flash Studio ignora standby delta,
-                            # por lo que limitar boquillas PETG a <=236°C (o min_spool-2) evita goteo negro/café.
-                            try:
-                                cur_t = int(float((f_data.get("nozzle_temperature") or ["240"])[0]))
-                                cur_it = int(float((f_data.get("nozzle_temperature_initial_layer") or [str(cur_t)])[0]))
-                                sp_lo = int(float((f_data.get("nozzle_temperature_range_low") or ["220"])[0]))
-                                safe_ceil = max(sp_lo - 2, 236)
-                                if cur_t > safe_ceil:
-                                    f_data["nozzle_temperature"] = [str(safe_ceil)]
-                                if cur_it > safe_ceil + 4:
-                                    f_data["nozzle_temperature_initial_layer"] = [str(safe_ceil + 4)]
-                            except Exception:
-                                pass
+                            # por lo que limitar boquillas PETG a la zona baja del carrete (10% print / 25% 1.ª capa)
+                            # evita goteo negro/café respetando siempre [spool_min, spool_max] de la etiqueta.
+                            manual_ov_fil = set(getattr(request, "manual_overrides", None) or [])
+                            recipe_ov_fil = getattr(request, "recipe_overrides", None) or {}
+                            user_set_temp = (
+                                "nozzle_temperature" in manual_ov_fil
+                                or "nozzle_temp" in manual_ov_fil
+                                or "nozzle_temp" in recipe_ov_fil
+                            )
+                            if not user_set_temp:
+                                try:
+                                    cur_t = int(float((f_data.get("nozzle_temperature") or ["240"])[0]))
+                                    cur_it = int(float((f_data.get("nozzle_temperature_initial_layer") or [str(cur_t)])[0]))
+                                    sp_lo = int(float((f_data.get("nozzle_temperature_range_low") or ["220"])[0]))
+                                    sp_hi = int(float((f_data.get("nozzle_temperature_range_high") or [str(sp_lo + 25)])[0]))
+                                    span = max(5, sp_hi - sp_lo)
+                                    safe_print = max(sp_lo, min(sp_hi, sp_lo + round(span * 0.10)))
+                                    safe_init = max(safe_print, min(sp_hi, sp_lo + round(span * 0.25)))
+                                    new_t = max(sp_lo, min(cur_t, safe_print))
+                                    new_it = max(new_t, min(cur_it, safe_init))
+                                    f_data["nozzle_temperature"] = [str(new_t)]
+                                    f_data["nozzle_temperature_initial_layer"] = [str(new_it)]
+                                except Exception:
+                                    pass
                         f_data["retraction_length"] = ["0.8"]
                         f_data["retract_length_toolchange"] = ["1.8" if (is_miniature_detail and is_multicolor) else "2"]
                         f_data["retraction_speed"] = ["30"]
@@ -1304,6 +1321,14 @@ def patch_profiles_for_job(
             "slow_down_for_layer_cooling",
             "slow_down_layer_time",
             "slow_down_min_speed",
+            "nozzle_temp",
+            "nozzle_temp_initial_layer",
+            "nozzle_temperature",
+            "nozzle_temperature_initial_layer",
+        }
+        _FILAMENT_KEY_MAP = {
+            "nozzle_temp": "nozzle_temperature",
+            "nozzle_temp_initial_layer": "nozzle_temperature_initial_layer",
         }
         _MACHINE_RECIPE_KEYS = {
             "adaptive_layer_height",
@@ -1315,9 +1340,10 @@ def patch_profiles_for_job(
             if rv is None:
                 continue
             if rk in _FILAMENT_RECIPE_KEYS:
-                fil_recipe_updates[rk] = ("1" if rv else "0") if isinstance(rv, bool) else str(rv)
-                if rk == "bridge_fan_speed":
-                    process_data["bridge_fan_speed"] = fil_recipe_updates[rk]
+                mapped_fk = _FILAMENT_KEY_MAP.get(rk, rk)
+                fil_recipe_updates[mapped_fk] = ("1" if rv else "0") if isinstance(rv, bool) else str(rv)
+                if mapped_fk == "bridge_fan_speed":
+                    process_data["bridge_fan_speed"] = fil_recipe_updates[mapped_fk]
                 continue
             if rk in _MACHINE_RECIPE_KEYS:
                 if rk == "adaptive_layer_height":
@@ -1347,8 +1373,29 @@ def patch_profiles_for_job(
                 seen_fpaths.add(f_path)
                 try:
                     f_data = _load_json(f_path)
+                    sp_lo = int(float((f_data.get("nozzle_temperature_range_low") or ["170"])[0]))
+                    sp_hi = int(float((f_data.get("nozzle_temperature_range_high") or ["300"])[0]))
+                    if sp_hi <= sp_lo:
+                        sp_hi = sp_lo + 5
+                    span = max(5, sp_hi - sp_lo)
                     for fk, fv in fil_recipe_updates.items():
-                        f_data[fk] = [fv]
+                        if fk in ("nozzle_temperature", "nozzle_temperature_initial_layer"):
+                            try:
+                                req_t = int(round(float(fv)))
+                                if req_t < sp_lo:
+                                    ratio = 0.25 if fk == "nozzle_temperature_initial_layer" else 0.10
+                                    req_t = sp_lo + round(span * ratio)
+                                req_t = max(sp_lo, min(sp_hi, req_t))
+                                f_data[fk] = [str(req_t)]
+                            except (TypeError, ValueError):
+                                f_data[fk] = [fv]
+                        else:
+                            f_data[fk] = [fv]
+                    if "nozzle_temperature" in fil_recipe_updates or "nozzle_temperature_initial_layer" in fil_recipe_updates:
+                        nt_val = int(float((f_data.get("nozzle_temperature") or [str(sp_lo)])[0]))
+                        ni_val = int(float((f_data.get("nozzle_temperature_initial_layer") or [str(nt_val)])[0]))
+                        if ni_val < nt_val:
+                            f_data["nozzle_temperature_initial_layer"] = [str(min(sp_hi, nt_val))]
                     _save_json(f_path, f_data)
                 except Exception:
                     pass
@@ -1375,8 +1422,26 @@ def patch_profiles_for_job(
                 process_data["seam_position"] = "aligned"
             process_data["only_one_wall_top"] = "1"
             process_data["slow_down_for_layer_cooling"] = "1"
+            manual_ov_spd = set(getattr(request, "manual_overrides", None) or [])
+            has_explicit_ow = (
+                request.outer_wall_speed_override is not None
+                or "outer_wall_speed" in recipe_ov
+                or "outer_wall_speed" in manual_ov_spd
+            )
+            is_mini_z = bool(
+                model_dimensions_mm
+                and len(model_dimensions_mm) >= 3
+                and 0.0 < float(model_dimensions_mm[2] or 0.0) <= 65.0
+            )
             cur_ow = float(str(process_data.get("outer_wall_speed", "160")).rstrip("%") or 160)
-            if cur_ow < 150 and nozzle_d >= 0.35 and not any(m == "tpu" for m in active_slot_mats):
+            if (
+                not has_explicit_ow
+                and not bool(is_multicolor or multimaterial_3mf)
+                and not is_mini_z
+                and cur_ow < 150
+                and nozzle_d >= 0.35
+                and not any(m == "tpu" for m in active_slot_mats)
+            ):
                 process_data["outer_wall_speed"] = "160"
         else:
             outer_accel = max(800, int(round(outer_accel * 0.65)))
@@ -1465,8 +1530,25 @@ def patch_profiles_for_job(
     for sk, clamped_v in flow_guard["clamped_speeds"].items():
         process_data[sk] = str(clamped_v)
 
-    temp_boost = int(flow_guard.get("temp_boost_c") or 0)
-    if (temp_boost > 0 or (eff_lh >= 0.24 and profile_id in ("flsun_v400", "creator5_pro"))) and profile_id != "creator5_pro" and filament_jsons:
+    is_small_part = False
+    if model_dimensions_mm and len(model_dimensions_mm) >= 3:
+        _sdx = float(model_dimensions_mm[0] or 0.0)
+        _sdy = float(model_dimensions_mm[1] or 0.0)
+        _sdz = float(model_dimensions_mm[2] or 0.0)
+        if 0.0 < max(_sdx, _sdy, _sdz) <= 65.0 or (0.0 < _sdz <= 35.0 and (_sdx * _sdy) <= 2500.0):
+            is_small_part = True
+
+    temp_boost = 0 if is_small_part else int(flow_guard.get("temp_boost_c") or 0)
+    manual_ov_temp = set(getattr(request, "manual_overrides", None) or [])
+    if (
+        (
+            temp_boost > 0
+            or (eff_lh >= 0.24 and profile_id in ("flsun_v400", "creator5_pro"))
+            or (is_small_part and profile_id == "flsun_v400" and filament_key == "pla_master")
+        )
+        and profile_id != "creator5_pro"
+        and filament_jsons
+    ):
         try:
             f_data = _load_json(filament_jsons[0])
             if temp_boost > 0:
@@ -1476,6 +1558,29 @@ def patch_profiles_for_job(
                 spool_ceil = int(float(raw_hi[0])) if isinstance(raw_hi, list) and raw_hi else 300
                 f_data["nozzle_temperature"] = [str(min(spool_ceil, cur_t + temp_boost))]
                 f_data["nozzle_temperature_initial_layer"] = [str(min(spool_ceil, cur_init_t + temp_boost))]
+            if (
+                is_small_part
+                and profile_id == "flsun_v400"
+                and filament_key == "pla_master"
+                and "nozzle_temperature" not in manual_ov_temp
+                and "nozzle_temp" not in manual_ov_temp
+            ):
+                cur_t = int(float(f_data.get("nozzle_temperature", [str(request.nozzle_temp)])[0]))
+                cur_init_t = int(float(f_data.get("nozzle_temperature_initial_layer", [str(cur_t)])[0]))
+                sp_lo = int(float((f_data.get("nozzle_temperature_range_low") or ["190"])[0]))
+                sp_hi = int(float((f_data.get("nozzle_temperature_range_high") or ["230"])[0]))
+                if sp_hi <= sp_lo:
+                    sp_hi = sp_lo + 5
+                span = max(5, sp_hi - sp_lo)
+                if sp_lo >= 213:
+                    safe_print = max(sp_lo, min(sp_hi, sp_lo + round(span * 0.10)))
+                else:
+                    safe_print = max(sp_lo, min(213, sp_lo + round(span * 0.60)))
+                safe_init = max(safe_print, min(sp_hi, safe_print + 5))
+                new_t = max(sp_lo, min(cur_t, safe_print))
+                new_it = max(new_t, min(cur_init_t, safe_init))
+                f_data["nozzle_temperature"] = [str(new_t)]
+                f_data["nozzle_temperature_initial_layer"] = [str(new_it)]
             if eff_lh >= 0.24 and profile_id == "flsun_v400":
                 if filament_key == "petg_master":
                     f_data["fan_min_speed"] = ["15"]
@@ -1522,6 +1627,20 @@ def patch_profiles_for_job(
     )
     _apply_ai_quality_overrides(process_data, machine_data, filament_jsons, request)
     _apply_profile_overrides(process_data, machine_data, filament_jsons, request)
+    manual_ov_z = set(getattr(request, "manual_overrides", None) or [])
+    if (
+        eff_lh <= 0.12
+        and request.support_z_distance is None
+        and "support_top_z_distance" not in manual_ov_z
+        and "support_top_z_distance" not in (recipe_ov if isinstance(recipe_ov, dict) else {})
+    ):
+        min_fine_z = round(max(0.28 if effective_material == "petg" else 0.0, 2.0 * eff_lh), 2)
+        try:
+            cur_sz = float(process_data.get("support_top_z_distance", min_fine_z))
+            if cur_sz < min_fine_z:
+                process_data["support_top_z_distance"] = _fmt(min_fine_z, 2)
+        except Exception:
+            process_data["support_top_z_distance"] = _fmt(min_fine_z, 2)
     if effective_material in ("tpu", "tpe") and not request.lithophane_mode:
         # Garantizar límites físicos seguros en elastómeros aunque un preset IA o arquetipo intente sobrescribirlos
         manual_ov = set(getattr(request, "manual_overrides", None) or [])

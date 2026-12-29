@@ -749,14 +749,45 @@ async def upload_and_start_flashforge(
                             percent=100.0,
                         )
                         return f"FlashForge LAN ({ip}:8898): '{filename}' subido {action_txt}{ver_txt}."
+                    body_msg = str(body.get("message", body) or "")
+                    if body.get("code") == 2 or "busy" in body_msg.lower():
+                        raise RuntimeError(
+                            f"FlashForge LAN ({ip}:8898): la impresora está ocupada "
+                            f"(revisa la pantalla táctil o espera a que termine el trabajo actual)."
+                        )
                     raise RuntimeError(
-                        f"FlashForge LAN ({ip}:8898) rechazó la subida: {body.get('message', body)}"
+                        f"FlashForge LAN ({ip}:8898) rechazó la subida: {body_msg}"
                     )
                 raise RuntimeError(
                     f"FlashForge LAN ({ip}:8898) devolvió HTTP {resp.status_code} al subir '{filename}'."
                 )
+            except RuntimeError:
+                raise
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 last_exc = exc
+                continue
+            except (httpx.ReadError, httpx.RemoteProtocolError) as exc:
+                all_connect_failed = False
+                last_exc = exc
+                try:
+                    st_resp = await client.post(
+                        f"http://{ip}:8898/detail",
+                        json={"serialNumber": eff_sn, "checkCode": access_code},
+                        timeout=3.0,
+                    )
+                    if st_resp.status_code == 200:
+                        st_body = st_resp.json()
+                        st_det = st_body.get("detail") if isinstance(st_body.get("detail"), dict) else {}
+                        st_val = str(st_det.get("status") or "").strip().lower()
+                        if st_val in {"printing", "paused", "busy"}:
+                            raise RuntimeError(
+                                f"FlashForge LAN ({ip}:8898): la impresora está ocupada "
+                                f"(estado '{st_val}'; revisa la pantalla táctil o espera a que termine el trabajo actual)."
+                            ) from exc
+                except RuntimeError:
+                    raise
+                except Exception:
+                    pass
                 continue
             except httpx.HTTPError as exc:
                 all_connect_failed = False
@@ -772,9 +803,8 @@ async def upload_and_start_flashforge(
             )
             if printer_status in {"completed", "printing", "paused", "busy"}:
                 raise RuntimeError(
-                    f"Error transfiriendo '{filename}' a FlashForge LAN ({ip}:8898): "
-                    f"la impresora está en estado '{printer_status}' (ocupada o con aviso pendiente en pantalla; "
-                    f"confirma o cierra el diálogo en la pantalla táctil e intenta de nuevo). [{err_detail}]"
+                    f"FlashForge LAN ({ip}:8898): la impresora está ocupada "
+                    f"(estado '{printer_status}'; revisa la pantalla táctil o espera a que termine el trabajo actual). [{err_detail}]"
                 ) from last_exc
             raise RuntimeError(
                 f"Error transfiriendo '{filename}' a FlashForge LAN ({ip}:8898): {err_detail}"

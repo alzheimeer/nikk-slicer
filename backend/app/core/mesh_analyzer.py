@@ -2803,25 +2803,34 @@ def analyze_model_file(
                         confidence=raw_det.confidence,
                         material=material,
                         suggested_rotation=raw_det.suggested_rotation,
+                        is_multicolor=is_multicolor,
                     )
             analysis_res.available_recipes = get_available_recipes(
                 printer_id=printer.profile_id,
                 has_front_relief=bool(cls_info.get("has_front_relief", False)),
                 material=material,
+                is_multicolor=is_multicolor,
             )
         except Exception:
-            analysis_res.detected_recipe = build_recipe_for_archetype("GENERAL", printer_id=printer.profile_id, material=material)
-            analysis_res.available_recipes = get_available_recipes(printer_id=printer.profile_id, material=material)
+            analysis_res.detected_recipe = build_recipe_for_archetype("GENERAL", printer_id=printer.profile_id, material=material, is_multicolor=is_multicolor)
+            analysis_res.available_recipes = get_available_recipes(printer_id=printer.profile_id, material=material, is_multicolor=is_multicolor)
     else:
+        _fallback_arch = (
+            "MINIATURE_MULTICOLOR"
+            if (is_multicolor and float(analysis_res.dimensions_mm.z) <= 65.0)
+            else ("CHARACTER_OR_FACE" if is_multicolor else "GENERAL")
+        )
         analysis_res.detected_recipe = build_recipe_for_archetype(
-            "CHARACTER_OR_FACE" if is_multicolor else "GENERAL",
+            _fallback_arch,
             printer_id=printer.profile_id,
             material=material,
+            is_multicolor=is_multicolor,
         )
         analysis_res.available_recipes = get_available_recipes(
             printer_id=printer.profile_id,
             has_front_relief=is_multicolor,
             material=material,
+            is_multicolor=is_multicolor,
         )
 
     # Reglas preventivas según geometría real por pieza (contacto en cama, curvas delgadas y detalles finos)
@@ -3906,6 +3915,8 @@ _ARCHETYPE_ORDER: tuple[str, ...] = (
     "LITHOPHANE",
     "PLANAR_OBJECT_OR_BOX",
     "CHARACTER_OR_FACE",
+    "MINIATURE_MULTICOLOR",
+    "SLENDER_FUNCTIONAL",
     "CURVED_ORGANIC_SHELL",
     "MECHANICAL_OR_TUBULAR",
     "MULTI_OBJECT_BATCH",
@@ -3989,6 +4000,7 @@ def build_recipe_for_archetype(
     confidence: float = 0.88,
     material: str = "pla",
     suggested_rotation: dict[str, float] | None = None,
+    is_multicolor: bool = False,
 ) -> SuggestedRecipeInfo:
     """Construye la receta oficial de parámetros adaptada a la impresora activa."""
     from app.config import LITHOPHANE_MACHINE_PROFILES
@@ -4078,6 +4090,86 @@ def build_recipe_for_archetype(
             confidence=confidence,
             reason=reason or "Geometría plana o caja con caras dominantes.",
         )
+    if arch == "MINIATURE_MULTICOLOR":
+        mat_low = (material or "pla").strip().lower()
+        is_petg = mat_low == "petg"
+        mm_ow = 40 if is_petg else 48
+        mm_z = 0.28 if is_petg else 0.24
+        mm_params: dict[str, Any] = {
+            "layer_height": 0.12,
+            "wall_generator": "arachne",
+            "wall_loops": 4,
+            "seam_position": "back",
+            "wall_sequence": "inner-outer",
+            "support_type": "tree(auto)",
+            "support_style": "organic",
+            "support_on_build_plate_only": True,
+            "support_top_z_distance": mm_z,
+            "support_filament": 0,
+            "brim_type": "outer_only",
+            "brim_width": 8,
+            "slow_down_for_layer_cooling": True,
+            "slow_down_layer_time": 10,
+            "slow_down_min_speed": 12,
+            "small_perimeter_speed": 35,
+            "outer_wall_speed": mm_ow,
+            "inner_wall_speed": 65,
+            "flush_into_infill": False,
+            "prime_tower_width": 20,
+            "prime_volume": 8,
+        }
+        if is_petg:
+            mm_params["nozzle_temp"] = 232
+            mm_params["nozzle_temp_initial_layer"] = 236
+        return SuggestedRecipeInfo(
+            archetype="MINIATURE_MULTICOLOR",
+            label="Miniatura Multicolor",
+            description=(
+                f"[{m_label} · {mat_low.upper()}] Capa 0.12 mm, Arachne, 4 paredes, "
+                f"pared ext. {mm_ow} mm/s, torre 20 mm / 8 mm³ sin purga en relleno, "
+                f"soportes árbol solo en cama (Z={mm_z:.2f} mm), brim 8 mm"
+                + (", PETG 232°C/236°C." if is_petg else ".")
+            ),
+            params=mm_params,
+            suggested_rotation=None,
+            confidence=confidence,
+            reason=reason or "Miniatura multicolor con rostro (≤65 mm).",
+        )
+    if arch == "SLENDER_FUNCTIONAL":
+        mat_low = (material or "pla").strip().lower()
+        sf_z = 0.28 if mat_low == "petg" else 0.24
+        sf_ow = 42 if mat_low == "petg" else 50
+        sf_params: dict[str, Any] = {
+            "layer_height": 0.12,
+            "wall_generator": "arachne",
+            "wall_loops": 4,
+            "support_type": "tree(auto)",
+            "support_style": "organic",
+            "support_on_build_plate_only": True,
+            "support_top_z_distance": sf_z,
+            "support_object_xy_distance": 0.80,
+            "brim_type": "outer_only",
+            "brim_width": 5,
+            "outer_wall_speed": sf_ow,
+            "slow_down_for_layer_cooling": True,
+            "slow_down_layer_time": 10,
+        }
+        if mat_low in ("pla", "pla+"):
+            sf_params["nozzle_temp"] = 210
+            sf_params["nozzle_temp_initial_layer"] = 215
+        return SuggestedRecipeInfo(
+            archetype="SLENDER_FUNCTIONAL",
+            label="Pieza Funcional Esbelta",
+            description=(
+                f"[{m_label} · {mat_low.upper()}] Orientación plana longitudinal, capa 0.12 mm, "
+                f"4 paredes, soportes árbol solo en cama (Z={sf_z:.2f} mm, XY=0.80 mm), brim 5 mm"
+                + (", PLA 210°C/215°C." if mat_low in ("pla", "pla+") else ".")
+            ),
+            params=sf_params,
+            suggested_rotation=suggested_rotation,
+            confidence=confidence,
+            reason=reason or "Pieza pequeña y esbelta: imprimir acostada para máxima resistencia y enfriamiento.",
+        )
     if arch == "CHARACTER_OR_FACE":
         ch = pt["character"]
         mat_low = (material or "pla").strip().lower()
@@ -4087,17 +4179,19 @@ def build_recipe_for_archetype(
             else int(ch["outer_wall_speed"])
         )
         ch_accel = min(int(ch["outer_wall_acceleration"]), 1400) if mat_low in ("petg", "tpu", "tpe") else int(ch["outer_wall_acceleration"])
+        ch_z = 0.28 if mat_low == "petg" else 0.24
         return SuggestedRecipeInfo(
             archetype="CHARACTER_OR_FACE",
             label="Busto / Mascota / Figura",
             description=(
-                f"[{m_label}] Costura trasera oculta, árbol en cama, enfriamiento por capa, "
-                f"pared {ch_ow} mm/s y acel. ext. {ch_accel} mm/s²."
+                f"[{m_label} · {mat_low.upper()}] Costura trasera oculta, árbol en cama (Z={ch_z:.2f} mm), "
+                f"enfriamiento por capa, pared {ch_ow} mm/s y acel. ext. {ch_accel} mm/s²."
             ),
             params={
                 "seam_position": "back",
                 "support_type": "tree(auto)",
                 "support_on_build_plate_only": True,
+                "support_top_z_distance": ch_z,
                 "slow_down_for_layer_cooling": True,
                 "slow_down_layer_time": 10 if mat_low in ("petg", "tpu", "tpe") else 8,
                 "small_perimeter_speed": 35 if mat_low in ("petg", "tpu", "tpe") else 45,
@@ -4224,14 +4318,20 @@ def build_recipe_for_archetype(
         )
     if arch == "MULTI_OBJECT_BATCH":
         ba = pt["batch"]
+        seq_mode = "by layer" if is_multicolor else "by_object"
+        seq_desc = (
+            "Impresión por capas (compatible con torre de purga multicolor)"
+            if is_multicolor
+            else f"Impresión secuencial por objeto (by_object)"
+        )
         return SuggestedRecipeInfo(
             archetype="MULTI_OBJECT_BATCH",
             label="Lote de varias piezas",
             description=(
-                f"[{m_label}] Impresión secuencial por objeto (by_object) con viajes a {ba['travel_speed']} mm/s."
+                f"[{m_label}] {seq_desc} con viajes a {ba['travel_speed']} mm/s."
             ),
             params={
-                "print_sequence": "by_object",
+                "print_sequence": seq_mode,
                 "travel_speed": ba["travel_speed"],
             },
             confidence=confidence,
@@ -4252,6 +4352,7 @@ def get_available_recipes(
     printer_id: str | None = None,
     has_front_relief: bool = False,
     material: str = "pla",
+    is_multicolor: bool = False,
 ) -> list[SuggestedRecipeInfo]:
     """Devuelve el catálogo completo de recetas adaptado a la impresora y material activos."""
     return [
@@ -4260,6 +4361,7 @@ def get_available_recipes(
             printer_id=printer_id,
             has_front_relief=has_front_relief,
             material=material,
+            is_multicolor=is_multicolor,
         )
         for arch in _ARCHETYPE_ORDER
     ]
@@ -4349,8 +4451,18 @@ def _classify_mesh_geometry(
             normal_area_pct[a] + normal_area_pct[b] for a, b in pairs
         )
 
+        max_ext = float(max(extents))
+        mid_ext = float(sorted_ext[1])
+        min_ext = float(min(extents))
+        is_slender_functional = (
+            not is_multicolor
+            and max_ext <= 65.0
+            and (max_ext / max(mid_ext, 0.5)) >= 2.2
+            and (float(extents[0]) * float(extents[1]) < 600.0 or min_ext <= 12.0)
+        )
+
         # PLANAR_OBJECT_OR_BOX: forma plana o par de caras dominante >= 50%
-        is_planar = (thin_ratio < 0.30 and mid_ratio < 0.80) or max_pair_pct >= 0.50
+        is_planar = (not is_slender_functional) and ((thin_ratio < 0.30 and mid_ratio < 0.80) or max_pair_pct >= 0.50)
 
         # MECHANICAL_OR_TUBULAR: simetría radial en sección central
         is_cylindrical = False
@@ -4520,6 +4632,14 @@ def _classify_mesh_geometry(
         has_front_relief = bool(is_multicolor or aesthetic_face_area_pct >= 10.0)
         suggested_rot_cls: dict[str, float] | None = None
 
+        is_miniature_multicolor = (
+            is_multicolor
+            and not is_vase
+            and not is_litho
+            and float(extents[2]) <= 65.0
+            and max_ext <= 75.0
+        )
+
         if is_vase:
             category = "VASE_SPIRAL"
             semantic_summary = f"Vaso o recipiente hueco ({round(float(extents[2]), 1)} mm altura)"
@@ -4532,6 +4652,15 @@ def _classify_mesh_geometry(
             category = "MULTI_OBJECT_BATCH"
             semantic_summary = f"Lote de {len(extracted_parts)} piezas independientes"
             aesthetic_badge = "Impresión por objeto"
+        elif is_slender_functional and not is_cylindrical:
+            category = "SLENDER_FUNCTIONAL"
+            if float(extents[2]) >= max(float(extents[0]), float(extents[1])) * 1.4:
+                suggested_rot_cls = {"rot_x": 90.0, "rot_y": 0.0, "rot_z": 0.0}
+            semantic_summary = (
+                f"Pieza funcional esbelta "
+                f"({round(float(extents[0]), 1)}×{round(float(extents[1]), 1)}×{round(float(extents[2]), 1)} mm)"
+            )
+            aesthetic_badge = "Acostada plana · Soportes solo cama"
         elif is_cylindrical:
             category = "MECHANICAL_OR_TUBULAR"
             semantic_summary = (
@@ -4548,6 +4677,18 @@ def _classify_mesh_geometry(
                     f"Carcasa o cuadro (par dominante {round(max_pair_pct * 100.0, 0):.0f}%)"
                 )
             aesthetic_badge = "Cara decorada hacia arriba (protected)" if aesthetic_face_normal else "Cara plana"
+        elif is_miniature_multicolor:
+            category = "MINIATURE_MULTICOLOR"
+            if aesthetic_face_normal is None:
+                hero_mm = _detect_hero_face_normal(eval_mesh, extracted_parts, is_3mf)
+                if hero_mm is not None:
+                    aesthetic_face_normal = hero_mm
+                    aesthetic_face_area_pct = max(aesthetic_face_area_pct, 25.0)
+            semantic_summary = (
+                f"Miniatura multicolor "
+                f"({round(float(extents[0]), 1)}×{round(float(extents[1]), 1)}×{round(float(extents[2]), 1)} mm)"
+            )
+            aesthetic_badge = "Vertical 0° · Anti-ooze rostro (protected)"
         elif is_curved_shell:
             category = "CURVED_ORGANIC_SHELL"
             if cavity_normal is not None:
@@ -4610,6 +4751,7 @@ def _classify_mesh_geometry(
             has_front_relief=has_front_relief,
             reason=semantic_summary,
             suggested_rotation=suggested_rot_cls,
+            is_multicolor=is_multicolor,
         )
 
         return {
@@ -6536,8 +6678,25 @@ def import_models_to_plate(
     batch_tag = uuid.uuid4().hex[:6]
     seq_idx = 0
     first_mesh_for_cache: trimesh.Trimesh | None = None
+    _GENERIC_NAMES = {"object", "mesh", "model", "body", "part", "pieza"}
+    used_names: dict[str, int] = {}
+    for bo in base_objects:
+        if bo.name:
+            used_names[bo.name] = used_names.get(bo.name, 0) + 1
+
+    def _is_generic_3mf_name(val: str) -> bool:
+        low = val.strip().lower()
+        if not low:
+            return True
+        if low in _GENERIC_NAMES:
+            return True
+        for prefix in ("object_", "mesh_", "model_", "body_", "part_"):
+            if low.startswith(prefix) and low[len(prefix):].isdigit():
+                return True
+        return False
 
     for file_path, orig_name in files_with_names:
+        stem_name = Path(orig_name).stem.strip() if orig_name else ""
         for p_info, p_mesh, united_paint, palette in _load_united_entries_from_file(file_path, orig_name):
             if len(p_mesh.faces) == 0:
                 continue
@@ -6545,6 +6704,11 @@ def import_models_to_plate(
             if first_mesh_for_cache is None:
                 first_mesh_for_cache = p_mesh
             obj_id = f"imp_{batch_tag}_{seq_idx}"
+            raw_name = (p_info.name or "").strip()
+            base_display = stem_name if (_is_generic_3mf_name(raw_name) and stem_name) else (raw_name or stem_name or f"Pieza {seq_idx}")
+            cnt = used_names.get(base_display, 0)
+            used_names[base_display] = cnt + 1
+            display_name = base_display if cnt == 0 else f"{base_display} ({cnt + 1})"
             b = p_mesh.bounds
             lcx = float((b[0][0] + b[1][0]) / 2.0)
             lcy = float((b[0][1] + b[1][1]) / 2.0)
@@ -6570,7 +6734,7 @@ def import_models_to_plate(
             imported_objects.append(
                 SceneObjectInfo(
                     object_id=obj_id,
-                    name=p_info.name or f"Pieza {seq_idx}",
+                    name=display_name,
                     extruder=max(1, min(4, int(p_info.extruder))),
                     color_hex=p_info.color_hex,
                     mesh_url=f"/api/models/{resolved_id}/objects/{obj_id}.stl",

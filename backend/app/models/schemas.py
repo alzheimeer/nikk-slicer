@@ -111,6 +111,8 @@ class SuggestedRecipeInfo(BaseModel):
         "LITHOPHANE",
         "PLANAR_OBJECT_OR_BOX",
         "CHARACTER_OR_FACE",
+        "MINIATURE_MULTICOLOR",
+        "SLENDER_FUNCTIONAL",
         "CURVED_ORGANIC_SHELL",
         "MECHANICAL_OR_TUBULAR",
         "MULTI_OBJECT_BATCH",

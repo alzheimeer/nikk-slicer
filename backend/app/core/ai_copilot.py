@@ -119,7 +119,7 @@ def _compute_prime_tower_recommendation(
         return (
             True,
             "ultra_save",
-            "Activada Ultra-Ahorro 20mm + Purga en Relleno",
+            "Activada 20 mm · 8 mm³ (sin purga en relleno · colores limpios)",
         )
     return (
         False,
@@ -195,13 +195,34 @@ def _heuristic_recommend(req: AIRecommendRequest) -> AIRecommendResponse:
         )
 
     # Regla #1: Cero Soportes Primero (tolerancia de puente/voladizo <= 2.5%)
+    max_dim = max(req.dimensions_mm.x, req.dimensions_mm.y, req.dimensions_mm.z)
+    sorted_dims = sorted([req.dimensions_mm.x, req.dimensions_mm.y, req.dimensions_mm.z])
+    is_miniature = max_dim <= 65.0 and (req.is_multicolor or req.detected_extruder_count >= 2)
+    is_small_slender = (
+        max_dim <= 60.0
+        and not is_miniature
+        and (max_dim / max(sorted_dims[1], 0.5)) >= 2.2
+    )
+    mat_low = (req.material or "pla").strip().lower()
+    if is_miniature and mat_low == "petg":
+        nozzle_norm = min(nozzle_norm, 232)
+        nozzle_init = min(nozzle_init, 236)
+    elif is_small_slender and mat_low in ("pla", "pla+"):
+        nozzle_norm = min(nozzle_norm, 212)
+        nozzle_init = min(nozzle_init, 218)
+
     zero_supports_ok = req.overhang_ratio <= 0.025
     needs_supports = not zero_supports_ok
     suggest_reorient = req.overhang_ratio > 0.04
     support_type = "tree(auto)" if req.overhang_ratio <= 0.25 else "normal(auto)"
-    on_plate_only = req.overhang_ratio < 0.09
+    on_plate_only = True if (is_miniature or is_small_slender) else (req.overhang_ratio < 0.09)
     z_dist = float(DEFAULT_SUPPORT_Z_BY_MATERIAL.get(req.material, 0.20))
     xy_dist = compute_default_support_xy(req.material, req.nozzle_diameter)
+    if is_miniature:
+        z_dist = 0.28 if mat_low == "petg" else 0.24
+    elif is_small_slender:
+        z_dist = max(z_dist, 0.24)
+        xy_dist = max(xy_dist, 0.80)
 
     adhesion, brim_w, adhesion_lbl = _compute_adhesion_recommendation(
         req.material, req.dimensions_mm.z, req.base_contact_area_mm2
@@ -214,7 +235,6 @@ def _heuristic_recommend(req: AIRecommendRequest) -> AIRecommendResponse:
         is_multicolor=req.is_multicolor,
     )
 
-    max_dim = max(req.dimensions_mm.x, req.dimensions_mm.y, req.dimensions_mm.z)
     if req.material == "tpu":
         preset = "estandar"
     elif max_dim > 180.0 and req.nozzle_diameter >= 0.4 and printer.max_volumetric_flow_mm3_s >= 28.0:
@@ -369,7 +389,8 @@ def _build_prompt(req: AIRecommendRequest, fallback: AIRecommendResponse) -> str
         "2) Si la geometría exige soportes obligatoriamente, activa el desprendimiento más limpio según material: "
         "PETG support_z_distance=0.30 / support_xy_distance=0.60, PLA=0.20/0.50, ABS=0.24/0.55, TPU=0.28/0.60.\n"
         "3) Adherencia en cama PEI texturizada: usa 'none' si base_contact_area_mm2 >= 600 en PLA/PETG; usa 'brim' (brim_width_mm entre 4 y 10 mm) si la base es mediana/estrecha o ABS; usa 'raft' solo si es apoyo puntual (<80 mm² y Z>80mm).\n"
-        "4) En Creator 5 Pro (4 cabezales independientes T0-T3): revisa tanto detected_extruder_count/is_multicolor (un .3mf pintado por triángulo puede tener 1 objeto con 4 colores) como multimaterial_parts_count. Si es monocromo (detected_extruder_count<=1 y !is_multicolor), pon prime_tower_enabled=false y prime_tower_mode='off'; si hay >=3 colores o alto contraste (ej. Blanco+Negro/Rojo/Naranja), usa prime_tower_enabled=true y prime_tower_mode='ultra_save'.\n"
+        "4) En Creator 5 Pro (4 cabezales independientes T0-T3): revisa tanto detected_extruder_count/is_multicolor (un .3mf pintado por triángulo puede tener 1 objeto con 4 colores) como multimaterial_parts_count. Si es monocromo (detected_extruder_count<=1 y !is_multicolor), pon prime_tower_enabled=false y prime_tower_mode='off'; si hay >=3 colores o alto contraste (ej. Blanco+Negro/Rojo/Naranja), usa prime_tower_enabled=true y prime_tower_mode='ultra_save' (sin purga en relleno para mantener colores limpios).\n"
+        "4b) REGLAS EMPÍRICAS POR TAMAÑO: En miniaturas multicolor (<=65 mm) en PETG, limita boquilla a <=232°C (236°C 1.ª capa), usa support_on_build_plate_only=true y support_z_distance=0.28 mm (0.24 mm en PLA). En piezas funcionales pequeñas y esbeltas (<=60 mm) en PLA/PLA+, limita boquilla a 208-213°C, acostadas planas, support_on_build_plate_only=true y support_z_distance>=0.24 mm.\n"
         + (
             "5) APRENDIZAJE REAL DE CORRIDAS PREVIAS DISPONIBLE: si past_real_learnings no es null, ajusta temperaturas/velocidad/soporte considerando lo que funcionó y las mejoras acumuladas en impresiones físicas anteriores de esta misma máquina y material.\n"
             if learnings_ctx
@@ -2899,7 +2920,8 @@ def evaluate_orientations_with_ai(
         "- recommended_id: el id de la mejor orientación ('original', 'double_support', 'side_profile', 'back_down', 'tilted_45' o 'tilted_45_alt'). "
         "PRIORIDAD #1 EN TODAS LAS PIEZAS: la estética final tras retirar los soportes, PERO siempre que sea imprimible sin volcarse. "
         "Minimiza `overhang_ratio_pct` (menor área con cicatrices de soporte), protege las caras estéticas/frontales "
-        "(NUNCA elijas fits_bed=false o hero_face_elevation_deg < -8° boca abajo si hay alternativa), "
+        "(NUNCA elijas fits_bed=false o hero_face_elevation_deg < -8° boca abajo si hay alternativa). "
+        "Si `hero_face_detected=true` (figuras/miniaturas con rostro <=65 mm), NO elijas inclinaciones ±45° (`tilted_45`, `tilted_45_alt`) solo por ahorrar tiempo si dejan la frente/rostro casi horizontales (anillos concéntricos de escalonado), reducen `contact_area_mm2 < 10 mm²` o empeoran `overhang_ratio_pct` respecto a `original`. "
         "NUNCA elijas una postura alta (>45 mm en Z) con base diminuta (<25 mm²) que se vuelque al imprimir si existe una inclinación a 45° estable, "
         "y en impresoras de cama fija (Delta/CoreXY) acepta bases estrechas (>= 15 mm²) si la altura es moderada (estabilizadas con Brim 8 mm).\n"
         "- explanations: objeto {id: frase_corta_max_150_chars} explicando en español qué mejora y dónde caerán los soportes.\n"
@@ -2917,6 +2939,20 @@ def evaluate_orientations_with_ai(
             cand_elev = cand_obj.get("hero_face_elevation_deg")
             cand_area = float(cand_obj.get("contact_area_mm2", 0.0))
             cand_dz = float(cand_obj.get("z_height_mm", 0.0))
+            cand_rot = cand_obj.get("rotation") or {}
+            cand_rx = abs(float(cand_rot.get("rx", 0.0) or 0.0))
+            cand_ry = abs(float(cand_rot.get("ry", 0.0) or 0.0))
+            cand_ovh = float(cand_obj.get("overhang_ratio_pct", 0.0))
+            orig_opt = opt_by_id.get("original")
+            orig_ovh = float(orig_opt.get("overhang_ratio_pct", 100.0)) if orig_opt else 100.0
+            is_tilted_face_stairstep = bool(
+                hero_face_detected
+                and orig_opt is not None
+                and bool(orig_opt.get("fits_bed", False))
+                and float(orig_opt.get("z_height_mm", 0.0)) <= 65.0
+                and (cand_rx >= 25.0 or cand_ry >= 25.0)
+                and (cand_area < 10.0 or cand_ovh >= orig_ovh)
+            )
             is_face_down = hero_face_detected and cand_elev is not None and float(cand_elev) < -8.0
             is_tall_unstable = cand_dz > 45.0 and cand_area < 25.0
             has_viable_alt = any(
@@ -2930,7 +2966,9 @@ def evaluate_orientations_with_ai(
                 )
                 for o in raw_options
             )
-            if (
+            if is_tilted_face_stairstep:
+                recommended_id = "original"
+            elif (
                 not is_face_down
                 and not is_tall_unstable
                 and bool(cand_obj["fits_bed"])
