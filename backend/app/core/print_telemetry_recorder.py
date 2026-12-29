@@ -443,8 +443,14 @@ class PrintTelemetryRecorder:
             session["live_stats"] = summary.model_dump()
             _atomic_write_json(path, session)
 
-            # Generar compendio final con DeepSeek API en hilo separado
-            if summary.samples_count >= 1:
+            # Generar compendio final con DeepSeek API en hilo separado solo si la impresión
+            # avanzó realmente (evita compendios falsos por precalentamiento 0% / pocas muestras).
+            sample_peak_pct = max(
+                (float(s.get("progress_percent") or 0.0) for s in (session.get("samples") or []) if isinstance(s, dict)),
+                default=0.0,
+            )
+            peak_pct = max(float(session.get("last_progress_pct", 0.0) or 0.0), sample_peak_pct)
+            if summary.samples_count >= 10 and peak_pct >= 5.0:
                 comp = await asyncio.to_thread(
                     generate_post_print_compendium, session, False
                 )
@@ -456,6 +462,16 @@ class PrintTelemetryRecorder:
                     printer_id,
                     session.get("filename"),
                     comp.provider,
+                )
+            else:
+                session["status"] = "aborted_warmup"
+                _atomic_write_json(path, session)
+                logger.info(
+                    "Compendio omitido para %s (%s): sesión de calentamiento/corta (%d muestras, pico %.1f%%).",
+                    printer_id,
+                    session.get("filename"),
+                    summary.samples_count,
+                    peak_pct,
                 )
         except Exception as exc:
             logger.warning("Error finalizando sesión de telemetría %s: %s", sid, exc)
@@ -668,6 +684,21 @@ def get_machine_material_learnings(
 
     for item in raw_items:
         if item.get("is_partial"):
+            continue
+        stats_obj = item.get("stats") if isinstance(item.get("stats"), dict) else {}
+        sc_raw = stats_obj.get("samples_count", item.get("samples_count"))
+        dur_raw = stats_obj.get("duration_recorded_seconds", item.get("duration_recorded_seconds"))
+        try:
+            sc_val = int(sc_raw) if sc_raw is not None else None
+        except (TypeError, ValueError):
+            sc_val = None
+        try:
+            dur_val = int(dur_raw) if dur_raw is not None else None
+        except (TypeError, ValueError):
+            dur_val = None
+        if sc_val is not None and sc_val < 10:
+            continue
+        if dur_val is not None and dur_val < 300 and (sc_val is None or sc_val < 15):
             continue
         item_mat = str(item.get("detected_material") or "").strip().upper()
         if item_mat != target_mat:

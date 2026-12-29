@@ -409,3 +409,105 @@ def test_spool_range_always_respected_in_recipes_and_miniatures(tmp_path: Path):
     assert 215 <= nt_v <= 218, f"Esperado 215..218, obtenido {nt_v}"
     assert ni_v >= nt_v and ni_v <= 230
 
+
+def test_thin_wall_recipe_overrides_not_clobbered(tmp_path: Path):
+    req = SliceRequest(
+        mesh_id="test_thin_wall_ov",
+        printer_id="creator5_pro",
+        material="petg",
+        quality_preset="estandar",
+        nozzle_temp=246,
+        nozzle_temp_initial_layer=251,
+        bed_temp=80,
+        layer_height_override=0.12,
+        supports=True,
+        enable_prime_tower=True,
+        archetype="MINIATURE_MULTICOLOR",
+        recipe_overrides={
+            "wall_generator": "classic",
+            "outer_wall_line_width": 0.28,
+            "min_wall_width": "30%",
+            "min_feature_size": "5%",
+            "seam_position": "back",
+        },
+        extruders_config=[
+            ExtruderSlotConfig(extruder_index=i, material="petg", color_hex=c, spool_min=230, spool_max=255, nozzle_temp=246, nozzle_temp_initial_layer=251)
+            for i, c in enumerate(["#FDBA74", "#1E1E1E", "#F8FAFC", "#92400E"])
+        ],
+    )
+    patched = patch_profiles_for_job(
+        req,
+        tmp_path / "job_thin_ov",
+        multimaterial_3mf=True,
+        is_multicolor=True,
+        model_dimensions_mm=(26.65, 28.97, 45.0),
+    )
+    proc = _load_json(patched.process_json)
+    assert proc["wall_generator"] == "classic"
+    assert proc["outer_wall_line_width"] == "0.28"
+    assert proc["min_wall_width"] == "30%"
+    assert proc["min_feature_size"] == "5%"
+    assert proc["seam_position"] == "back"
+
+
+def test_telemetry_skips_zero_progress_warmup_compendium(tmp_path: Path):
+    from app.core import print_telemetry_recorder as ptr
+
+    recorder = ptr.PrintTelemetryRecorder()
+    sid = "sess_warmup_test"
+    pid = "creator5_pro_test"
+    sess_path = tmp_path / f"{sid}.json"
+    session = {
+        "session_id": sid,
+        "printer_id": pid,
+        "display_name": "Creator 5 Pro",
+        "filename": "carlosAmig02_PETG_C5Pro.gcode.3mf",
+        "detected_material": "PETG",
+        "status": "active",
+        "last_progress_pct": 0.0,
+        "samples": [
+            {"timestamp": 1000.0 + i * 20.0, "nozzle_temp": 238.0, "bed_temp": 45.0 + i * 6.0, "progress_percent": 0.0}
+            for i in range(6)
+        ],
+    }
+    recorder._active_by_printer[pid] = session
+    recorder._session_paths[pid] = sess_path
+
+    with patch.object(ptr, "generate_post_print_compendium") as mock_gen:
+        asyncio.run(recorder._finalize_session(pid, "cancelled", 1120.0))
+        mock_gen.assert_not_called()
+
+    saved = _load_json(sess_path)
+    assert saved["status"] == "aborted_warmup"
+    assert "compendium" not in saved
+
+    # Verificar que get_machine_material_learnings ignora registros históricos basura (<10 muestras)
+    fake_index = tmp_path / "completed_compendiums.json"
+    fake_index.write_text(
+        json.dumps([
+            {
+                "compendium_id": "bad_warmup",
+                "printer_id": "creator5_pro_1",
+                "detected_material": "PETG",
+                "is_partial": False,
+                "stats": {"samples_count": 6, "duration_recorded_seconds": 241, "overall": {"nozzle_avg": 238.0, "bed_avg": 59.0}},
+                "improvements": ["Elevar cámara a 40°C"],
+            },
+            {
+                "compendium_id": "good_print",
+                "printer_id": "creator5_pro_1",
+                "detected_material": "PETG",
+                "is_partial": False,
+                "stats": {"samples_count": 200, "duration_recorded_seconds": 12000, "overall": {"nozzle_avg": 232.0, "bed_avg": 80.0}},
+                "improvements": ["Buena adherencia"],
+            },
+        ]),
+        encoding="utf-8",
+    )
+    with patch.object(ptr, "COMPLETED_INDEX_PATH", fake_index), patch.object(ptr.telemetry_recorder, "load_persisted_state"):
+        learnings = ptr.get_machine_material_learnings("creator5_pro_1", "PETG", limit=5)
+    assert learnings.runs_count == 1
+    assert learnings.avg_nozzle_temp == 232.0
+    assert "Elevar cámara a 40°C" not in learnings.accumulated_improvements
+
+

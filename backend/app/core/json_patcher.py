@@ -533,10 +533,16 @@ def _apply_anti_stringing_and_tower_positioning(
                     process_data["inner_wall_speed"] = "65"
             except Exception:
                 pass
-            process_data["small_perimeter_speed"] = "35%"
-            process_data["wall_generator"] = "arachne"
-            process_data["min_wall_width"] = "55%"
-            process_data["min_feature_size"] = "18%"
+            recipe_ov_m = getattr(request, "recipe_overrides", None) or {}
+            manual_ov_m = set(getattr(request, "manual_overrides", None) or [])
+            if "small_perimeter_speed" not in recipe_ov_m and "small_perimeter_speed" not in manual_ov_m:
+                process_data["small_perimeter_speed"] = "35%"
+            if "wall_generator" not in recipe_ov_m and "wall_generator" not in manual_ov_m:
+                process_data["wall_generator"] = "arachne"
+            if "min_wall_width" not in recipe_ov_m and "min_wall_width" not in manual_ov_m:
+                process_data["min_wall_width"] = "55%"
+            if "min_feature_size" not in recipe_ov_m and "min_feature_size" not in manual_ov_m:
+                process_data["min_feature_size"] = "18%"
             process_data["detect_thin_wall"] = "1"
             process_data["ensure_vertical_shell_thickness"] = "1"
             try:
@@ -1413,20 +1419,24 @@ def patch_profiles_for_job(
         cur_init = float(process_data.get("initial_layer_print_height", "0.20") or 0.20)
         process_data["initial_layer_print_height"] = f"{max(0.16, min(0.25, cur_init)):.2f}"
         if profile_id == "creator5_pro":
-            process_data["wall_generator"] = "arachne"
-            process_data["outer_wall_line_width"] = "0.40"
-            process_data["min_wall_width"] = "70%"
-            process_data["min_feature_size"] = "20%"
+            manual_ov_lh = set(getattr(request, "manual_overrides", None) or [])
+            if "wall_generator" not in recipe_ov and "wall_generator" not in manual_ov_lh:
+                process_data["wall_generator"] = "arachne"
+            if "outer_wall_line_width" not in recipe_ov and "outer_wall_line_width" not in manual_ov_lh:
+                process_data["outer_wall_line_width"] = "0.40"
+            if "min_wall_width" not in recipe_ov and "min_wall_width" not in manual_ov_lh:
+                process_data["min_wall_width"] = "70%"
+            if "min_feature_size" not in recipe_ov and "min_feature_size" not in manual_ov_lh:
+                process_data["min_feature_size"] = "20%"
             process_data["precise_wall"] = "1"
-            if not request.lithophane_mode:
+            if not request.lithophane_mode and "seam_position" not in recipe_ov and "seam_position" not in manual_ov_lh:
                 process_data["seam_position"] = "aligned"
             process_data["only_one_wall_top"] = "1"
             process_data["slow_down_for_layer_cooling"] = "1"
-            manual_ov_spd = set(getattr(request, "manual_overrides", None) or [])
             has_explicit_ow = (
                 request.outer_wall_speed_override is not None
                 or "outer_wall_speed" in recipe_ov
-                or "outer_wall_speed" in manual_ov_spd
+                or "outer_wall_speed" in manual_ov_lh
             )
             is_mini_z = bool(
                 model_dimensions_mm

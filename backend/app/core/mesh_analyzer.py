@@ -1575,10 +1575,10 @@ def prepare_painted_3mf_for_slicer(
                         pc = _PAINT_DIRECT_CODE.get(mapped_ext, pc)
                 remapped_rows.append((v1, v2, v3, pc))
             tri_rows = remapped_rows
-        if len(tri_rows) > 600_000:
+        if len(tri_rows) > 1_500_000:
             orig_faces = np.array([(r[0], r[1], r[2]) for r in tri_rows], dtype=np.int64)
             orig_paints = [r[3] for r in tri_rows]
-            verts, dec_faces, dec_paints = _decimate_mesh_preserve_paint(verts, orig_faces, orig_paints, 450_000)
+            verts, dec_faces, dec_paints = _decimate_mesh_preserve_paint(verts, orig_faces, orig_paints, 900_000)
             p_arr = dec_paints or [None] * len(dec_faces)
             tri_rows = [(int(f[0]), int(f[1]), int(f[2]), p_arr[i]) for i, f in enumerate(dec_faces)]
         raw_parts.append((pname or f"Object_{len(raw_parts) + 1}", verts, tri_rows))
@@ -4093,12 +4093,19 @@ def build_recipe_for_archetype(
     if arch == "MINIATURE_MULTICOLOR":
         mat_low = (material or "pla").strip().lower()
         is_petg = mat_low == "petg"
-        mm_ow = 40 if is_petg else 48
+        mm_ow = 32 if is_petg else 42
         mm_z = 0.28 if is_petg else 0.24
         mm_params: dict[str, Any] = {
             "layer_height": 0.12,
             "wall_generator": "arachne",
             "wall_loops": 4,
+            "outer_wall_line_width": 0.32,
+            "line_width": 0.34,
+            "min_wall_width": 35,
+            "min_feature_size": 8,
+            "detect_thin_wall": True,
+            "resolution": 0.006,
+            "mmu_segmented_region_max_width": 0,
             "seam_position": "back",
             "wall_sequence": "inner-outer",
             "support_type": "tree(auto)",
